@@ -615,7 +615,7 @@ internal sealed class RepositoryStarterBinder
         type: ai-routing-profile
         status: Active
         owner: "Repository maintainers"
-        last_reviewed: "2026-08-14"
+        last_reviewed: "2026-08-27"
         review_cadence: "on provider, model, privacy, or cost-policy change"
         ---
 
@@ -630,13 +630,83 @@ internal sealed class RepositoryStarterBinder
         | context-summary | ollama | repository-smallest-local | no | yes |
         | learning-summary | ollama | repository-smallest-local | no | yes |
         """);
+        Add("reference.agent-provider-profile", "references/agent-provider-profile.md", "agent-provider-profile", """
+        ---
+        title: "Agent Provider Profile"
+        type: agent-provider-profile
+        status: Active
+        owner: "Repository maintainers"
+        last_reviewed: "2026-08-28"
+        review_cadence: "on provider, permission, isolation, or retention-policy change"
+        ---
+
+        # Agent provider profile
+
+        No direct provider is selected by default. A controller must select Codex, Claude,
+        or another discovered provider until this profile is reviewed. Credentials remain
+        provider-native and must never be copied into this document.
+
+        | Setting | Value | Rationale |
+        |---|---|---|
+        | default-provider | none | Avoid silent vendor selection. |
+        | default-transport | provider-preferred | Capability negotiation remains explicit. |
+        | implementation-isolation | git-worktree | Preserve the user's current working tree while seeding the isolated worktree from its exact tracked and non-ignored untracked baseline. |
+        | direct-dirty-working-tree | denied | Requires an explicit reviewed policy change. |
+        | maximum-run-seconds | 3600 | Bound local foreground execution. |
+        | maximum-startup-seconds | 30 | Fail closed when a provider produces no startup evidence. |
+        | maximum-idle-seconds | 300 | Classify a silent stalled provider separately from total expiry. |
+        | approve-within-ceiling | denied | Permission requests require explicit controller authorization per run. |
+
+        ## Providers
+
+        | Provider | Enabled | Preferred transport | Allowed modes | Maximum permission | Notes |
+        |---|---|---|---|---|---|
+        | codex | yes | app-server | plan, implement, review | workspace-write | `exec-json` is an explicit non-interactive fallback. |
+        | claude | yes | stream-json | plan, implement, review | workspace-write | Headless execution uses predeclared permissions. |
+        | portable | yes | envelope | plan, implement, review | read-only | Preparation only; no direct execution. |
+        """);
+        Add("reference.ai-model-registry", "references/ai-model-registry.md", "ai-model-registry", """
+        ---
+        title: "AI Model Registry"
+        type: ai-model-registry
+        status: Active
+        owner: "Repository maintainers"
+        last_reviewed: "2026-08-27"
+        review_cadence: "on provider, model, prompt, task-class, privacy, or policy change"
+        ---
+
+        # AI model registry
+
+        Availability is not approval. Approve a provider/model for each task class only after
+        a real capability probe, deterministic benchmark, and runtime prompt-regression pass.
+
+        | Provider | Model | Task class | State | Reviewer | Reason | Evidence digest | Approved UTC |
+        |---|---|---|---|---|---|---|---|
+        """);
+        Add("reference.ai-evaluation-index-card", "references/ai-evaluation-datasets/index-card.md", "ai-evaluation-dataset", """
+        ---
+        title: "Index Card AI Evaluation Dataset"
+        type: ai-evaluation-dataset
+        status: Active
+        owner: "Repository maintainers"
+        last_reviewed: "2026-08-27"
+        review_cadence: "on prompt, model, task-class, or routing change"
+        task_class: index-card
+        ---
+
+        # Index card AI evaluation dataset
+
+        | Case ID | Prompt | Required terms |
+        |---|---|---|
+        | concise-routing-summary | Return a concise file-routing summary that states the file purpose and important symbols. | purpose |
+        """);
         Add("reference.diagnostics-profile", "references/diagnostics-profile.md", "diagnostics-profile", """
         ---
         title: "Diagnostics Evidence Profile"
         type: diagnostics-profile
         status: Active
         owner: "Repository maintainers"
-        last_reviewed: "2026-08-14"
+        last_reviewed: "2026-08-27"
         review_cadence: "on runtime evidence source or sensitivity change"
         ---
 
@@ -647,7 +717,44 @@ internal sealed class RepositoryStarterBinder
         | Source | Kind | Location | Enabled | Sensitive |
         |---|---|---|---|---|
         | application-log | text-log | .cis/local/diagnostics/input/application.log | no | no |
-        | test-log | text-log | .cis/local/diagnostics/input/tests.log | no | no |
+        | structured-runtime | jsonl | .cis/local/diagnostics/input/runtime.jsonl | no | no |
+        | test-log | workflow-log | .cis/local/diagnostics/input/tests.log | no | no |
+        | browser-log | browser-log | .cis/local/diagnostics/input/browser.jsonl | no | no |
+        | container-log | container-log | .cis/local/diagnostics/input/containers.log | no | no |
+        """);
+        Add("reference.local-artifact-retention", "references/local-artifact-retention.md", "local-artifact-retention", """
+        ---
+        title: "Local Artifact Retention"
+        type: local-artifact-retention
+        status: Active
+        owner: "Repository maintainers"
+        last_reviewed: "2026-08-27"
+        review_cadence: "on evidence, storage, privacy, or recovery-policy change"
+        ---
+
+        # Local artifact retention
+
+        Rules apply only to immediate entries beneath the declared `.cis/local/` path.
+        Canonical Markdown and user-managed repository files are never eligible.
+
+        | Family | Path | Retain days | Keep latest | Action |
+        |---|---|---:|---:|---|
+        | graph | .cis/local/graph | 0 | 0 | preserve |
+        | api | .cis/local/api | 0 | 0 | preserve |
+        | references | .cis/local/references | 0 | 0 | preserve |
+        | frontend | .cis/local/frontend | 0 | 0 | preserve |
+        | policy-impact | .cis/local/impact | 0 | 0 | preserve |
+        | index-cards | .cis/local/index-cards | 0 | 0 | preserve |
+        | context | .cis/local/context | 30 | 20 | archive |
+        | workflows | .cis/local/workflows | 30 | 20 | archive |
+        | testing | .cis/local/testing/runs | 30 | 10 | archive |
+        | security | .cis/local/security/runs | 30 | 10 | archive |
+        | ci | .cis/local/ci | 14 | 20 | archive |
+        | diagnostics | .cis/local/diagnostics | 30 | 20 | archive |
+        | agents | .cis/local/agents | 30 | 20 | archive |
+        | generation | .cis/local/generate | 30 | 20 | archive |
+        | ai-cache | .cis/local/ai/cache | 7 | 50 | delete |
+        | ai-qualification | .cis/local/ai/qualification | 90 | 20 | archive |
         """);
         var testing = RepositoryTestingStarter.Create(repositoryPath, documentationRoot, classification);
         Add("workflow.standard-delivery", "workflows/standard-delivery.md", "workflow-definition", testing.Workflow);
@@ -914,6 +1021,46 @@ internal sealed class RepositoryStarterBinder
             selections,
             artifacts);
         AddSkill(
+            "ci-investigation",
+            "Inspect remote CI checks, runs, jobs, bounded logs, artifacts, and failures before a focused fix or explicitly confirmed rerun.",
+            CreateCiInvestigationSkill(),
+            selections,
+            artifacts);
+        AddSkill(
+            "ai-model-qualification",
+            "Probe, benchmark, regression-test, explain, and explicitly approve model/task-class routes without treating availability as approval.",
+            CreateAiModelQualificationSkill(documentationRoot),
+            selections,
+            artifacts);
+        AddSkill(
+            "mcp-adapter",
+            "Expose bounded repository context and explicitly confirmed CIS mutations to local MCP clients without duplicating domain logic.",
+            CreateMcpAdapterSkill(),
+            selections,
+            artifacts);
+        AddSkill(
+            "local-artifact-retention",
+            "Bound local CIS evidence growth through previewed retention, verified reversible archives, safe retrieval, conflict-aware restore, and hash tombstones.",
+            CreateLocalArtifactRetentionSkill(documentationRoot),
+            selections,
+            artifacts);
+        AddSkill(
+            "template-applicability",
+            "Make a deterministic repository-template applicability decision before generating repeated structures.",
+            CreateTemplateApplicabilitySkill(documentationRoot), selections, artifacts);
+        AddSkill(
+            "tooling-evidence",
+            "Record and strictly validate exact CIS routing, generation, testing, and usage evidence for changed files.",
+            CreateToolingEvidenceSkill(), selections, artifacts);
+        AddSkill(
+            "policy-impact",
+            "Generate bounded deterministic impact candidates from policy targets before remediation planning.",
+            CreatePolicyImpactSkill(), selections, artifacts);
+        AddSkill(
+            "diagnostics-analysis",
+            "Validate diagnostics profiles and inspect bounded redacted structured runtime evidence.",
+            CreateDiagnosticsAnalysisSkill(documentationRoot), selections, artifacts);
+        AddSkill(
             "maintain-contracts",
             "Keep API, data, configuration, package, and permission references aligned with implementation changes.",
             CreateMaintainContractsSkill(documentationRoot),
@@ -961,6 +1108,15 @@ internal sealed class RepositoryStarterBinder
             CreateFileIndexSkill(),
             selections,
             artifacts);
+        if (HasRole(classification, "frontend-consumer", "mobile-client", "native-frontend"))
+        {
+            AddSkill(
+                "frontend-context",
+                "Discover and validate framework-neutral frontend screens, routes, components, navigation, state, and API calls before graph and impact work.",
+                CreateFrontendContextSkill(documentationRoot),
+                selections,
+                artifacts);
+        }
         AddSkill(
             "feedback-loop",
             "Review local CIS tool usage, possible token savings, repeated failures, and compact-output opportunities.",
@@ -1004,6 +1160,12 @@ internal sealed class RepositoryStarterBinder
             selections,
             artifacts);
         AddSkill(
+            "agent-execution",
+            "Run approved CIS tasks through discovered Codex or Claude providers with bounded permissions, durable attempts, and explicit result reconciliation.",
+            CreateAgentExecutionSkill(documentationRoot),
+            selections,
+            artifacts);
+        AddSkill(
             "delivery-execution",
             "Route model work, render deterministic templates, run resumable workflows, prepare agent envelopes, verify delivery, inspect diagnostics, and govern learning.",
             CreateDeliveryExecutionSkill(documentationRoot),
@@ -1021,6 +1183,85 @@ internal sealed class RepositoryStarterBinder
             ".github/instructions/cis-repository.instructions.md",
             CreateRepositoryInstruction(documentationRoot),
             null));
+
+        const string referenceInstructionDefinition = "guidance.instruction.reference-governance";
+        selections.Add(new RepositoryStarterSelection(
+            referenceInstructionDefinition,
+            "Every initialized repository receives deterministic non-API reference discovery, validation, and drift instructions.",
+            ["cis references module"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            referenceInstructionDefinition,
+            referenceInstructionDefinition,
+            ".github/instructions/cis-reference-governance.instructions.md",
+            CreateReferenceGovernanceInstruction(documentationRoot),
+            null));
+
+        const string ciInstructionDefinition = "guidance.instruction.ci-investigation";
+        selections.Add(new RepositoryStarterSelection(
+            ciInstructionDefinition,
+            "Every initialized repository receives remote CI evidence, privacy, authority, and mutation rules.",
+            ["cis ci module"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            ciInstructionDefinition,
+            ciInstructionDefinition,
+            ".github/instructions/cis-ci-investigation.instructions.md",
+            CreateCiInvestigationInstruction(),
+            null));
+
+        const string aiQualificationInstructionDefinition = "guidance.instruction.ai-model-qualification";
+        selections.Add(new RepositoryStarterSelection(
+            aiQualificationInstructionDefinition,
+            "Every initialized repository receives model qualification, evidence, privacy, and approval rules.",
+            ["cis ai model qualification"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            aiQualificationInstructionDefinition,
+            aiQualificationInstructionDefinition,
+            ".github/instructions/cis-ai-model-qualification.instructions.md",
+            CreateAiModelQualificationInstruction(documentationRoot),
+            null));
+
+        const string mcpInstructionDefinition = "guidance.instruction.mcp-adapter";
+        selections.Add(new RepositoryStarterSelection(
+            mcpInstructionDefinition,
+            "Every initialized repository receives MCP scope, transport, mutation, and evidence rules.",
+            ["cis mcp module"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            mcpInstructionDefinition,
+            mcpInstructionDefinition,
+            ".github/instructions/cis-mcp-adapter.instructions.md",
+            CreateMcpAdapterInstruction(),
+            null));
+
+        const string artifactInstructionDefinition = "guidance.instruction.local-artifact-retention";
+        selections.Add(new RepositoryStarterSelection(
+            artifactInstructionDefinition,
+            "Every initialized repository receives local artifact scope, retention, archive, cleanup, and recovery rules.",
+            ["cis artifacts module"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            artifactInstructionDefinition,
+            artifactInstructionDefinition,
+            ".github/instructions/cis-local-artifact-retention.instructions.md",
+            CreateLocalArtifactRetentionInstruction(documentationRoot),
+            null));
+
+        const string toolkitEvidenceInstructionDefinition = "guidance.instruction.toolkit-parity-evidence";
+        selections.Add(new RepositoryStarterSelection(toolkitEvidenceInstructionDefinition,
+            "Every initialized repository receives template applicability, tooling evidence, policy impact, and structured diagnostics rules.",
+            ["cis generate applicable", "cis agent evidence validate", "cis impact policy analyse", "cis diagnostics doctor"]));
+        artifacts.Add(new RepositoryStarterArtifact(toolkitEvidenceInstructionDefinition,
+            toolkitEvidenceInstructionDefinition, ".github/instructions/cis-toolkit-evidence.instructions.md",
+            CreateToolkitEvidenceInstruction(documentationRoot), null));
+
+        if (HasRole(classification, "frontend-consumer", "mobile-client", "native-frontend"))
+        {
+            const string frontendContextInstructionDefinition = "guidance.instruction.frontend-context";
+            selections.Add(new RepositoryStarterSelection(frontendContextInstructionDefinition,
+                "Frontend-capable repositories receive provider, canonical-route, graph, and framework coverage instructions.",
+                ["cis frontend module", "repository classification"]));
+            artifacts.Add(new RepositoryStarterArtifact(frontendContextInstructionDefinition,
+                frontendContextInstructionDefinition, ".github/instructions/cis-frontend-context.instructions.md",
+                CreateFrontendContextInstruction(documentationRoot), null));
+        }
 
         const string standardsInstructionDefinition = "guidance.instruction.standards-governance";
         selections.Add(new RepositoryStarterSelection(
@@ -1133,17 +1374,25 @@ internal sealed class RepositoryStarterBinder
             CreateFeedbackLoopInstruction(),
             null));
 
+        const string agentExecutionInstructionDefinition = "guidance.instruction.agent-execution";
+        selections.Add(new RepositoryStarterSelection(
+            agentExecutionInstructionDefinition,
+            "Every initialized repository receives provider-neutral agent execution, permission, isolation, provenance, and authority rules.",
+            ["cis curated starter"]));
+        artifacts.Add(new RepositoryStarterArtifact(
+            agentExecutionInstructionDefinition,
+            agentExecutionInstructionDefinition,
+            ".github/instructions/cis-agent-execution.instructions.md",
+            CreateAgentExecutionInstruction(documentationRoot),
+            null));
+
         const string executionInstructionDefinition = "guidance.instruction.delivery-execution";
         selections.Add(new RepositoryStarterSelection(
             executionInstructionDefinition,
             "Every initialized repository receives execution, agent-result, verification, diagnostics, and learning authority rules.",
             ["cis curated starter"]));
-        artifacts.Add(new RepositoryStarterArtifact(
-            executionInstructionDefinition,
-            executionInstructionDefinition,
-            ".github/instructions/cis-delivery-execution.instructions.md",
-            CreateDeliveryExecutionInstruction(documentationRoot),
-            null));
+        artifacts.Add(new RepositoryStarterArtifact(executionInstructionDefinition, executionInstructionDefinition,
+            ".github/instructions/cis-delivery-execution.instructions.md", CreateDeliveryExecutionInstruction(documentationRoot), null));
 
         AddUiFrameworkGuidance(documentationRoot, classification, selections, artifacts);
 
@@ -2405,6 +2654,256 @@ internal sealed class RepositoryStarterBinder
         The ledger under `.cis/local/feedback/` is disposable and non-authoritative. CIS stores command paths, option names, counts, timing, and outcomes—not option values or command output. Do not copy the ledger into canonical documentation unless a reviewed summary is required.
         """;
 
+    private static string CreateAiModelQualificationSkill(string documentationRoot) => $$"""
+        ---
+        name: cis-ai-model-qualification
+        description: Qualify local or explicitly authorized remote models with runtime probes, deterministic benchmarks, prompt-regression datasets, route explanations, and task-class approvals. Use before assigning a model to repository work or after provider, model, prompt, dataset, or policy changes.
+        ---
+
+        # CIS AI model qualification
+
+        1. Read `{{documentationRoot}}/references/ai-routing-profile.md`, `{{documentationRoot}}/references/ai-model-registry.md`, and the applicable repository-owned evaluation dataset.
+        2. Run `cis ai model probe --provider <provider> --model <model> --format agent` for a real capability check.
+        3. Run `cis ai model benchmark --provider <provider> --model <model> --task-class <class> --format agent`.
+        4. Run `cis ai eval prompt-regression --provider <provider> --model <model> --task-class <class> --dataset <path> --format agent`.
+        5. Inspect `.cis/local/ai/qualification/` evidence. Generated text is not retained; use case outcomes, latency, missing-term evidence, and hashes.
+        6. Run `cis ai route explain <capability> --format agent`. Availability alone is never a selected, approved route.
+        7. Only a human reviewer may run `cis ai model approve ... --reviewer <name> --reason <reason> --yes` after all three runtime evidence kinds pass.
+        8. Rerun qualification after provider, model, prompt, dataset, privacy, or route-policy changes. Never lower deterministic expectations merely to make a model pass.
+
+        Remote qualification requires explicit `--allow-remote` authorization for the exact prompts and datasets. Model output is advisory and cannot approve itself, change a score, or become completion evidence.
+        """;
+
+    private static string CreateAiModelQualificationInstruction(string documentationRoot) => $$"""
+        ---
+        applyTo: "**"
+        ---
+
+        # CIS AI model qualification authority
+
+        - Canonical routes, model approvals, and evaluation datasets live beneath `{{documentationRoot}}/references/`; derived qualification evidence lives beneath `.cis/local/ai/qualification/`.
+        - Provider health and model availability are not task-class approval.
+        - Approval requires a passed runtime capability probe, deterministic benchmark, runtime prompt-regression execution, named human reviewer, rationale, and `--yes` confirmation.
+        - Generated text is hashed but not retained in qualification evidence. Deterministic code, never model judgement, calculates pass or failure.
+        - Provider-name conflicts fail closed; module registration order cannot select a provider.
+        - Remote use requires both route permission and explicit `--allow-remote` authorization for the exact submitted content.
+        - Use `cis ai route explain` to surface route, qualification, privacy, and approval reasons. Do not silently fall back to an unapproved model.
+        """;
+
+    private static string CreateMcpAdapterSkill() => """
+        ---
+        name: cis-mcp-adapter
+        description: Expose bounded CIS graph, reference, and change context to a local MCP client. Use when configuring an editor or agent to query an initialized repository through stdio, or when reviewing whether a canonical mutation may be exposed.
+        ---
+
+        # CIS MCP adapter
+
+        1. Start the adapter with an explicit fixed scope: `cis mcp serve --repo <initialized-repository>`.
+        2. Keep the default read-only tool list for discovery and analysis.
+        3. Add `--allow-mutations` only for a bounded session in which canonical or derived changes are intended.
+        4. Every mutation call still requires `confirm=true` for that exact tool invocation.
+        5. Use graph queries, reference inventory, and change listing before broad source reads.
+        6. Treat MCP results exactly like the equivalent CIS CLI/service result; they do not grant approval or prove completion.
+        7. Configure the client with the smallest necessary inherited environment. Do not expose credentials merely because stdio is local.
+
+        The adapter accepts no per-tool repository override, uses line-delimited JSON-RPC over local stdio, and delegates to existing CIS services rather than maintaining another source of workflow logic.
+        """;
+
+    private static string CreateMcpAdapterInstruction() => """
+        ---
+        applyTo: "**"
+        ---
+
+        # CIS MCP adapter authority
+
+        - An MCP process is fixed to the initialized repository passed through `--repo`; tools cannot switch repository scope.
+        - Read tools are the default. Mutation tools are hidden unless `--allow-mutations` is present and must reject calls without `confirm=true`.
+        - MCP delegates to CIS application services. Do not reimplement graph, reference, change, validation, or approval rules in the adapter.
+        - Tool results are evidence, not human approval, acceptance, or completion authority.
+        - Use local stdio. Minimize inherited environment variables and never emit credentials, prompts, or sensitive source content to protocol diagnostics.
+        - Unknown methods, tools, invalid arguments, and unsupported protocol eras fail explicitly with stable JSON-RPC or tool errors.
+        """;
+
+    private static string CreateLocalArtifactRetentionSkill(string documentationRoot) => $$"""
+        ---
+        name: cis-local-artifact-retention
+        description: Inventory, preview, compact, retrieve, restore, and clean derived CIS local artifacts. Use when `.cis/local/` grows, before archiving a completed delivery, or when older diagnostic/test evidence must be recovered.
+        ---
+
+        # CIS local artifact retention
+
+        1. Read `{{documentationRoot}}/references/local-artifact-retention.md`.
+        2. Run `cis artifacts inventory --format agent` and `cis artifacts plan --format agent`.
+        3. For an `archive` family, run `cis artifacts compact --family <name> --yes` only after reviewing candidates. CIS verifies the ZIP before removing originals.
+        4. Use `cis artifacts archives` and `cis artifacts retrieve --archive <id>` for non-destructive inspection.
+        5. Use `cis artifacts restore --archive <id> --yes` only when original local paths should be recovered; conflicts are never overwritten.
+        6. For a `delete` family, run `cis artifacts clean --family <name> --yes`; the cleanup record retains path, size, timestamp, and hash.
+        7. Rerun inventory and repository doctor after storage maintenance.
+
+        Only configured immediate entries beneath `.cis/local/` are eligible. Canonical Markdown, source, configuration, and user-managed files are outside this authority. Never manually delete the archive manifest before its ZIP.
+        """;
+
+    private static string CreateLocalArtifactRetentionInstruction(string documentationRoot) => $$"""
+        ---
+        applyTo: "**"
+        ---
+
+        # CIS local artifact retention authority
+
+        - `{{documentationRoot}}/references/local-artifact-retention.md` is the canonical policy; inventory and archives under `.cis/local/artifacts/` are derived.
+        - Cleanup is limited to configured immediate entries strictly beneath `.cis/local/`; canonical and user-managed paths are never eligible.
+        - Preview before mutation. `compact`, `clean`, and `restore` require `--yes` for the exact operation.
+        - Compaction must create and verify a content-hashed ZIP and manifest before originals are removed.
+        - Retrieval is non-destructive. Restore must verify the archive digest and refuse different existing content.
+        - Delete-policy cleanup retains a hash tombstone. Do not claim deleted content is recoverable from the tombstone.
+        """;
+
+    private static string CreateFrontendContextSkill(string documentationRoot) => $$"""
+        ---
+        name: cis-frontend-context
+        description: Discover and validate framework-neutral frontend screens, routes, components, navigation, state, and API calls. Use before frontend impact analysis, design reconciliation, graph builds, or broad source searches in web, native, or Godot clients.
+        ---
+
+        # CIS frontend context
+
+        1. Read `{{documentationRoot}}/references/repository-profile.md`, `{{documentationRoot}}/references/screen-route-map.md`, and the UI framework profile when present.
+        2. Run `cis frontend discover --format agent`.
+        3. Run `cis frontend validate --strict --format agent`; resolve provider conflicts, route collisions, missing source evidence, and canonical screen-route drift.
+        4. Use `cis frontend inventory --framework <name>` or `--kind <kind>` for bounded routing.
+        5. Rebuild and validate the graph. Frontend observations become derived screen, route, UI-component, navigation, state-store, and API-client nodes.
+        6. Inspect source before making semantic claims. Adapters provide deterministic routing evidence, not full compiler proof.
+
+        Built-in adapters cover React/Next.js, Angular, Vue, SwiftUI, Jetpack Compose, and Godot. Duplicate provider names fail closed; registration order never chooses an adapter.
+        """;
+
+    private static string CreateTemplateApplicabilitySkill(string documentationRoot) => $$"""
+        ---
+        name: cis-template-applicability
+        description: Determine whether a repository-owned deterministic template applies before hand-writing repeated structure. Use before adding scaffolds, repetitive documentation, standard configuration, or generated UI/design assets.
+        ---
+
+        # CIS template applicability
+
+        1. Inspect `{{documentationRoot}}/templates/` with `cis generate status --format agent`.
+        2. Run `cis generate applicable --task <description> --changed-file <path> --format agent`.
+        3. If a candidate applies, inspect its variables, validate it, and render with every required value.
+        4. Record exactly one decision: `cis generate used`, `cis generate not applicable: <specific reason>`, or `cis generate unavailable: <specific reason>`.
+        5. Treat applicability as deterministic routing advice; it does not authorize overwriting human-managed output.
+        """;
+
+    private static string CreateToolingEvidenceSkill() => """
+        ---
+        name: cis-tooling-evidence
+        description: Record and validate exact CIS routing, generation, testing, run, and usage evidence for a changed workstream. Use before handoff, verification, or pull-request readiness checks.
+        ---
+
+        # CIS tooling evidence
+
+        1. Add a `## CIS tooling evidence` section to the task handoff.
+        2. Record exact context, graph, frontend, test-reconciliation, and run-ID evidence that applies.
+        3. Record the deterministic generation decision and a specific reason when no template applies.
+        4. Preserve the local usage ledger, or record a specific bounded bypass reason.
+        5. Run `cis agent evidence validate --evidence <path> --changed-file <path> --strict --format agent`.
+        6. Replace placeholders and resolve every warning before claiming readiness.
+        """;
+
+    private static string CreatePolicyImpactSkill() => """
+        ---
+        name: cis-policy-impact
+        description: Analyse the repository surfaces governed by a changed policy, standard, ADR, or architecture rule. Use before creating remediation work from governance changes.
+        ---
+
+        # CIS policy impact
+
+        1. Add explicit `targets:` front matter using backend, frontend, documentation, infrastructure, security, api, testing, verification, release, or repository-governance.
+        2. Run `cis impact policy analyse --policy <path> --strict --format agent`.
+        3. Review the bounded JSON and Markdown reports under `.cis/local/impact/policy/`.
+        4. Use candidates as deterministic routing input, not proof that every candidate needs a code change.
+        5. Create governed findings or remediation work only after reviewing target meaning and source evidence.
+        """;
+
+    private static string CreateDiagnosticsAnalysisSkill(string documentationRoot) => $$"""
+        ---
+        name: cis-diagnostics-analysis
+        description: Validate and inspect bounded redacted text or structured diagnostics. Use when a test, browser, workflow, container, or application failure needs evidence-led diagnosis.
+        ---
+
+        # CIS diagnostics analysis
+
+        1. Read `{{documentationRoot}}/references/diagnostics-profile.md` and run `cis diagnostics doctor --format agent`.
+        2. Inspect `summary`, then narrow with `events --source --level --contains --since-minutes`.
+        3. Run `analyse` to group stable redacted fingerprints without replacing raw evidence.
+        4. Use `export` only for the bounded normalized JSONL handoff.
+        5. Never enable a sensitive raw source; produce a sanitized repository-relative export first.
+        """;
+
+    private static string CreateToolkitEvidenceInstruction(string documentationRoot) => $$"""
+        ---
+        applyTo: "**"
+        ---
+
+        # CIS deterministic toolkit evidence
+
+        - Before hand-writing repeated structure, run template applicability and record used, not-applicable, or unavailable with a specific reason.
+        - Changed source work requires exact routing and reconciled test run evidence; placeholders are not evidence.
+        - Policy roots declare governed `targets:`. Derived impact reports route review but cannot approve remediation.
+        - Diagnostics may read only enabled, repository-relative, non-sensitive sources from `{{documentationRoot}}/references/diagnostics-profile.md`.
+        - Structured diagnostics remain bounded and redacted. Fingerprints group evidence but do not replace raw test or runtime artifacts.
+        - Run strict tooling-evidence validation before handoff or final verification.
+        """;
+
+    private static string CreateFrontendContextInstruction(string documentationRoot) => $$"""
+        ---
+        applyTo: "**/*.{ts,tsx,js,jsx,vue,swift,kt,kts,gd,tscn}"
+        ---
+
+        # CIS frontend context authority
+
+        - Canonical screen, route, access, and destination meaning remains in `{{documentationRoot}}/references/screen-route-map.md`; `.cis/local/frontend/context.json` is derived.
+        - Run frontend discovery and strict validation before graph-based frontend impact analysis.
+        - Provider-name conflicts and route collisions fail closed. Module registration order is not a conflict policy.
+        - Adapters cover React/Next.js, Angular, Vue, SwiftUI, Jetpack Compose, and Godot while preserving a common observation contract.
+        - Derived observations and graph nodes route agents to source; they do not prove behavior, access control, accessibility, or design approval.
+        - Exclude dependency, build, generated, coverage, Git, and `.cis/local/` trees.
+        """;
+
+    private static string CreateAgentExecutionSkill(string documentationRoot) => $$"""
+    ---
+    name: cis-agent-execution
+    description: Execute one approved CIS task through a discovered Codex or Claude provider with explicit modes, permissions, isolation, durable provenance, cancellation, resumption, and result reconciliation.
+    ---
+
+    # CIS agent execution
+
+    1. Run `cis repo init --root <documentation-root>` when required. If initialization or command discovery fails, run `cis repo doctor` before retrying.
+    2. Read `{{documentationRoot}}/references/agent-provider-profile.md`, the approved change plan, the selected ready task, and repository delivery policy.
+    3. Run `cis agent providers --format agent` and `cis agent provider diagnose <provider> --format agent`; provider availability never grants authority.
+    4. Run `cis agent prepare <change-id> <task-id> --provider <provider> --mode <plan|implement|review> --permission <read-only|workspace-write> --format agent` and inspect the bound digest and permission ceiling.
+    5. Run `cis agent run` with an explicit provider, mode, permission, target, transport, actor, and reason. Workspace-write defaults to an isolated Git worktree whose baseline includes current tracked and non-ignored untracked changes.
+    6. Use `--approve-requests` only when the user explicitly authorizes provider requests within the declared ceiling. Network access and paths outside the bounded workspace remain denied.
+    7. Inspect durable state with `cis agent runs` and `cis agent show`; cancel with an actor and reason. Use `recover` only for a proven orphaned process before an explicit `resume`. A resumed attempt never erases the first attempt.
+    8. Inspect the structured result before `cis agent import-result`. Imported output is evidence only; it cannot approve plans, accept designs, complete tasks, or verify delivery.
+
+    Never copy provider credentials into CIS, infer permission from tool availability, run a non-ready task, bypass the design barrier for downstream work, or treat an agent's completion claim as canonical CIS state. Coordination, wireframe, and visual-design preparation establish the barrier and are therefore eligible before approval.
+    """;
+
+    private static string CreateAgentExecutionInstruction(string documentationRoot) => $$"""
+    ---
+    applyTo: "{{documentationRoot}}/changes/**/tasks/*.md"
+    ---
+
+    # CIS agent execution authority
+
+    - `{{documentationRoot}}/references/agent-provider-profile.md` defines enabled providers, transports, isolation, timeout, and maximum permissions; credentials remain provider-native.
+    - Direct execution requires an approved plan, accepted impacts, and a ready or in-progress task. The global design barrier blocks downstream work, not coordination, wireframe, or visual-design preparation needed to establish it.
+    - Select provider, mode, permission, target, transport, actor, and rationale explicitly. Availability is not authorization.
+    - Workspace-write execution uses an isolated Git worktree, seeded from the exact tracked and non-ignored untracked source baseline when dirty, unless the reviewed profile explicitly permits direct dirty-working-tree execution.
+    - Approve provider requests only when the user authorizes per-run approval and the request is inside the declared filesystem and command ceiling. Network permission remains denied unless a future reviewed contract adds it.
+    - Runs, attempts, events, permissions, process identity, artifact hashes, and results are durable derived evidence under `.cis/local/agents/runs/`.
+    - Cancellation and resumption append provenance. They never discard the first attempt or rewrite canonical Markdown.
+    - A provider result is untrusted evidence. Import it explicitly and preserve CIS as the only authority for plan approval, design approval, task transitions, verification, and final acceptance.
+    """;
+
     private static string CreateDeliveryExecutionSkill(string documentationRoot) => $$"""
     ---
     name: cis-delivery-execution
@@ -2413,10 +2912,10 @@ internal sealed class RepositoryStarterBinder
 
     # CIS delivery execution
 
-    1. Read `{{documentationRoot}}/references/ai-routing-profile.md`, the applicable change plan, task, repository delivery policy, and command manual.
+    1. Read `{{documentationRoot}}/references/ai-routing-profile.md`, `{{documentationRoot}}/references/ai-model-registry.md`, the applicable change plan, task, repository delivery policy, and command manual.
     2. Prefer deterministic `cis generate` and `cis workflow` commands before model generation.
-    3. Use `cis ai evaluate` through a reviewed capability route. Never pass `--allow-remote` without explicit authorization for the exact content.
-    4. Use `cis agent prepare` for one ready task. An imported agent result is evidence, not completion or approval.
+    3. Use `cis ai route explain` and the model-qualification skill before `cis ai evaluate`. Availability is not task-class approval. Never pass `--allow-remote` without explicit authorization for the exact content.
+    4. Use `cis agent prepare`, `cis agent run`, and `cis agent show` for one ready task under the reviewed provider profile. Import an inspected structured result explicitly; it is evidence, not completion or approval.
     5. Record exact checks with `cis verify evidence`; run diff, compare, and validate before requesting human acceptance.
     6. Read only enabled, non-sensitive diagnostic sources. Test harnesses write bounded, redacted evidence beneath `.cis/local/testing/diagnostics/<suite-id>/<run-id>/attempt-<number>/`; inspect the exact workflow attempt log before a diagnostic rerun.
     7. Reconcile test results so log and diagnostic hashes bind to the run, attempt, suite, component, revision, and executed `TC-*` identities.
@@ -2919,7 +3418,9 @@ internal sealed class RepositoryStarterBinder
         4. For an API change, co-update its API row, permission usage and semantics, Problem Details identities, consumers, supported version, and OpenAPI where affected.
         5. Do not remove an older operation or version until its lifecycle, compatibility window, and known consumers are dispositioned.
         6. Update governance specifications only when maintenance rules change.
-        7. Run strict documentation validation, deterministic OpenAPI export, forward-transitive diff against every supported baseline in the same major version, and relevant contract/reference drift checks.
+        7. Run `cis references discover` and preview safe additive canonical updates with `cis references reconcile`. Apply them with `--yes` only after review.
+        8. Run `cis references validate --strict` and `cis references diff --base <delivery-baseline>` for non-API references.
+        9. Run strict documentation validation, deterministic OpenAPI export, and forward-transitive API diff against every supported baseline in the same major version.
 
         ## Output Expectations
 
@@ -2967,6 +3468,62 @@ internal sealed class RepositoryStarterBinder
         ## Output Expectations
 
         Produce aligned implementation and contract artifacts with stable identities, explicit lifecycle/consumer disposition, commands, results, and evidence paths or digests.
+        """;
+
+    private static string CreateReferenceGovernanceInstruction(string documentationRoot) => $$"""
+        ---
+        applyTo: "**/*.{cs,fs,vb,ts,tsx,js,jsx,swift,kt,kts,json,yml,yaml,csproj,fsproj,vbproj,props,targets,toml,md}"
+        ---
+
+        # CIS reference governance instructions
+
+        Before changing a configuration key, permission, command, event, workflow state,
+        invariant, projection, Problem Details identity, package, route, module boundary,
+        entity, or relationship, inspect its canonical row beneath `{{documentationRoot}}/references/`.
+
+        After changing a governed surface:
+
+        1. Run `cis references discover --repo .`.
+        2. Preview additive canonical rows with `cis references reconcile --repo .`; apply with `--yes` only after review.
+        3. Run `cis references validate --repo . --strict` and resolve every finding.
+        4. Run `cis references diff --repo . --base <delivery-baseline>`.
+        5. Update canonical Markdown only from reviewed facts; never copy derived state into it blindly.
+        6. If discovery fails, run `cis repo doctor --repo .`.
+
+        Do not edit `.cis/local/references/`, resolve provider conflicts by load order, or remove
+        a canonical row merely because deterministic source discovery did not find it.
+        """;
+
+    private static string CreateCiInvestigationSkill() => """
+        ---
+        name: cis-ci-investigation
+        description: Inspect remote CI checks, runs, jobs, redacted logs, artifacts, and failure classifications before proposing a focused fix or explicitly confirmed rerun.
+        ---
+
+        # CIS CI investigation
+
+        1. Resolve the exact repository and PR or run identity; do not investigate an inferred target without checking it.
+        2. Use `cis ci status --pr <number>` or bounded `cis ci runs` before fetching logs.
+        3. Inspect jobs and artifact metadata. Download logs only for the failed jobs needed for diagnosis.
+        4. Use `cis ci diagnose --run <id>` and preserve the first-failure classification and evidence path.
+        5. Use `cis ci reproduce --run <id>` to select a focused repository-owned local workflow.
+        6. Treat remote failures as evidence, not as permission to change scope, tests, gates, or policy.
+        7. `cis ci rerun-failed --run <id> --yes` is a remote mutation and requires explicit authorization.
+
+        Never print credentials, upload local evidence, erase the first failing attempt, or claim a rerun passed before retrieving its new result.
+        """;
+
+    private static string CreateCiInvestigationInstruction() => """
+        ---
+        applyTo: ".github/workflows/**/*.{yml,yaml}"
+        ---
+
+        # CIS CI investigation instructions
+
+        Use `cis ci` for remote CI evidence. Start with status/runs, retrieve only the
+        necessary failed jobs and logs, and preserve bounded redacted evidence beneath
+        `.cis/local/ci/`. Remote state cannot approve or complete CIS work. Never run
+        `rerun-failed --yes` without explicit authorization for that remote mutation.
         """;
 
     private static string CreateApiGovernanceInstruction(string documentationRoot) => $$"""
@@ -3018,7 +3575,8 @@ internal sealed class RepositoryStarterBinder
         2. Update matching reference rows with stable IDs, source evidence, lifecycle, and relationships.
         3. Keep command/event identities distinct and connect transitions, invariants, projections, and problems.
         4. Update module boundaries and contract references where the same change crosses them.
-        5. Validate documentation and implementation evidence before handoff.
+        5. Run `cis references discover`, `cis references validate --strict`, and baseline `cis references diff` before handoff.
+        6. Validate documentation and implementation evidence before handoff.
 
         ## Output Expectations
 

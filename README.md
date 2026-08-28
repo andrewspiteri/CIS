@@ -23,7 +23,7 @@ Establish intent
     → review likely impact
     → resolve decisions
     → approve bounded work
-    → prepare human or agent execution
+    → prepare or run bounded human/agent execution
     → compare actual change with approved scope
     → accept completion
     → improve repository knowledge
@@ -397,6 +397,19 @@ cis feedback opportunities --format agent
 
 Structured commands support human, JSON, and agent-oriented output where applicable.
 Standard output remains parseable and diagnostics are written to standard error.
+
+Provider-neutral direct execution is explicit and foreground-only:
+
+```powershell
+cis agent providers --format agent
+cis agent provider diagnose codex --format agent
+cis agent run CIS-0002 WORK-090 --provider codex --transport app-server `
+  --mode implement --permission workspace-write --actor "Andrew Spiteri"
+```
+
+Workspace-write runs use isolated Git worktrees by default. Provider credentials remain
+provider-native, network escalation is denied, run events are streamed and retained under
+`.cis/local/agents/runs/`, and results require explicit import before becoming canonical evidence.
 
 ### Versioning, releases, and validation
 

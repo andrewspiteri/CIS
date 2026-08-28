@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cis.Abstractions;
 
 namespace Cis.Modules.Repository;
 
@@ -14,7 +15,7 @@ internal static class RepositorySecurityStarter
         var hasCode = classification.Components.Any(component => component.Languages.Any(language =>
             language is "csharp" or "typescript" or "javascript" or "swift" or "kotlin" or "gdscript" or "hcl"));
         var hasContainers = classification.Components.Any(component => component.Frameworks.Contains("docker-compose", StringComparer.Ordinal))
-            || Directory.EnumerateFiles(repositoryPath, "Dockerfile*", SearchOption.AllDirectories).Any(path => !Excluded(path));
+            || CisPathSafety.EnumerateFiles(repositoryPath, "Dockerfile*").Any(path => !Excluded(path));
         var hasConfiguration = classification.Components.Any(component => component.Frameworks.Any(framework => framework is "docker-compose" or "terraform"));
 
         if (hasCode)

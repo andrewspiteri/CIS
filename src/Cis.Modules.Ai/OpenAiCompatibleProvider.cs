@@ -5,7 +5,7 @@ using Cis.Abstractions;
 
 namespace Cis.Modules.Ai;
 
-internal sealed class OpenAiCompatibleProvider : IAiProvider
+internal sealed class OpenAiCompatibleProvider : ICisAiProvider
 {
     public string Name => "openai-compatible";
 

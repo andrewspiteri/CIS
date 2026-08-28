@@ -7,7 +7,7 @@ const childProcess = require('child_process');
 
 function resolveWithin(root, relative) {
   if (typeof relative !== 'string' || !relative.trim() || path.isAbsolute(relative)) return undefined;
-  const canonicalRoot = path.resolve(root);
+  const canonicalRoot = path.resolve(root); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- root is a VS Code workspace or an already-contained enumerated directory
   const candidate = path.resolve(canonicalRoot, relative); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- containment is checked below
   return candidate === canonicalRoot || candidate.startsWith(canonicalRoot + path.sep) ? candidate : undefined;
 }
@@ -87,7 +87,7 @@ function markdownFiles(folder, recursive) {
     if (!full) continue;
     if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) files.push(full);
     if (recursive && entry.isDirectory()) {
-      const proposal = path.join(full, 'proposal.md'); if (fs.existsSync(proposal)) files.push(proposal);
+      const proposal = resolveWithin(full, 'proposal.md'); if (proposal && fs.existsSync(proposal)) files.push(proposal);
     }
   }
   return files.sort((a, b) => a.localeCompare(b)).map(file => new CisTreeItem(path.basename(file, '.md'), vscode.TreeItemCollapsibleState.None, file));

@@ -40,6 +40,7 @@ public sealed partial class BrdService
         "/bin/",
         "/obj/",
         "/node_modules/",
+        "/.codex-tmp/",
         "/.next/",
         "/dist/",
         "/build/",
@@ -805,7 +806,7 @@ public sealed partial class BrdService
         ICollection<string> warnings)
     {
         var inspected = 0;
-        foreach (var path in Directory.EnumerateFiles(repository.RepositoryPath, "*.md", SearchOption.AllDirectories))
+        foreach (var path in CisPathSafety.EnumerateFiles(repository.RepositoryPath, "*.md"))
         {
             var normalizedAbsolute = "/" + NormalizePath(path).TrimStart('/') + "/";
             if (ExcludedSegments.Any(segment => normalizedAbsolute.Contains(segment, StringComparison.OrdinalIgnoreCase)))

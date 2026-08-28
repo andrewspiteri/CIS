@@ -11,3 +11,5 @@ coverage/
 *.suo
 artifacts/
 .codex-tmp/
+**/StrykerOutput/
+**/.stryker-tmp/

@@ -4,7 +4,7 @@ using Cis.Abstractions;
 
 namespace Cis.Modules.Ai;
 
-internal sealed class OllamaAiProvider : IAiProvider
+internal sealed class OllamaAiProvider : ICisAiProvider
 {
     private const string DefaultEndpoint = "http://127.0.0.1:11434";
 

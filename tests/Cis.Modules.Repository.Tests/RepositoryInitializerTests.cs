@@ -1444,13 +1444,20 @@ public sealed class RepositoryInitializerTests
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "repository-profile.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "skills", "cis-change-impact", "SKILL.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "skills", "cis-delivery-execution", "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "skills", "cis-agent-execution", "SKILL.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "skills", "cis-security-testing", "SKILL.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "instructions", "cis-delivery-execution.instructions.md")));
+        Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "instructions", "cis-agent-execution.instructions.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, ".github", "instructions", "cis-security-testing.instructions.md")));
+        Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "agent-provider-profile.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "ai-routing-profile.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "diagnostics-profile.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "learning-history.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "workflows", "standard-delivery.md")));
+        Assert.Contains(
+            "cis docs validate --repo . --strict",
+            File.ReadAllText(Path.Combine(repository.Path, "docs", "cis", "workflows", "standard-delivery.md")),
+            StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "security-suite-profile.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "references", "accepted-security-findings.md")));
         Assert.True(File.Exists(Path.Combine(repository.Path, "docs", "cis", "standards", "api-controller-standard.md")));
@@ -2251,6 +2258,9 @@ public sealed class RepositoryInitializerTests
         repository.Write(
             "artifacts/copied/FalseComponent.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        repository.Write(
+            ".codex-tmp/adoption-smoke/FalseTemporaryComponent.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
 
         var component = Assert.Single(new RepositoryClassifier().Classify(repository.Path).Components);
 
@@ -2309,6 +2319,26 @@ public sealed class RepositoryInitializerTests
         var findings = new SecuritySuiteProfileDoctorCheck().Inspect(context);
 
         Assert.DoesNotContain(findings, finding => finding.Code == "CIS-SEC-DOCTOR-007");
+    }
+
+    [Fact]
+    public void TestingDoctor_AcceptsGovernedDotnetTestWrapper()
+    {
+        using var repository = TemporaryRepository.Create();
+        repository.Write(
+            "src/App/App.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        new RepositoryInitializer().Initialize(new RepositoryInitRequest(repository.Path, "docs/cis", DryRun: false, Confirmed: true));
+        repository.Write(
+            "docs/cis/references/test-suite-profile.md",
+            "| Suite ID | Component | Framework | Command | Working directory | Result format | Result path | Coverage path | Mutation path |\n" +
+            "|---|---|---|---|---|---|---|---|---|\n" +
+            "| dotnet-tests | repository | dotnet-test | pwsh tools/run-dotnet-tests.ps1 | . | trx | .cis/local/testing/results/dotnet-tests.trx | .cis/local/testing/coverage/summary.json | - |\n");
+        var context = new CisRepositoryContextResolver().Resolve(repository.Path).Context!;
+
+        var findings = new TestSuiteProfileDoctorCheck().Inspect(context);
+
+        Assert.DoesNotContain(findings, finding => finding.Code == "CIS-TEST-DOCTOR-005");
     }
 
     private sealed class TemporaryRepository : IDisposable

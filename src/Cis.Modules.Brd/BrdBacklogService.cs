@@ -455,11 +455,9 @@ public sealed class BrdBacklogService
         if (item is null) return new FeatureState(state, null, null, null, [$"High-level backlog item was not found: {normalizedId}"]);
         if (item.FeatureSpecification == "not-created")
             return new FeatureState(state, item, null, null, [$"Feature specification has not been started for {normalizedId}."]);
-        var authorityRoot = Path.GetFullPath(state.Authority!.RepositoryPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var path = Path.GetFullPath(Path.Combine(state.Authority.RepositoryPath,
-            item.FeatureSpecification.Replace('/', Path.DirectorySeparatorChar)));
-        if (!path.StartsWith(authorityRoot, StringComparison.OrdinalIgnoreCase))
-            return new FeatureState(state, item, path, item.FeatureSpecification, ["Feature-specification path escapes the authority repository."]);
+        if (!CisPathSafety.TryResolveUnderRoot(state.Authority!.RepositoryPath, item.FeatureSpecification, out var path)
+            || CisPathSafety.ContainsReparsePoint(state.Authority.RepositoryPath, path))
+            return new FeatureState(state, item, null, item.FeatureSpecification, ["Feature-specification path escapes the authority repository or traverses a linked directory."]);
         if (!File.Exists(path))
             return new FeatureState(state, item, null, item.FeatureSpecification, [$"Feature specification file was not found: {item.FeatureSpecification}"]);
         return new FeatureState(state, item, path, item.FeatureSpecification, []);

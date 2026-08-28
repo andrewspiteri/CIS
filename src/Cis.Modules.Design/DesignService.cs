@@ -664,8 +664,9 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
         foreach (var artifact in localArtifacts)
         {
             var path = Path.GetFullPath(Path.Combine(change.RepositoryPath, artifact.Path.Replace('/', Path.DirectorySeparatorChar)));
-            var assetRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(designPath)!, "assets")) + Path.DirectorySeparatorChar;
-            if (path.StartsWith(assetRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(path)) File.Delete(path);
+            var assetRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(designPath)!, "assets"));
+            if (CisPathSafety.IsUnderRoot(assetRoot, path, allowRoot: false)
+                && !CisPathSafety.ContainsReparsePoint(assetRoot, path) && File.Exists(path)) File.Delete(path);
         }
         _changes.AppendEvent(change, "design-rejected", new Dictionary<string, string>
         {
@@ -931,7 +932,7 @@ approval digests and current file hashes before rendering or approving this pack
     {
         var documentation = Path.Combine(change.RepositoryPath, change.DocumentationRoot.Replace('/', Path.DirectorySeparatorChar));
         if (!Directory.Exists(documentation)) return null;
-        return Directory.EnumerateFiles(documentation, "*.md", SearchOption.AllDirectories)
+        return CisPathSafety.EnumerateFiles(documentation, "*.md")
             .Where(path => File.ReadLines(path).Take(30).Any(line => line.Trim().Equals("type: design-guidelines", StringComparison.OrdinalIgnoreCase)))
             .OrderBy(path => path.Contains($"{Path.DirectorySeparatorChar}templates{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)

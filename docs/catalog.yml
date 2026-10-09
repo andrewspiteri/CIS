@@ -1,6 +1,21 @@
 schema_version: 1
 repository: change-impact-studio
 documents:
+  - id: change-impact-studio:plan:engineering-defaults-implementation
+    path: docs/specs/engineering-defaults-implementation-plan.md
+    type: implementation-plan
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:plan:iteration-alignment
+    path: docs/specs/iteration-alignment-plan.md
+    type: implementation-plan
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:plan:agent-interface-defaults
+    path: docs/specs/agent-interface-defaults-plan.md
+    type: implementation-plan
+    status: draft
+    authority: canonical
   - id: change-impact-studio:plan:code-quality-architecture
     path: docs/specs/code-quality-architecture-plan.md
     type: implementation-plan

@@ -32,6 +32,9 @@ Reader entry points:
 
 Canonical starting points:
 
+- [Engineering defaults implementation plan](specs/engineering-defaults-implementation-plan.md) — consolidated task sequence, qualification scenarios and release checklist for a fresh .NET/C# project trial
+- [Iteration completion and standards alignment plan](specs/iteration-alignment-plan.md) — proposed graph rebuild, CIS dependency reconciliation and all-standard alignment review after every completed task; planning only
+- [Agent-facing CLI and skills defaults plan](specs/agent-interface-defaults-plan.md) — proposed default application interfaces and portable workflow skills, with qualification and incremental adoption; planning only
 - [Code quality and architecture plan](specs/code-quality-architecture-plan.md) — proposed readability rules, adaptable architecture recipes, optional shared libraries and bounded refactoring; planning only
 - [Testing harness defaults plan](specs/testing-harness-defaults-plan.md) — proposed language defaults, complete test layers, examples and staged harness migration; planning only
 - [Engineering assurance coverage](references/engineering-assurance-coverage.md) — portable security, testing, browser, contract and tooling safeguards, with verification limits

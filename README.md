@@ -495,6 +495,7 @@ Use these entry points rather than browsing every Markdown file:
 | Eight-page product-definition journey and consolidated activation | [High-level product-definition wizard](docs/specs/high-level-product-definition-wizard-spec.md) |
 | Feature intake, definition, design, delivery review, and implementation reconciliation | [`cis brd feature intake`](docs/manual/cis_brd_feature_intake.md) and [feature-wizard status](docs/manual/cis_brd_feature_wizard_status.md) |
 | Command syntax and behavior | [Command manual](docs/manual/README.md) |
+| Task context, current impact and scoped test evidence in the development source | [Current CIS development](docs/references/current-development.md) |
 | Authorize an outcome and organize its tasks | [Outcome authorization](docs/manual/cis_change_create.md#authorize-the-outcome-once), [planning](docs/manual/cis_plan_build.md) and [shared work accounting](docs/manual/cis_agent_work.md) |
 | Inspect or reuse retained native results | [Incremental testing](docs/manual/cis_test_incremental.md) |
 | Normative engineering rules | [`docs/standards/`](docs/standards/) and the [conformance matrix](docs/references/standards-conformance-matrix.md) |

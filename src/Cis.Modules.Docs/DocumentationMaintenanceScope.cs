@@ -108,7 +108,7 @@ internal sealed partial class DocumentationMaintenanceService
                 var input = graphInputs.Retained.GetValueOrDefault(path);
                 if (Verified(ReadRetainedDocument(input), input is null, entry =>
                     IsVerifiedManagedUpdate(plan, context, entry, ReadRetainedDocument(graphInputs.Retained.GetValueOrDefault(entry)),
-                        !graphInputs.Retained.ContainsKey(entry)))) continue;
+                        !graphInputs.Retained.ContainsKey(entry)), input?.Digest)) continue;
             }
             else if (contributing.Length > 0 && contributing.All(commit =>
             {
@@ -124,13 +124,19 @@ internal sealed partial class DocumentationMaintenanceService
                 "Reconcile the change scope against the working tree.");
             plan.Invalid = true;
 
-            bool Verified(string? before, bool absent, Func<string, bool> verifiedEntry)
+            bool Verified(string? before, bool absent, Func<string, bool> verifiedEntry, string? retainedDigest = null)
             {
                 if (path != catalogPath || catalog is null)
                     return IsVerifiedManagedUpdate(plan, context, path, before, absent);
-                if (before is not null && evidencePrefix is not null && plan.Request.ChangeId is { } changeId && changes is not null)
-                    before = changes.ReplayCatalogRegistration(context.RepositoryPath, changeId, before);
-                return IsVerifiedCatalogUpdate(plan, context, path, before, catalog, verifiedEntry);
+                Func<string, string, string>? dossierRegistration = evidencePrefix is not null
+                    && plan.Request.ChangeId is { } changeId && changes is not null
+                    ? (input, entry) => changes.ReplayCatalogRegistration(context.RepositoryPath, changeId, input, entry)
+                    : null;
+                var content = Read(context, path);
+                if (content is null) return false;
+                if (before is null && retainedDigest is not null)
+                    before = RecoverRetainedCatalog(content, retainedDigest, catalog, verifiedEntry);
+                return IsVerifiedCatalogUpdate(plan, context, path, before, content, catalog, verifiedEntry, dossierRegistration);
             }
         }
     }
@@ -179,19 +185,70 @@ internal sealed partial class DocumentationMaintenanceService
         return NormalizeReceiptText(preserved).TrimEnd() == (cut < 0 ? normalized : normalized[..cut]).TrimEnd();
     }
 
-    private bool IsVerifiedCatalogUpdate(Plan plan, CisRepositoryContext context, string path, string? before,
+    private static string? RecoverRetainedCatalog(string content, string retainedDigest,
         DocumentationCatalog current, Func<string, bool> verifiedEntry)
     {
+        var lines = NormalizeReceiptText(content).Split('\n').ToList();
+        var start = lines.FindIndex(line => CatalogDocumentsKey().IsMatch(line));
+        if (start < 0) return null;
+        var end = CatalogDocumentEnd(lines, start);
+        const int registrationLines = 5;
+
+        // A digest-only participant may prove its previous catalog by removing a
+        // contiguous suffix of verified generated registrations. Exact forward
+        // replay still has to reproduce the current catalog's text.
+        foreach (var entry in current.Documents.Reverse())
+        {
+            var row = end - registrationLines;
+            if (row <= start || !verifiedEntry(entry.Path)) return null;
+            var indent = lines[row][..(lines[row].Length - lines[row].TrimStart(' ').Length)];
+            var expected = CatalogRegistration(entry, indent).TrimEnd('\n').Split('\n');
+            if (!lines.Skip(row).Take(registrationLines).SequenceEqual(expected, StringComparer.Ordinal)) return null;
+            lines.RemoveRange(row, registrationLines);
+            end = row;
+            if (MatchesRetainedCatalog(lines) is { } retained) return retained;
+            if (current.Documents[0] != entry) continue;
+
+            var trailing = CatalogDocumentsKey().Match(lines[start]).Groups["trailing"].Value.Trim();
+            lines[start] = trailing.Length == 0 ? "documents: []" : "documents: [] " + trailing;
+            return MatchesRetainedCatalog(lines);
+        }
+        return null;
+
+        string? MatchesRetainedCatalog(List<string> candidate)
+        {
+            var text = MatchNewline(content, string.Join('\n', candidate));
+            if (Matches(text)) return text;
+            if (!text.EndsWith('\n')) return null;
+            var withoutFinalNewline = text.EndsWith("\r\n", StringComparison.Ordinal) ? text[..^2] : text[..^1];
+            return Matches(withoutFinalNewline) ? withoutFinalNewline : null;
+        }
+
+        bool Matches(string text) => Digest(text) == retainedDigest || Digest("\uFEFF" + text) == retainedDigest;
+    }
+
+    private bool IsVerifiedCatalogUpdate(Plan plan, CisRepositoryContext context, string path, string? before, string content,
+        DocumentationCatalog current, Func<string, bool> verifiedEntry, Func<string, string, string>? dossierRegistration)
+    {
         if (before is null || catalogs.ReadContent(before).Catalog is not { SchemaVersion: 1 } prior) return false;
-        var content = Read(context, path);
-        if (content is null) return false;
         if (SamePortableText(before, content)) return true;
         var additions = current.Documents.Where(entry => !prior.Documents.Contains(entry)).ToArray();
-        if (additions.Length == 0 || prior.Documents.Except(current.Documents).Any()
-            || additions.Any(entry => !verifiedEntry(entry.Path))) return false;
+        if (additions.Length == 0 || prior.Documents.Except(current.Documents).Any()) return false;
         var replay = new Plan(plan.Request);
         replay.Writes.Add(new(context, path, before, before));
-        PlanCatalog(replay, context, prior, additions);
+        foreach (var entry in additions)
+        {
+            if (verifiedEntry(entry.Path))
+            {
+                PlanCatalog(replay, context, prior, [entry]);
+                continue;
+            }
+            if (dossierRegistration is null) return false;
+            var draft = replay.Writes[0];
+            var registered = dossierRegistration(draft.After, entry.Path);
+            if (registered == draft.After) return false;
+            replay.Writes[0] = draft with { After = registered };
+        }
         return replay.Diagnostics.Count == 0 && SamePortableText(replay.Writes.Single().After, content);
     }
 
@@ -238,6 +295,8 @@ internal sealed partial class DocumentationMaintenanceService
         IReadOnlyList<ResolutionEvidence>? Evidence, string Actor, string? AuthorityRef);
     private sealed record ResolutionFile(int SchemaVersion, string ChangeId, IReadOnlyList<Resolution>? Resolutions,
         IReadOnlyList<Resolution>? History = null, string? RepositoryId = null, string? ComparisonBase = null);
+    private sealed record AuthoredComparisonResult(CisDocumentationMaintenanceObligation Obligation,
+        CisDocumentationMaintenanceDiagnostic? RequiredReview);
 
     private static bool ReadSubmittedResolution(Plan plan, string inputPath)
     {
@@ -260,34 +319,49 @@ internal sealed partial class DocumentationMaintenanceService
         var owner = plan.Authority!;
         var candidates = changes?.ListGitChanges(owner.RepositoryPath) ?? [];
         var filename = ResolutionFilename(owner, context);
-        var comparisons = new SortedSet<string>(StringComparer.Ordinal);
+        var comparisons = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        var ownerHead = owner == context ? head : ResolveCommit(owner, "HEAD");
+        var deletedReceipts = candidates.Count != 0 && ownerHead is not null
+            ? DeletedReceiptPaths(owner, ownerHead) : new HashSet<string>(StringComparer.Ordinal);
+        if (deletedReceipts is null)
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", owner.DocumentationRoot.TrimEnd('/') + "/changes",
+                "Git history could not be inspected for retired documentation receipts.",
+                "Restore access to the retained receipt history before checking comprehensive readiness.");
         foreach (var candidate in candidates)
         {
             if (candidate.Scope.EvidenceRoot is not { } root) continue;
             var relative = $"{root.TrimEnd('/')}/{filename}";
+            var prefix = relative[..^5] + "/";
+            var baseline = CandidateGitBaseline(candidate, owner, context);
+            var open = !string.Equals(candidate.Status, "Closed", StringComparison.OrdinalIgnoreCase);
+            var hasReceipt = false;
             if (ReadOptionalReceipt(owner, relative) is { } content)
             {
-                var basis = ReadRetainedResolution(content)?.ComparisonBase ?? CandidateGitBaseline(candidate, owner, context);
-                if (basis is not null && CommitId().IsMatch(basis)) comparisons.Add(basis);
+                hasReceipt = AddComparison(ReadRetainedResolution(content)?.ComparisonBase ?? baseline, open);
             }
-            if (!CisPathSafety.TryResolveUnderRoot(owner.RepositoryPath, relative[..^5], out var directory)
-                || !Directory.Exists(directory) || CisPathSafety.ContainsReparsePoint(owner.RepositoryPath, directory)) continue;
-            foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
+            else if (candidate.Scope.Valid && deletedReceipts?.Contains(relative) == true)
             {
-                var basis = Path.GetFileNameWithoutExtension(path);
-                if (CommitId().IsMatch(basis)) comparisons.Add(basis);
+                var previous = PreviousReceipt(owner, ownerHead!, relative);
+                AddMissingReceipt(relative, previous?.ComparisonBase ?? baseline);
             }
+            if (candidate.Scope.Valid && deletedReceipts is not null)
+                foreach (var path in deletedReceipts.Where(path => path.StartsWith(prefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+                {
+                    var basis = path[prefix.Length..];
+                    if (basis.EndsWith(".json", StringComparison.Ordinal) && CommitId().IsMatch(basis[..^5])
+                        && ReadOptionalReceipt(owner, path) is null)
+                        AddMissingReceipt(path, basis[..^5]);
+                }
+            if (CisPathSafety.TryResolveUnderRoot(owner.RepositoryPath, relative[..^5], out var directory)
+                && Directory.Exists(directory) && !CisPathSafety.ContainsReparsePoint(owner.RepositoryPath, directory))
+                foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
+                    hasReceipt |= AddComparison(Path.GetFileNameWithoutExtension(path), open);
+            if (candidate.Scope.Valid && open && !hasReceipt) AddComparison(baseline, true);
         }
 
-        // A repository can have an open change that has not recorded its first
-        // disposition. Use its retained Git basis when no receipt anchors exist.
-        if (comparisons.Count == 0)
-            foreach (var candidate in candidates.Where(item => item.Scope.Valid && item.Status is not null
-                         && !item.Status.Equals("Closed", StringComparison.OrdinalIgnoreCase)))
-                if (CandidateGitBaseline(candidate, owner, context) is { } basis && CommitId().IsMatch(basis)) comparisons.Add(basis);
-
         var assessed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var basis in comparisons)
+        var reviewed = new List<(string Basis, bool RequiresCurrent, AuthoredComparisonResult Assessment)>();
+        foreach (var (basis, requiresCurrent) in comparisons)
         {
             var portable = new Dictionary<string, string>(StringComparer.Ordinal);
             var revision = ResolveCommit(context, basis);
@@ -302,7 +376,21 @@ internal sealed partial class DocumentationMaintenanceService
             plan.Basis.Add($"retained-base:{context.RepositoryId}:{basis}");
             plan.Basis.AddRange(delta.Select(pair => $"retained-delta:{context.RepositoryId}:{basis}:{pair.Key}:{pair.Value}"));
             assessed.UnionWith(delta.Keys);
-            InspectAuthoredResolutions(plan, context, null, basis, basis, portable, catalog, candidates: candidates);
+            if (InspectAuthoredResolutions(plan, context, null, basis, basis, portable, catalog, candidates: candidates) is { } assessment)
+                reviewed.Add((basis, requiresCurrent, assessment));
+        }
+
+        // A closed comparison can be superseded only by an exact current assessment
+        // on a later Git basis. Active or missing evidence must remain accountable.
+        foreach (var (basis, _, assessment) in reviewed.Where(item => !item.RequiresCurrent && item.Assessment.RequiredReview is not null))
+        {
+            var equivalent = reviewed.Any(item => item.Assessment.RequiredReview is null && item.Basis != basis
+                && item.Assessment.Obligation.SemanticDigest == assessment.Obligation.SemanticDigest
+                && item.Assessment.Obligation.SourceDigest == assessment.Obligation.SourceDigest
+                && Git(context.RepositoryPath, "merge-base", "--is-ancestor", basis, item.Basis) is not null);
+            if (!equivalent) continue;
+            plan.Diagnostics.Remove(assessment.RequiredReview!);
+            plan.Obligations.Remove(assessment.Obligation);
         }
 
         plan.Basis.Add($"base:{context.RepositoryId}:{head}");
@@ -310,9 +398,44 @@ internal sealed partial class DocumentationMaintenanceService
         var remaining = workingAuthoredDelta.Where(pair => !assessed.Contains(pair.Key))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         InspectAuthoredResolutions(plan, context, null, head, head, remaining, catalog, candidates: candidates);
+
+        bool AddComparison(string? basis, bool requiresCurrent)
+        {
+            if (basis is null || !CommitId().IsMatch(basis)) return false;
+            comparisons[basis] = comparisons.GetValueOrDefault(basis) || requiresCurrent;
+            return true;
+        }
+
+        void AddMissingReceipt(string path, string? basis)
+        {
+            AddComparison(basis, true);
+            plan.Basis.Add($"missing-disposition:{owner.RepositoryId}:{path}:{basis}");
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-009", path,
+                "A recorded authored-document disposition is missing.",
+                "Restore the recorded disposition and review any implementation changes since its comparison.");
+        }
     }
 
-    private void InspectAuthoredResolutions(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope? change,
+    private static HashSet<string>? DeletedReceiptPaths(CisRepositoryContext owner, string head)
+    {
+        var root = owner.DocumentationRoot.TrimEnd('/') + "/changes";
+        var history = Git(owner.RepositoryPath, "--literal-pathspecs", "log", "--full-history", "--format=", "--name-only",
+            "--diff-filter=D", "--no-renames", "-z", head, "--", root);
+        var working = Git(owner.RepositoryPath, "--literal-pathspecs", "diff", "--name-only", "--diff-filter=D",
+            "--no-renames", "-z", head, "--", root);
+        return history is null || working is null ? null
+            : (history + working).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static ResolutionFile? PreviousReceipt(CisRepositoryContext owner, string head, string path)
+    {
+        var revision = Git(owner.RepositoryPath, "--literal-pathspecs", "log", "-1", "--format=%H", "--diff-filter=AM",
+            "--no-renames", head, "--", path)?.Trim();
+        return revision is not null && CommitId().IsMatch(revision)
+            ? ReadRetainedResolution(ReadGitFile(owner, revision, path)) : null;
+    }
+
+    private AuthoredComparisonResult? InspectAuthoredResolutions(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope? change,
         string comparisonBase, string historicalBasis, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog,
         GraphAuthoredInputs? graphInputs = null, IReadOnlyList<CisDocumentationChangeCandidate>? candidates = null)
     {
@@ -348,7 +471,7 @@ internal sealed partial class DocumentationMaintenanceService
         var sources = delta.Where(pair => adoptedContracts.Contains(pair.Key)
             || !pair.Key.StartsWith(docs, StringComparison.Ordinal) && !pair.Key.StartsWith(".cis/", StringComparison.Ordinal))
             .OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
-        if (sources.Length == 0) return;
+        if (sources.Length == 0) return null;
 
         var sourcePaths = sources.Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
         // Use the effective source and authored text for a portable receipt. A local
@@ -412,27 +535,33 @@ internal sealed partial class DocumentationMaintenanceService
                     "Commit the assessed participant files before closing the coordinated change.");
         }
 
-        plan.Obligations.Add(new(context.RepositoryId, "authored-impact", path, "required", "complete",
+        var obligation = new CisDocumentationMaintenanceObligation(context.RepositoryId, "authored-impact", path, "required", "complete",
             current ? "current" : "review-required", "unassessed", 0, sources.Select(item => item.Key).ToArray(), sourceBasis, docBasis)
         {
             ArtifactIds = ids,
-        });
+        };
+        plan.Obligations.Add(obligation);
+        CisDocumentationMaintenanceDiagnostic? requiredReview = null;
         if (!current)
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-009", path,
+        {
+            requiredReview = new("CIS-DOC-MAINT-009", context.RepositoryId, path,
                 "The effective implementation delta needs a current authored-document or no-impact disposition.",
                 change is null
                     ? "Record a change disposition for this Git comparison and the reported digests."
                     : "Inspect the affected source and documents, then submit a version-1 resolution with the reported digests.");
+            plan.Diagnostics.Add(requiredReview);
+        }
+        var assessment = new AuthoredComparisonResult(obligation, requiredReview);
 
         if (plan.SubmittedResolution is not { } candidate || change?.EvidenceRoot is null
-            || (candidate.RepositoryId ?? authority.RepositoryId) != context.RepositoryId) return;
+            || (candidate.RepositoryId ?? authority.RepositoryId) != context.RepositoryId) return assessment;
         plan.ResolutionMatched = true;
         if (!ValidResolutions(candidate with { ComparisonBase = candidate.ComparisonBase ?? comparisonBase },
                 plan.Request.ChangeId, context, participants, ids, sourceBasis, docBasis,
                 comparisonBase, historicalBasis, evidencePaths, graphInputs, permitDecision: true))
         {
             Invalid(plan, "The resolution must identify the selected repository, current digests, affected artifacts and resolvable actor evidence.");
-            return;
+            return assessment;
         }
         var previous = priorRecord?.Resolutions ?? [];
         var history = (priorRecord?.History ?? []).Concat(previous).TakeLast(32).ToArray();
@@ -447,6 +576,7 @@ internal sealed partial class DocumentationMaintenanceService
             }, ResolutionJson) + "\n";
             plan.Writes.Add(new(owner, path, priorText, after));
         }
+        return assessment;
 
         (string? Content, ResolutionFile? Record) ReadReceipt(string receiptPath)
         {

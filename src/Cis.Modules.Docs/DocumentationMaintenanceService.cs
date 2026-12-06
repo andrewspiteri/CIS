@@ -40,6 +40,7 @@ internal sealed partial class DocumentationMaintenanceService(
         public List<CisDocumentationLegacyDebt> LegacyDebt { get; } = [];
         public Dictionary<string, CisRepositoryContext> RepositoryContexts { get; } = new(StringComparer.Ordinal);
         public IReadOnlyList<string> WorkspaceRoots { get; set; } = [];
+        public IReadOnlyDictionary<string, string> WorkspaceParticipants { get; set; } = new Dictionary<string, string>();
         public List<string> Basis { get; } = [];
         public Dictionary<string, string> SelectedGitBases { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HashSet<string>> SelectedFamilies { get; } = new(StringComparer.Ordinal);
@@ -136,10 +137,8 @@ internal sealed partial class DocumentationMaintenanceService(
         }
 
         var context = plan.Authority = authority.Context;
-        if (Interrupted(context))
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-010", ".cis/local/documentation-maintenance/pending",
-                "A documentation publication was interrupted.", "Inspect the recovery inventory and restore the listed files before retrying.");
-        InspectWorkspaceParticipantRecovery(plan, context);
+        var interruptedAtStart = InspectAuthorityInterruption(plan, context);
+        var awaitingWorkspaceRecovery = InspectWorkspaceParticipantRecovery(plan, context);
         InspectGraphPublication(plan, context);
 
         CisDocumentationChangeScope? change = null;
@@ -159,6 +158,8 @@ internal sealed partial class DocumentationMaintenanceService(
 
         var participants = workspace?.Workspace?.DeliveryRepositories ?? [];
         plan.WorkspaceRoots = workspace?.Workspace?.Repositories.Select(member => member.RepositoryPath).ToArray() ?? [];
+        plan.WorkspaceParticipants = participants.ToDictionary(member => member.Id,
+            member => Path.TrimEndingDirectorySeparator(Path.GetFullPath(member.RepositoryPath)), StringComparer.Ordinal);
         if (request.RepositoryIds?.Any(id => id != context.RepositoryId && participants.All(member => member.Id != id)) == true)
         {
             Invalid(plan, "The selected scope includes an unregistered owned repository.");
@@ -179,6 +180,7 @@ internal sealed partial class DocumentationMaintenanceService(
         InspectRepository(plan, context, request.BaseRevision ?? change?.BaseRevision, change, assessments);
         if (plan.Invalid) return;
 
+        var inspectedParticipants = new List<(CisRepositoryContext Context, bool Required)>();
         foreach (var member in participants.OrderBy(item => item.Id, StringComparer.Ordinal))
         {
             var participant = repositories.Resolve(member.RepositoryPath);
@@ -194,7 +196,9 @@ internal sealed partial class DocumentationMaintenanceService(
             }
 
             var selected = request.RepositoryIds is not { Count: > 0 } selectedIds || selectedIds.Contains(member.Id, StringComparer.Ordinal);
-            InspectParticipantPublication(plan, owned, selected || request.Publication || plan.WorkspaceMembershipChanged);
+            var required = selected || request.Publication || plan.WorkspaceMembershipChanged;
+            InspectParticipantPublication(plan, owned, required);
+            inspectedParticipants.Add((owned, required));
             if (!selected)
             {
                 if (references?.Assess(owned.RepositoryPath) is { RepositoryConfigurationValid: true } assessment)
@@ -206,6 +210,10 @@ internal sealed partial class DocumentationMaintenanceService(
             InspectRepository(plan, owned, basis, change, assessments);
         }
 
+        if (!interruptedAtStart) InspectAuthorityInterruption(plan, context);
+        if (!awaitingWorkspaceRecovery) InspectWorkspaceParticipantRecovery(plan, context);
+        foreach (var (participant, required) in inspectedParticipants)
+            if (!plan.UnsettledParticipants.Contains(participant.RepositoryId)) InspectParticipantPublication(plan, participant, required);
         if (request.Workspace && !plan.Invalid)
             InspectProjections(plan, context, participants, assessments);
         foreach (var check in plan.ScopeChecks) check();

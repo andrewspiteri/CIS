@@ -16,7 +16,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
     private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash,
-        string? TransactionId = null);
+        string? TransactionId = null, IReadOnlyDictionary<string, string>? WorkspaceParticipants = null);
     private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest,
         IReadOnlyList<string> ParticipantRepositoryIds);
     private sealed record WorkspaceParticipantRecovery(string TransactionId, string AuthorityRepositoryId, string ParticipantRepositoryId);
@@ -284,6 +284,14 @@ internal sealed partial class DocumentationMaintenanceService
             "Preview and apply documentation maintenance again in the publication's original repository or workspace scope.");
     }
 
+    private static bool InspectAuthorityInterruption(Plan plan, CisRepositoryContext authority)
+    {
+        if (!Interrupted(authority)) return false;
+        Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", Pending,
+            "A documentation publication was interrupted.", "Inspect the recovery inventory and restore the listed files before retrying.");
+        return true;
+    }
+
     private static void InspectParticipantPublication(Plan plan, CisRepositoryContext participant, bool blocking = true)
     {
         if (InspectWorkspaceParticipantRecovery(plan, participant, blocking)) return;
@@ -323,7 +331,8 @@ internal sealed partial class DocumentationMaintenanceService
         var path = SafePath(authority, PendingGraph);
         if (File.Exists(path)) return false;
         var marker = new GraphPublication(authority.RepositoryId, verified.Request.Workspace,
-            PublicationScopePath(verified), verified.Hash, transactionId);
+            PublicationScopePath(verified), verified.Hash, transactionId,
+            verified.Request.Workspace ? verified.WorkspaceParticipants : null);
         ReplaceIfCurrent(path, expected: null, JsonSerializer.SerializeToUtf8Bytes(marker, ResolutionJson),
             path + "." + Guid.NewGuid().ToString("N") + ".tmp");
         return true;
@@ -339,6 +348,10 @@ internal sealed partial class DocumentationMaintenanceService
             || publication.Workspace != plan.Request.Workspace
             || !string.Equals(publication.ScopePath, PublicationScopePath(plan), CisPathSafety.PlatformComparison))
             throw new InvalidDataException("The pending graph publication does not match the selected repository or workspace scope.");
+        if (publication.Workspace && (publication.WorkspaceParticipants is null
+            || publication.WorkspaceParticipants.Any(member => !plan.WorkspaceParticipants.TryGetValue(member.Key, out var path)
+                || !string.Equals(member.Value, path, CisPathSafety.PlatformComparison))))
+            throw new InvalidDataException("The pending graph publication still requires its original workspace participants.");
         return publication;
     }
 
@@ -373,6 +386,7 @@ internal sealed partial class DocumentationMaintenanceService
             Inspect(reinspected);
             if (reinspected.Invalid || reinspected.MalformedResolutionPaths.Except(final.MalformedResolutionPaths).Any())
                 throw new InvalidDataException("The settled publication could not be verified against the refreshed graph.");
+            _ = ReadGraphPublication(reinspected, marker);
             File.Delete(marker);
             reinspected.Diagnostics.RemoveAll(item => item.Artifact == PendingGraph && item.Code == "CIS-DOC-MAINT-010");
             return reinspected;
@@ -519,6 +533,7 @@ internal sealed partial class DocumentationMaintenanceService
             var title = "Workspace observed " + kind.Replace('-', ' ');
             var body = new StringBuilder("\n\nThis view summarizes the effective working-tree scope of owned participants.\n\n");
             if (group.Length == 0) body.Append("No owned participants contributed facts in the selected workspace.\n\n");
+            var ownershipConflict = false;
             foreach (var item in group)
             {
                 var basis = workingBases[item.RepositoryId];
@@ -533,7 +548,12 @@ internal sealed partial class DocumentationMaintenanceService
                         ? Relative(contributor, item.Family.CanonicalPath) : item.Family.CanonicalPath;
                     previous = Read(contributor, artifact);
                 }
-                body.Append(RenderFacts(item.RepositoryId, item.Family, includeRepository: true, previous: previous));
+                body.Append(RenderFacts(item.RepositoryId, item.Family, out var workflowConflict, includeRepository: true, previous: previous));
+                if (workflowConflict is not null)
+                {
+                    ownershipConflict = true;
+                    AddWorkflowOwnershipConflict(plan, item.RepositoryId, path, workflowConflict, required);
+                }
                 if (required && plan.Request.Publication && !HasCommittedReference(basis, item.Family, revision))
                     Add(plan, item.RepositoryId, "CIS-DOC-MAINT-002", path,
                         "A selected participant source or reference has no verified committed basis.",
@@ -551,6 +571,8 @@ internal sealed partial class DocumentationMaintenanceService
                 Add(plan, context.RepositoryId, missing ? "CIS-DOC-MAINT-002" : "CIS-DOC-MAINT-003", path,
                     "The workspace projection does not have complete participant coverage.", "Restore required sources and reconcile their extraction findings.", required);
             }
+            else if (ownershipConflict)
+                currency = "review-required";
             else
             {
                 string? after = null;

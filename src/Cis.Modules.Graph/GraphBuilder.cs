@@ -667,7 +667,9 @@ public sealed partial class GraphBuilder
                     "declared",
                     "cis.markdown.reference-table/1",
                     "high");
-                var lifecycle = MarkdownGraphExtractor.GetValue(row, "Status");
+                var lifecycle = table.Family.Subtype == "package" && MarkdownGraphExtractor.GetValue(row, "Inventory") == "Historical"
+                    ? "historical"
+                    : MarkdownGraphExtractor.GetValue(row, "Status");
                 var properties = new SortedDictionary<string, string>(StringComparer.Ordinal);
                 foreach (var pair in row.OrderBy(pair => pair.Key, StringComparer.Ordinal))
                 {

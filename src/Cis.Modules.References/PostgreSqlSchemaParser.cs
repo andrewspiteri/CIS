@@ -39,14 +39,18 @@ internal sealed partial class PostgreSqlSchemaParser(
                 else if (reader.Try("alter"))
                 {
                     if (!ordered) throw new InvalidDataException("A SQL alteration requires an explicitly ordered schema target.");
-                    reader.Require("table");
-                    if (allowBlock)
+                    if (reader.Try("sequence")) AlterSequenceOwnership(reader);
+                    else
                     {
-                        var staged = model.Copy();
-                        new PostgreSqlSchemaParser(staged, defaultSchema, schemaIdentifiers, ordered).AlterTable(reader, source);
-                        model.Commit(staged);
+                        reader.Require("table");
+                        if (allowBlock)
+                        {
+                            var staged = model.Copy();
+                            new PostgreSqlSchemaParser(staged, defaultSchema, schemaIdentifiers, ordered).AlterTable(reader, source);
+                            model.Commit(staged);
+                        }
+                        else AlterTable(reader, source);
                     }
-                    else AlterTable(reader, source);
                 }
                 else if (reader.Try("drop"))
                 {

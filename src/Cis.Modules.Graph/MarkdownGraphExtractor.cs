@@ -96,8 +96,8 @@ internal static class MarkdownGraphExtractor
         var owned = Array.FindIndex(lines, line => line.StartsWith("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal));
         var ownedEnd = Array.IndexOf(lines, "<!-- cis:documentation-maintenance:end -->");
         var managed = false;
-        IReadOnlyList<string>? workspaceHeaders = null;
-        var workspaceRows = new List<IReadOnlyDictionary<string, string>>();
+        IReadOnlyList<string>? collectedHeaders = null;
+        var collectedRows = new List<IReadOnlyDictionary<string, string>>();
         for (var index = Math.Max(0, owned); index + 1 < lines.Length && (ownedEnd < 0 || index < ownedEnd); index++)
         {
             if (lines[index].StartsWith("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)) managed = true;
@@ -127,17 +127,28 @@ internal static class MarkdownGraphExtractor
                 rows.Add(row);
             }
 
-            if (workspace && workspaceHeaders is not null && !workspaceHeaders.SequenceEqual(headers, StringComparer.Ordinal))
+            var collectPackages = managed && slug == "package-catalogue";
+            if (collectPackages && collectedHeaders is not null
+                && headers.SequenceEqual(collectedHeaders.Append("Inventory"), StringComparer.Ordinal))
+            {
+                var existing = collectedRows.Select(row => CreateReferenceLocalId(family, CreateIdentityParts(family, row)))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                collectedRows.AddRange(rows.Where(row => GetValue(row, "Inventory") == "Historical"
+                    && existing.Add(CreateReferenceLocalId(family, CreateIdentityParts(family, row)))));
+                continue;
+            }
+            if ((workspace || collectPackages) && collectedHeaders is not null && !collectedHeaders.SequenceEqual(headers, StringComparer.Ordinal))
                 continue;
             if (managed && headers.Contains("ID", StringComparer.Ordinal) && headers.Contains("Name", StringComparer.Ordinal))
                 family = family with { IdentityFields = ["ID"], LabelFields = ["Name"] };
-            if (!workspace) return new ExtractedReferenceTable(family, headers, rows);
-            workspaceHeaders ??= headers;
-            workspaceRows.AddRange(rows);
+            if (!workspace && !collectPackages) return new ExtractedReferenceTable(family, headers, rows);
+            if (collectPackages && !workspace && collectedHeaders is not null) continue;
+            collectedHeaders ??= headers;
+            collectedRows.AddRange(rows);
         }
 
         // A retired owned-participant view has no active rows.
-        return new ExtractedReferenceTable(family, workspaceHeaders ?? (workspace ? family.IdentityFields : []), workspaceRows);
+        return new ExtractedReferenceTable(family, collectedHeaders ?? (workspace ? family.IdentityFields : []), collectedRows);
     }
 
     public static string? ExtractGoverningDocumentId(string content)

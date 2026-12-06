@@ -7,7 +7,7 @@ namespace Cis.Modules.Docs;
 
 internal sealed partial class DocumentationMaintenanceService
 {
-    private static void RenderLifecycleRows(StringBuilder output, string kind, IReadOnlyList<CisReferenceObservation> facts,
+    private static string? RenderLifecycleRows(StringBuilder output, string kind, IReadOnlyList<CisReferenceObservation> facts,
         string? previous, Func<IEnumerable<string>, IReadOnlyList<string>> qualify)
     {
         var events = kind == "event-dictionary";
@@ -15,8 +15,10 @@ internal sealed partial class DocumentationMaintenanceService
             ? new[] { "Event ID", "Event name", "Event type", "Producer", "Consumers", "Triggering command", "Payload summary",
                 "Ordering / idempotency", "Sensitivity", "Status", "Evidence" }
             : new[] { "Workflow ID", "Workflow", "State", "Meaning", "Allowed transitions", "Triggering commands", "Blocking rules",
-                "Terminal", "Visibility / search behavior", "Status" };
+                "Terminal", "Visibility / search behavior", "Status", "Evidence" };
         var historical = ReadReferenceRows(previous, headers[0], headers[1]);
+        var workflowIds = new Dictionary<(string Name, string Source), string>();
+        if (!events && MatchWorkflowOwners(facts, historical, workflowIds) is { } conflict) return conflict;
         var reserved = historical.Select(row => row[headers[0]])
             .Concat(facts.Where(fact => HasExplicitLifecycleId(events, fact.Identity)).Select(fact => fact.Identity))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -34,15 +36,17 @@ internal sealed partial class DocumentationMaintenanceService
             var name = events || workflow.Length == 0 ? fact.DisplayName : workflow;
             var state = Property(fact, "state");
             if (!events && state.Length == 0) state = "unknown";
+            var workflowId = workflowIds.GetValueOrDefault((name, fact.SourcePath));
             var matches = historical.Where(row => explicitId
                 ? row[headers[0]].Equals(fact.Identity, StringComparison.OrdinalIgnoreCase)
-                : row.GetValueOrDefault(headers[1]) == name).ToArray();
+                : row.GetValueOrDefault(headers[1]) == name
+                    && (events || row[headers[0]].Equals(workflowId, StringComparison.OrdinalIgnoreCase))).ToArray();
             var states = matches.Where(row => events || row.GetValueOrDefault("State") == state).ToArray();
-            var provenance = events ? "Evidence" : "Meaning";
-            var requireMatchingSource = events && !explicitId;
             var permitUnlocated = ambiguousEventNames?.Contains(name) != true;
-            var known = FindLifecycleRow(states, fact.SourcePath, headers[0], provenance, requireMatchingSource, permitUnlocated);
-            var retained = known ?? FindLifecycleRow(matches, fact.SourcePath, headers[0], provenance, requireMatchingSource, permitUnlocated);
+            var known = events ? FindLifecycleRow(states, fact.SourcePath, headers[0], "Evidence", !explicitId, permitUnlocated)
+                : states.FirstOrDefault();
+            var retained = known ?? (events ? FindLifecycleRow(matches, fact.SourcePath, headers[0], "Evidence", !explicitId, permitUnlocated)
+                : matches.FirstOrDefault());
             if (explicitId && retained?.GetValueOrDefault(headers[1]) is { Length: > 0 } retainedName) name = retainedName;
             var id = retained?.GetValueOrDefault(headers[0])
                 ?? (explicitId ? fact.Identity : AllocateLifecycleId(events, fact, name, reserved, generated));
@@ -52,15 +56,63 @@ internal sealed partial class DocumentationMaintenanceService
             string[] values = events
                 ? [id, name, Keep("Event type"), Keep("Producer"), Keep("Consumers"), Keep("Triggering command"), Keep("Payload summary"),
                     Keep("Ordering / idempotency"), Keep("Sensitivity"), Keep("Status", "Draft"), fact.SourcePath]
-                : [id, name, state, Keep("Meaning", $"Declared state; evidence: {fact.SourcePath}. Transition semantics require review."),
+                : [id, name, state, WorkflowMeaning(known),
                     Keep("Allowed transitions"), Keep("Triggering commands"), Keep("Blocking rules"), Keep("Terminal"),
-                    Keep("Visibility / search behavior"), Keep("Status", "Draft")];
+                    Keep("Visibility / search behavior"), Keep("Status", "Draft"), fact.SourcePath];
             TableRow(output, qualify(values));
         }
         foreach (var row in historical.Where(row => IsRetiredStatus(row.GetValueOrDefault("Status"))))
             if (emitted.Add((row[headers[0]].ToUpperInvariant(), events ? "" : row.GetValueOrDefault("State", "unknown"))))
                 TableRow(output, qualify(headers.Select(header => row.GetValueOrDefault(header, "unknown"))));
+        return null;
     }
+
+    private static string? MatchWorkflowOwners(IReadOnlyList<CisReferenceObservation> facts,
+        IReadOnlyList<IReadOnlyDictionary<string, string>> historical, Dictionary<(string Name, string Source), string> ids)
+    {
+        var ownedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var workflow in facts.Where(fact => !HasExplicitLifecycleId(false, fact.Identity))
+                     .GroupBy(fact => Property(fact, "workflow") is { Length: > 0 } name ? name : fact.DisplayName, StringComparer.Ordinal))
+        {
+            var sourceGroups = workflow.GroupBy(fact => fact.SourcePath, StringComparer.Ordinal).ToArray();
+            if (sourceGroups.Any(group => group.Select(fact => fact.Line).Distinct().Skip(1).Any()))
+                return $"Workflow '{workflow.Key}' has more than one declaration in a source file.";
+            var sources = sourceGroups.Select(group => group.Key).ToArray();
+            foreach (var rows in historical.Where(row => row["Workflow"] == workflow.Key)
+                         .GroupBy(row => row["Workflow ID"], StringComparer.OrdinalIgnoreCase))
+            {
+                var locations = rows.SelectMany(WorkflowEvidence).Distinct(StringComparer.Ordinal).ToArray();
+                if (locations.Length == 0 && rows.All(row => IsRetiredStatus(row.GetValueOrDefault("Status")))) continue;
+                var candidates = locations.Length == 0 ? sources
+                    : sources.Where(source => locations.Any(location => MatchesLifecycleSource(location, source))).ToArray();
+                if (candidates.Length == 0) continue;
+                if (candidates.Length > 1)
+                    return $"Workflow '{workflow.Key}' has ambiguous source ownership for '{rows.Key}'.";
+                if (!ids.TryAdd((workflow.Key, candidates[0]), rows.Key) || !ownedIds.Add(rows.Key))
+                    return $"Workflow '{workflow.Key}' has conflicting source ownership for '{rows.Key}'.";
+            }
+        }
+        return null;
+    }
+
+    private const string LegacyWorkflowMeaningStart = "Declared state; evidence: ";
+    private const string LegacyWorkflowMeaningEnd = ". Transition semantics require review.";
+
+    private static string WorkflowMeaning(IReadOnlyDictionary<string, string>? row)
+        => row?.GetValueOrDefault("Meaning") is { Length: > 0 } meaning && LegacyWorkflowSource(meaning) is null
+            ? meaning : "Declared state. Transition semantics require review.";
+
+    private static IEnumerable<string> WorkflowEvidence(IReadOnlyDictionary<string, string> row)
+    {
+        var evidence = LifecycleEvidenceLocations(row.GetValueOrDefault("Evidence")).Where(HasSourceLocator).ToArray();
+        if (evidence.Length > 0) return evidence;
+        return LegacyWorkflowSource(row.GetValueOrDefault("Meaning")) is { } source ? [source] : [];
+    }
+
+    private static string? LegacyWorkflowSource(string? meaning)
+        => meaning?.StartsWith(LegacyWorkflowMeaningStart, StringComparison.Ordinal) == true
+            && meaning.EndsWith(LegacyWorkflowMeaningEnd, StringComparison.Ordinal)
+            ? meaning[LegacyWorkflowMeaningStart.Length..^LegacyWorkflowMeaningEnd.Length].Replace('\\', '/') : null;
 
     private static void RenderPackageRows(StringBuilder output, IReadOnlyList<CisReferenceObservation> facts,
         string? previous, Func<IEnumerable<string>, IReadOnlyList<string>> qualify)
@@ -120,18 +172,21 @@ internal sealed partial class DocumentationMaintenanceService
         string source, string idHeader, string provenance, bool requireMatchingSource, bool permitUnlocated)
     {
         var matches = rows.Where(row => requireMatchingSource
-            ? EvidenceLocations(row).Any(location => location == source || location.StartsWith(source + ":", StringComparison.Ordinal)
-                || location.StartsWith(source + "#", StringComparison.Ordinal))
+            ? LifecycleEvidenceLocations(row.GetValueOrDefault(provenance)).Any(location => MatchesLifecycleSource(location, source))
             : row.GetValueOrDefault(provenance)?.Contains(source, StringComparison.Ordinal) == true).ToArray();
         if (matches.Length == 0 && requireMatchingSource
-            && (!permitUnlocated || rows.Any(row => EvidenceLocations(row).Any(HasSourceLocator)))) return null;
+            && (!permitUnlocated || rows.Any(row => LifecycleEvidenceLocations(row.GetValueOrDefault(provenance)).Any(HasSourceLocator)))) return null;
         var candidates = matches.Length > 0 ? matches : rows;
         return candidates.Select(row => row[idHeader]).Distinct(StringComparer.Ordinal).Take(2).Count() == 1 ? candidates[0] : null;
-
-        IEnumerable<string> EvidenceLocations(IReadOnlyDictionary<string, string> row) =>
-            (row.GetValueOrDefault(provenance) ?? "").Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(location => location.Trim('`', ' ').Replace('\\', '/'));
     }
+
+    private static IEnumerable<string> LifecycleEvidenceLocations(string? evidence)
+        => (evidence ?? "").Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(location => location.Trim('`', ' ').Replace('\\', '/'));
+
+    private static bool MatchesLifecycleSource(string location, string source)
+        => location == source || location.StartsWith(source + ":", StringComparison.Ordinal)
+            || location.StartsWith(source + "#", StringComparison.Ordinal);
 
     private static bool HasSourceLocator(string location)
         => location.Contains('/') || location.Contains('\\') || LifecycleSourceFile().IsMatch(location);

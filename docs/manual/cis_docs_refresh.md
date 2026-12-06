@@ -26,7 +26,7 @@ cis docs refresh --workspace <path> [--change <id>] [--format human|json|agent]
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 
-A comprehensive Git check revisits the retained authored-comparison bases as well as working-tree changes. Committing an implementation edit keeps any affected authored disposition subject to review. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
+A comprehensive Git check revisits the retained authored-comparison bases as well as working-tree changes. Committing an implementation edit keeps any affected authored disposition subject to review. A tracked receipt that disappears blocks comprehensive readiness. A current receipt from a later change can cover a closed comparison when its Git base follows the earlier base and its validated source and document digests cover the same affected scope. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
 
 ## Repairing documentation
 
@@ -38,11 +38,15 @@ Existing repositories can record `documentationDebt` entries in `.cis/engineerin
 
 After an upgrade, run `cis references discover` to refresh a disposable inventory created under an earlier identity schema. `cis references reconcile` remains additive for legacy tables. Use `cis docs refresh` for sections with managed ownership.
 
+When adopting existing workflow rows, use the Evidence column to bind a governed workflow ID to its declaration's repository-relative path. This identifies the owner when separate implementations declare workflows with the same name. The managed rows retain the evidence path and the authored Meaning values.
+
+Discovered package declarations enter the catalogue as Draft. An adopted catalogue may contain the older Active label. The original table preserves that label, and the managed table uses Draft until a maintainer records Verified.
+
 ## Generate a source-bound PostgreSQL export
 
 Use an export when an ordered installation or migration needs database settings or stored state to resolve a SQL guard. Run the exact selected sources in deployment order against an authorized disposable PostgreSQL instance. Apply the repository's declared schema and other deployment inputs. Record the source revision, target parameters, server version, encoding, and relevant settings used to produce the result.
 
-Collect the selected schema with `pg_dump --schema-only --no-owner --no-acl --no-comments --schema=<name> <database>`. Review the dump and retain the generated object definitions in order. Omit only the dump's transport and session scaffolding, such as the psql restriction markers, session setup, and default tablespace and access-method settings emitted for the dump. Preserve the table definitions, defaults, constraints, indexes, and `ALTER COLUMN ... ADD GENERATED ... AS IDENTITY` declarations with their sequence options. [PostgreSQL pg_dump reference](https://www.postgresql.org/docs/18/app-pgdump.html)
+Collect the selected schema with `pg_dump --schema-only --no-owner --no-acl --no-comments --schema=<name> <database>`. Review the dump and retain the generated object definitions in order. Omit only the dump's transport and session scaffolding, such as the psql restriction markers, session setup, and default tablespace and access-method settings emitted for the dump. Preserve table definitions, defaults, constraints, indexes, and identity declarations with their sequence options. For serial columns, keep the generated sequence, the `ALTER SEQUENCE ... OWNED BY` statement, and the column's `nextval` default. CIS documents the table column and default. [PostgreSQL pg_dump reference](https://www.postgresql.org/docs/18/app-pgdump.html)
 
 Save the generated SQL in a `*.schema-export.json` file with `schemaVersion: 1`, the target ID in `target`, the generating tool and version in `generator`, and the SQL text in `sql`. The `sourceDigests` object maps repository-relative filenames of the original sources and recorded target inputs to their SHA-256 digests. Normalize line endings to LF before hashing the UTF-8 bytes of each input. Keep the original guarded source files as the digest inputs.
 
@@ -77,13 +81,17 @@ A standalone change created without Git can use its retained graph input snapsho
 
 ## Recovering an interrupted publication
 
-If the command reports interrupted publication after the publishing process has stopped, use the journal in `.cis/local/documentation-maintenance/pending` in the repository or workspace authority that started the publication. Compare `inventory.json` and its saved originals with the current files before restoring the attempt's writes. Reconcile concurrent edits before retiring the journal.
+If the command reports interrupted publication after the publishing process has stopped, use the journal in `.cis/local/documentation-maintenance/pending` in the repository or workspace authority that started the publication. Hold exclusive handles on `apply.lock` in the same recovery directory of the authority and each affected participant while inspecting or changing the recovery state. Acquire the locks in absolute path order, using case-insensitive ordering on Windows, and stop if any lock is unavailable.
+
+For each entry in `inventory.json`, compare the current file and the files at its displaced, staged, rollback-displaced, and rollback-staged paths with the saved original and the proposed digest. A displaced file may hold an edit even when the current path is empty. Preserve any differing copy until the edit has been reconciled. Restore the attempted writes before retiring the journal.
+
+If `pending` is empty, check that neither `publication.json` nor `inventory.json` was created and confirm that the attempt wrote no canonical files. You can then remove the empty directory while holding the locks.
 
 Before retiring the journal after rollback, compare `pending/publication.json` with `graph-pending.json` in the same recovery directory. Retire a graph marker created by the rolled-back attempt only when `ownsNewGraphMarker` is true and the `transactionId` values match. Preserve an inherited marker identified by `inheritedGraphMarkerDigest`. Keep the recovery records for inspection when ownership is unclear.
 
-An affected workspace participant has a local `workspace-pending.json` in its recovery directory. After the authority's file set has been restored or settled, use `publication.json` from the authority's journal or `settled-<transactionId>` archive to verify each marker. Clear only a marker whose `transactionId`, `authorityRepositoryId`, and `participantRepositoryId` match the recovered publication and its participant inventory. Preserve the journal and unmatched markers when the publication state remains uncertain.
+An affected workspace participant has a local `workspace-pending.json` in its recovery directory. Once the files are restored and the graph marker is reconciled, rename the authority's `pending` directory to `settled-<transactionId>`. Re-read each participant marker while still holding the locks. Match its transaction ID against the archived `publication.json`, its authority ID against the authority's `.cis/repository.yml`, and its participant ID against both the local repository ID and the archived participant inventory. Clear matching markers while holding the locks. Preserve the archive and any unmatched markers.
 
-When only a settled graph publication remains, preview and apply again in its original repository or workspace scope to retry the graph refresh.
+When only a settled graph publication remains, preview and apply again in its original repository or workspace scope. Use the `workspaceParticipants` map in `graph-pending.json` to restore any original participant registrations. If an older workspace marker lacks that map, recover the original participant IDs and absolute paths from the registry used for the publication. Record that verified map in the marker while holding the publication locks before retrying.
 
 ## Exit codes
 

@@ -103,6 +103,10 @@ public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeRea
             roots,
             repositoryBaselines);
 
+        try { _ = CatalogWithChangeEntries(context, change, File.ReadAllText(context.CatalogPath), includeProspectiveProposal: true); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        { return Failure([$"Cannot register the new change in the documentation catalog: {error.Message}"]); }
+
         Directory.CreateDirectory(dossierPath);
         Directory.CreateDirectory(Path.Combine(dossierPath, "agent-tasks"));
         Directory.CreateDirectory(Path.Combine(dossierPath, "assets"));
@@ -881,7 +885,8 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
         if (updated != catalog) File.WriteAllText(context.CatalogPath, updated);
     }
 
-    private static string CatalogWithChangeEntries(CisRepositoryContext context, ChangeDossier change, string catalog)
+    private static string CatalogWithChangeEntries(CisRepositoryContext context, ChangeDossier change, string catalog,
+        bool includeProspectiveProposal = false, string? onlyPath = null)
     {
         var known = CatalogRegistrations(catalog);
         var additions = new StringBuilder();
@@ -897,9 +902,11 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
             ("verification.md", "verification-record", "verification"),
         })
         {
-            if (!File.Exists(AbsoluteDossierFile(change, file))) continue;
-            var stableId = $"{context.RepositoryId}:change:{change.Id.ToLowerInvariant()}:{suffix}";
             var path = $"{change.RelativePath}/{file}";
+            if (onlyPath is not null && onlyPath != path
+                || !(includeProspectiveProposal && file == "proposal.md") && !File.Exists(AbsoluteDossierFile(change, file)))
+                continue;
+            var stableId = $"{context.RepositoryId}:change:{change.Id.ToLowerInvariant()}:{suffix}";
             var existing = known.Where(item => item.Id.Equals(stableId, StringComparison.OrdinalIgnoreCase)
                 || item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (existing.Length != 0)

@@ -7,10 +7,16 @@ namespace Cis.Modules.Change;
 public sealed partial class ChangeDossierStore
 {
     string ICisDocumentationChangeScopeReader.ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog)
+        => ReplayCatalogRegistration(authorityRepository, changeId, catalog, null);
+
+    string ICisDocumentationChangeScopeReader.ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog,
+        string relativePath) => ReplayCatalogRegistration(authorityRepository, changeId, catalog, relativePath);
+
+    private string ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog, string? relativePath)
     {
         var change = Read(authorityRepository, changeId);
         var context = change is null ? null : _resolver.Resolve(change.RepositoryPath).Context;
-        return context is null || change is null ? catalog : CatalogWithChangeEntries(context, change, catalog);
+        return context is null || change is null ? catalog : CatalogWithChangeEntries(context, change, catalog, onlyPath: relativePath);
     }
 
     IReadOnlyList<CisDocumentationChangeCandidate> ICisDocumentationChangeScopeReader.ListGitChanges(string authorityRepository)

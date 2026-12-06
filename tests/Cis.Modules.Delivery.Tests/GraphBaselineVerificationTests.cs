@@ -62,6 +62,35 @@ public sealed partial class ExecutionModulesTests
             1, "sha256:fixture", "execution-fixture", "docs/cis", null, false, [], [])));
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ChangeCreationLeavesNoDossierWhenCatalogRegistrationFails(bool conflicting)
+    {
+        using var repository = ExecutionRepository.Create();
+        const string catalog = "docs/cis/catalog.yml";
+        const string header = "schema_version: 1\nrepository: execution-fixture\n";
+        var invalid = header + (conflicting
+            ? "documents:\n  - id: 'execution-fixture:change:cis-0001:proposal'\n    path: docs/cis/proposal-from-another-change.md\n    type: change-proposal\n    status: draft\n    authority: canonical\n"
+            : "documents: [\n");
+        repository.Write(catalog, invalid);
+        WriteGraphAnchor(repository);
+        var changes = new ChangeDossierStore(new CisRepositoryContextResolver(), Clock);
+        var request = new ChangeCreateRequest(repository.Path, "Catalog registration", "Create change once", [], RequestedId: "CIS-0001");
+
+        var rejected = changes.Create(request);
+        Assert.False(rejected.Applied);
+        Assert.Contains(rejected.Errors, error => error.Contains(
+            conflicting ? "conflicting registration" : "invalid YAML", StringComparison.Ordinal));
+        Assert.False(Directory.Exists(Path.Combine(repository.Path, "docs/cis/changes/CIS-0001")));
+        Assert.Equal(invalid, File.ReadAllText(Path.Combine(repository.Path, catalog)));
+
+        repository.Write(catalog, header + "documents: []\n");
+        var created = changes.Create(request);
+        Assert.Equal(0, created.ExitCode);
+        Assert.Contains("execution-fixture:change:cis-0001:proposal", File.ReadAllText(Path.Combine(repository.Path, catalog)), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("../outside.txt", false)]
     [InlineData("src/file.txt", true)]
     [InlineData("src/file.txt", false)]

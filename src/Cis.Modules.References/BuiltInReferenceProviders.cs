@@ -181,16 +181,11 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
                 var tree = CSharpSyntaxTree.ParseText(source.Content);
                 var root = tree.GetRoot();
                 var trivia = root.DescendantTrivia().ToArray();
-                var conditionals = trivia.Where(item => item.RawKind is (int)SyntaxKind.IfDirectiveTrivia
-                    or (int)SyntaxKind.EndIfDirectiveTrivia).ToArray();
-                var nextDirective = 0;
-                var conditionalDepth = 0;
+                var unresolved = WorkflowStateCSharpConditionals.UnresolvedRanges(trivia, source.Content.Length);
                 foreach (var declaration in root.DescendantNodes().OfType<EnumDeclarationSyntax>()
                     .Where(declaration => IsWorkflow(declaration.Identifier.ValueText)))
                 {
-                    while (nextDirective < conditionals.Length && conditionals[nextDirective].SpanStart < declaration.SpanStart)
-                        conditionalDepth += conditionals[nextDirective++].RawKind == (int)SyntaxKind.IfDirectiveTrivia ? 1 : -1;
-                    if (conditionalDepth > 0 || nextDirective < conditionals.Length && conditionals[nextDirective].SpanStart < declaration.Span.End)
+                    if (unresolved.Any(range => range.OverlapsWith(declaration.Span)))
                         limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
                     if (declaration.ContainsDiagnostics)
                     {
@@ -200,18 +195,18 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
                     var line = 1 + tree.GetLineSpan(declaration.Identifier.Span).StartLinePosition.Line;
                     Observe(declaration.Identifier.ValueText, declaration.Members.Select(member => member.Identifier.ValueText), line);
                 }
-                if (trivia.Where(item => item.RawKind == (int)SyntaxKind.DisabledTextTrivia).Any(ContainsWorkflowEnum))
+                if (trivia.Where(item => item.RawKind == (int)SyntaxKind.DisabledTextTrivia
+                        && unresolved.Any(range => range.OverlapsWith(item.Span))).Any(ContainsWorkflowEnum))
                     limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
             }
             else
             {
-                var declarations = WorkflowStateScriptEnums.Discover(source.Content, out var complete);
+                var declarations = WorkflowStateScriptEnums.Discover(source.Content, out limitation);
                 foreach (var declaration in declarations)
                 {
                     var line = 1 + source.Content.AsSpan(0, declaration.Position).Count('\n');
                     Observe(declaration.Name, declaration.Members, line);
                 }
-                if (!complete) limitation = "A workflow enum declaration uses syntax outside the supported member forms.";
             }
         }
         return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();

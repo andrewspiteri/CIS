@@ -24,28 +24,7 @@ public sealed partial class CisHostBuilderTests
             var participant = Path.Combine(root, "participant");
             InitializeAuthoredFixture(authority, "authority", withGuide: false);
             InitializeAuthoredFixture(participant, "participant");
-            WriteAuthoredFixture(authority, ".cis/workspace.yml", """
-                schema_version: 2
-                ecosystem:
-                  id: sample
-                  name: Sample
-                product:
-                  id: sample
-                  name: Sample
-                repositories:
-                  - id: authority
-                    path: .
-                    documentation_root: docs
-                    role: authority
-                    participation: owned
-                    relationship: none
-                  - id: participant
-                    path: ../participant
-                    documentation_root: docs
-                    role: participant
-                    participation: owned
-                    relationship: none
-                """);
+            RegisterAuthoredWorkspace(authority);
             CommitAuthoredFixture(authority);
 
             var probe = new CaptureProbeModule();
@@ -203,6 +182,83 @@ public sealed partial class CisHostBuilderTests
         finally { DeleteTemporaryRepository(root); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ComprehensiveCheckRetainsClosedHistoryAndAcceptsExactSuccessorCoverage(bool deletePriorReceipt)
+    {
+        var root = Directory.CreateTempSubdirectory("cis-docs-closed-history-").FullName;
+        try
+        {
+            InitializeAuthoredFixture(root, "fixture");
+            var probe = new CaptureProbeModule();
+            using var host = CreateAuthoredFixtureHost(probe);
+            var dispatch = probe.Dispatcher!;
+            PrepareAuthoredChange(dispatch, root);
+            Record("CIS-0001", 5);
+            CommitAuthoredFixture(root);
+            var closed = dispatch.Capture(["change", "close", "CIS-0001", "--repo", root, "--format", "json"]);
+            Assert.True(closed.ExitCode == 0, closed.StandardOutput + closed.StandardError);
+            CommitAuthoredFixture(root);
+            Assert.Equal(0, Refresh("--check").ExitCode);
+            var firstReceipt = Path.Combine(root, "docs/changes/CIS-0001/documentation-resolutions.json");
+            var historicalReceipt = File.ReadAllText(firstReceipt);
+            if (deletePriorReceipt)
+            {
+                File.Delete(firstReceipt);
+                SetPolicy(6);
+                Assert.Equal(5, Refresh("--check").ExitCode);
+                CommitAuthoredFixture(root);
+                var missing = Refresh("--check");
+                Assert.Equal(5, missing.ExitCode);
+                Assert.Equal("review-required", ReadAuthoredObligation(missing, "fixture").GetProperty("currency").GetString());
+                using var report = JsonDocument.Parse(missing.StandardOutput);
+                Assert.Contains(report.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
+                    diagnostic.GetProperty("artifact").GetString() == "docs/changes/CIS-0001/documentation-resolutions.json"
+                    && diagnostic.GetProperty("code").GetString() == "CIS-DOC-MAINT-009"
+                    && diagnostic.GetProperty("blocking").GetBoolean());
+            }
+            else
+            {
+                var successorBase = AuthoredFixtureGit(root, "rev-parse", "HEAD").Trim();
+                PrepareAuthoredChange(dispatch, root, "CIS-0002");
+                Record("CIS-0002", 6);
+                CommitAuthoredFixture(root);
+                Assert.Equal(0, Refresh("--change", "CIS-0002", "--check").ExitCode);
+                Assert.Equal(0, Refresh("--base", successorBase, "--check").ExitCode);
+                var current = Refresh("--check");
+                Assert.True(current.ExitCode == 0, current.StandardOutput + current.StandardError);
+                Assert.Equal("docs/changes/CIS-0002/documentation-resolutions.json",
+                    ReadAuthoredObligation(current, "fixture").GetProperty("artifact").GetString());
+                Assert.Equal(historicalReceipt, File.ReadAllText(firstReceipt));
+
+                SetPolicy(7);
+                CommitAuthoredFixture(root);
+                Assert.Equal(5, Refresh("--check").ExitCode);
+            }
+            Assert.Equal("", AuthoredFixtureGit(root, "status", "--porcelain"));
+            Assert.Equal(5, Refresh("--change", "CIS-0001", "--check").ExitCode);
+
+            CisCommandCapture Refresh(params string[] args) =>
+                dispatch.Capture(["docs", "refresh", "--repo", root, "--format", "json", .. args]);
+
+            void SetPolicy(int count) =>
+                WriteAuthoredFixture(root, "src/Policy.cs", $"public static class Policy {{ public const int RetryCount = {count}; }}\n");
+
+            void Record(string changeId, int count)
+            {
+                SetPolicy(count);
+                WriteAuthoredFixture(root, "docs/retries.md", RetryGuide(count));
+                var input = Path.Combine(root, ".cis/local/resolution-input.json");
+                var obligation = ReadAuthoredObligation(Refresh("--change", changeId, "--check"), "fixture");
+                File.WriteAllText(input, AuthoredResolution(obligation, "fixture", changeId,
+                    new { repository = "fixture", path = "src/Policy.cs", locator = $"RetryCount = {count}" }));
+                ApplyAuthoredResolution(args => Refresh(["--change", changeId, .. args]), input);
+            }
+        }
+        finally { DeleteTemporaryRepository(root); }
+    }
+
     [Fact]
     public void BaseOnlyCheckReportsUnrelatedForeignAuthorityAndBlocksWhenItsDossierChanges()
     {
@@ -323,6 +379,18 @@ public sealed partial class CisHostBuilderTests
                 Assert.True(File.Exists(Path.Combine(root, "docs/references/event-dictionary.md")), firstApply.StandardOutput);
             }
 
+            const string authorityRequestPath = ".cis/local/manual-test-authority.json";
+            var authorityRequest = AuthoredFixtureAuthorityRequest(root) with
+            {
+                ManualTestCatalogue = true,
+                DecisionReference = "Fixture manual test decision",
+            };
+            WriteAuthoredFixture(root, authorityRequestPath, JsonSerializer.Serialize(authorityRequest,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            var authorized = dispatch.Capture(["change", "authorize", "CIS-0001", "--repo", root, "--input", authorityRequestPath,
+                "--reviewer", "Fixture reviewer", "--reason", "Include a manual test catalogue", "--format", "json"]);
+            Assert.True(authorized.ExitCode == 0, authorized.StandardOutput + authorized.StandardError);
+
             WriteAuthoredFixture(root, "src/appsettings.json", """{"NewSetting":true}""");
             var obligation = ReadAuthoredObligation(Refresh("--check"), "fixture");
             var resolution = Path.Combine(root, ".cis/local/resolution-input.json");
@@ -335,13 +403,82 @@ public sealed partial class CisHostBuilderTests
             Assert.Equal(0, Refresh("--check").ExitCode);
             var catalog = File.ReadAllText(catalogPath);
             Assert.Contains($"id: '{proposalId}'", catalog, StringComparison.Ordinal);
+            const string manualTestCases = "docs/changes/CIS-0001/test-cases.md";
+            Assert.Contains(manualTestCases, catalog, StringComparison.Ordinal);
             Assert.True(catalog.IndexOf("docs/references/event-dictionary.md", StringComparison.Ordinal)
+                < catalog.IndexOf(manualTestCases, StringComparison.Ordinal));
+            Assert.True(catalog.IndexOf(manualTestCases, StringComparison.Ordinal)
                 < catalog.IndexOf("docs/references/configuration-dictionary.md", StringComparison.Ordinal));
+
+            File.AppendAllText(catalogPath, "\n# An authored change outside the declared paths.\n");
+            Assert.Equal(2, Refresh("--check").ExitCode);
+            File.WriteAllText(catalogPath, catalog);
 
             var reference = Path.Combine(root, "docs/references/configuration-dictionary.md");
             Assert.Contains("NewSetting", File.ReadAllText(reference), StringComparison.Ordinal);
             File.AppendAllText(reference, "\nAn authored edit outside the selected source paths.\n");
             Assert.Equal(2, Refresh("--check").ExitCode);
+        }
+        finally { DeleteTemporaryRepository(root); }
+    }
+
+    [Fact]
+    public void ParticipantScopeVerifiesGeneratedCatalogAgainstDigestOnlyGraphBaseline()
+    {
+        var root = Directory.CreateTempSubdirectory("cis-docs-participant-catalog-").FullName;
+        try
+        {
+            var authority = Path.Combine(root, "authority");
+            var participant = Path.Combine(root, "participant");
+            InitializeAuthoredFixture(authority, "authority", withGuide: false, initializeGit: false);
+            InitializeAuthoredFixture(participant, "participant", withGuide: false, initializeGit: false);
+            RegisterAuthoredWorkspace(authority);
+            const string catalog = "docs/catalog.yml";
+            var participantCatalog = Path.Combine(participant, catalog);
+            File.WriteAllText(participantCatalog, File.ReadAllText(participantCatalog).TrimEnd().ReplaceLineEndings("\r\n"));
+            var authorityBaseline = Capture(authority);
+            var participantBaseline = Capture(participant);
+            var retained = Assert.Single(participantBaseline.Inputs, input => input.Path == catalog);
+            Assert.Null(retained.RetainedDocumentationBase64);
+            var scope = new DocumentationScopeProbe
+            {
+                Scope = new(true, null, new Dictionary<string, string>(StringComparer.Ordinal), [], "docs/changes/CIS-0001", null)
+                {
+                    RetainedRepositoryIds = ["authority", "participant"],
+                    RepositoryDeclaredPaths = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { ["participant"] = ["src"] },
+                    RepositoryGraphBaselines = new Dictionary<string, CisDocumentationGraphBasis>(StringComparer.Ordinal)
+                    {
+                        ["authority"] = authorityBaseline,
+                        ["participant"] = participantBaseline,
+                    },
+                },
+            };
+            const string eventSource = "src/OpenedEvent.cs";
+            WriteAuthoredFixture(participant, eventSource, "public record OpenedEvent;\n");
+            var probe = new CaptureProbeModule();
+            using var host = new CisHostBuilder().AddModule(new RepositoryModule()).AddModule(new ReferencesModule())
+                .AddModule(new DocsModule()).AddModule(new GraphModule()).AddModule(scope).AddModule(probe).Build();
+            var dispatch = probe.Dispatcher!;
+            var resolution = Path.Combine(root, "participant-resolution.json");
+            File.WriteAllText(resolution, AuthoredResolution(ReadAuthoredObligation(Refresh("--check"), "participant"), "participant",
+                new { repository = "participant", path = eventSource, locator = "L1" }));
+            ApplyAuthoredResolution(Refresh, resolution);
+            Assert.Contains("docs/references/event-dictionary.md", File.ReadAllText(participantCatalog), StringComparison.Ordinal);
+            Assert.Equal(0, Refresh("--check").ExitCode);
+
+            File.AppendAllText(participantCatalog, "# Outside the declared source scope.\r\n");
+            var altered = Refresh("--check");
+            Assert.Equal(2, altered.ExitCode);
+            Assert.Contains("outside the declared scope", altered.StandardOutput, StringComparison.Ordinal);
+
+            CisCommandCapture Refresh(params string[] args) =>
+                dispatch.Capture(["docs", "refresh", "--workspace", authority, "--change", "CIS-0001", "--format", "json", .. args]);
+
+            static CisDocumentationGraphBasis Capture(string repository)
+            {
+                var context = new CisRepositoryContextResolver().Resolve(repository).Context!;
+                return new("sha256:" + new string('a', 64), CisExecutionIdentity.CaptureInputs(context, includeDossiers: true));
+            }
         }
         finally { DeleteTemporaryRepository(root); }
     }
@@ -402,6 +539,7 @@ public sealed partial class CisHostBuilderTests
     private sealed class DocumentationScopeProbe : ICisModule, ICisDocumentationChangeScopeReader
     {
         public string Baseline { get; set; } = "";
+        public CisDocumentationChangeScope? Scope { get; init; }
         public string Name => "documentation-scope-probe";
         public string Description => "Provides a retained scope for documentation command tests.";
 
@@ -410,7 +548,7 @@ public sealed partial class CisHostBuilderTests
         public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services) { }
 
         public CisDocumentationChangeScope Read(string authorityRepository, string changeId) =>
-            new(true, Baseline, new Dictionary<string, string>(StringComparer.Ordinal), ["src"], "docs/changes/CIS-0001", null);
+            Scope ?? new(true, Baseline, new Dictionary<string, string>(StringComparer.Ordinal), ["src"], "docs/changes/CIS-0001", null);
     }
 
     private static CisApplication CreateAuthoredFixtureHost(CaptureProbeModule probe) => new CisHostBuilder()
@@ -428,13 +566,16 @@ public sealed partial class CisHostBuilderTests
 
     private static void WriteAuthoredFixtureAuthority(string root, string changeId, string storageRoot)
     {
-        var request = new CisOutcomeAuthorizationRequest("Update the retry policy", [new("source", "Source change", ["src"])], [], 120, 2, 0,
-            new(1024 * 1024, [new(storageRoot, ".cis/local")]), [], false, false, false, false, "Fixture decision");
+        var request = AuthoredFixtureAuthorityRequest(storageRoot);
         var digest = Path.IsPathFullyQualified(storageRoot) ? CisOutcomeAuthority.Digest(request) : "foreign-authority-digest";
         var authority = new CisOutcomeAuthorization("fixture-authority", changeId, request, "Fixture reviewer", "Test agreed scope",
             "2025-01-01T00:00:00Z", digest);
         WriteAuthoredFixture(root, $"docs/changes/{changeId}/authorization.json", JsonSerializer.Serialize(authority, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
+
+    private static CisOutcomeAuthorizationRequest AuthoredFixtureAuthorityRequest(string storageRoot) =>
+        new("Update the retry policy", [new("source", "Source change", ["src"])], [], 120, 2, 0,
+            new(1024 * 1024, [new(storageRoot, ".cis/local")]), [], false, false, false, false, "Fixture decision");
 
     private static JsonElement ReadAuthoredObligation(CisCommandCapture result, string repository)
     {
@@ -444,10 +585,14 @@ public sealed partial class CisHostBuilderTests
                 && item.GetProperty("repositoryId").GetString() == repository).Clone();
     }
 
-    private static string AuthoredResolution(JsonElement obligation, string repository, params object[] evidence) => JsonSerializer.Serialize(new
+    private static string AuthoredResolution(JsonElement obligation, string repository, params object[] evidence) =>
+        AuthoredResolution(obligation, repository, "CIS-0001", evidence);
+
+    private static string AuthoredResolution(JsonElement obligation, string repository, string changeId, params object[] evidence) =>
+        JsonSerializer.Serialize(new
     {
         schemaVersion = 1,
-        changeId = "CIS-0001",
+        changeId,
         repositoryId = repository,
         resolutions = new[]
         {
@@ -493,6 +638,29 @@ public sealed partial class CisHostBuilderTests
             CommitAuthoredFixture(root);
         }
     }
+
+    private static void RegisterAuthoredWorkspace(string authority) => WriteAuthoredFixture(authority, ".cis/workspace.yml", """
+        schema_version: 2
+        ecosystem:
+          id: sample
+          name: Sample
+        product:
+          id: sample
+          name: Sample
+        repositories:
+          - id: authority
+            path: .
+            documentation_root: docs
+            role: authority
+            participation: owned
+            relationship: none
+          - id: participant
+            path: ../participant
+            documentation_root: docs
+            role: participant
+            participation: owned
+            relationship: none
+        """);
 
     private static string RetryGuide(int count) =>
         $"---\ntitle: Retry policy\ntype: guide\nstatus: Active\n---\n\n# Retry policy\n\nThe policy in src/Policy.cs allows {count} retry attempts.\n";

@@ -2,6 +2,27 @@ namespace Cis.Modules.References;
 
 internal sealed partial class PostgreSqlSchemaParser
 {
+    private void AlterSequenceOwnership(PostgreSqlReader reader)
+    {
+        var sequence = TableName(reader);
+        reader.Require("owned");
+        reader.Require("by");
+        if (!reader.Try("none"))
+        {
+            var first = reader.Identifier();
+            reader.Require(".");
+            var second = reader.Identifier();
+            var qualified = reader.Try(".");
+            var owner = qualified ? new PostgreSqlTableName(SchemaName(first), second) : new PostgreSqlTableName(defaultSchema, first);
+            var column = qualified ? reader.Identifier() : second;
+            if (owner.Schema != sequence.Schema)
+                throw new InvalidDataException("A sequence and its owning column must be in the same schema.");
+            _ = model.Table(owner).Column(column);
+        }
+        reader.RequireEnd();
+        // The table model records the column default. It does not inventory separate sequences.
+    }
+
     private void AlterTable(PostgreSqlReader reader, PostgreSqlLocation source)
     {
         var guarded = IfExists(reader);

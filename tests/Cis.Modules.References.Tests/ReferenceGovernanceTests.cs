@@ -161,6 +161,41 @@ public sealed class ReferenceGovernanceTests
         #endif
         public enum OrderStatus { Open }
         """, null, "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #if true
+        public enum OrderStatus { Open }
+        #endif
+        """, null, "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #define LOCAL
+        #undef DISABLED
+        #if LOCAL && (!DISABLED || EXTERNAL)
+        public enum OrderStatus { Open }
+        #else
+        public enum ExcludedStatus { Hidden }
+        #endif
+        """, null, "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #if false
+        #if EXTERNAL
+        public enum ExcludedStatus { Hidden }
+        #endif
+        #elif true
+        public enum OrderStatus { Open }
+        #endif
+        """, null, "OrderStatus.Open")]
+    [InlineData("src/workflow.ts", """
+        const ratio = 8 / 2 / 2;
+        const hasBacktick = /`/;
+        const pattern = /[`\/]/u;
+        const commentPattern = /enum FakeStatus { Hidden }/;
+        if (ratio) /[`]/.test("input");
+        enum OrderStatus { Open = 1 }
+        """, null, "OrderStatus.Open")]
+    [InlineData("src/workflow.ts", """
+        if (true) {} /[`]/.test("input");
+        enum OrderStatus { Open = 1 }
+        """, "could not establish script token boundaries", "OrderStatus.Open")]
     public void Assess_DistinguishesKnownWorkflowStatesFromIncompleteEnumCoverage(string path, string source,
         string? limitation, string? knownIdentity)
     {

@@ -121,12 +121,14 @@ public sealed partial class CisHostBuilderTests
         {
             const string workspaceMarker = ".cis/local/documentation-maintenance/workspace-pending.json";
             const string pendingJournal = ".cis/local/documentation-maintenance/pending";
+            const string graphMarker = ".cis/local/documentation-maintenance/graph-pending.json";
+            const string workspaceConfiguration = ".cis/workspace.yml";
             const string schema = "CREATE TABLE stock.original_item (id int PRIMARY KEY);";
             var authority = Path.Combine(root, "authority");
             var participant = Path.Combine(root, "participant");
             Initialize(authority, "authority");
             Initialize(participant, "participant");
-            Write(authority, ".cis/workspace.yml", """
+            Write(authority, workspaceConfiguration, """
                 schema_version: 2
                 ecosystem:
                   id: sample
@@ -215,6 +217,62 @@ public sealed partial class CisHostBuilderTests
             File.Delete(marker);
             var recovered = Run("--repo", participant, "--check");
             Assert.True(recovered.ExitCode == 0, recovered.StandardOutput + recovered.StandardError);
+
+            graph.BeforeDiscover = context =>
+            {
+                if (context.RepositoryId == "participant")
+                    Write(participant, workspaceMarker, reverse.RootElement.GetRawText());
+            };
+            var duringInspection = Run("--repo", participant, "--check");
+            Assert.Equal(5, duringInspection.ExitCode);
+            Assert.Contains("awaiting authority recovery", duringInspection.StandardOutput, StringComparison.Ordinal);
+            graph.BeforeDiscover = null;
+            File.Delete(marker);
+
+            graph.BeforeDiscover = context =>
+            {
+                if (context.RepositoryId != "participant") return;
+                Directory.CreateDirectory(journal);
+                Write(participant, workspaceMarker, reverse.RootElement.GetRawText());
+            };
+            var duringWorkspaceInspection = Run("--workspace", authority, "--check");
+            Assert.Equal(5, duringWorkspaceInspection.ExitCode);
+            Assert.Contains("A documentation publication was interrupted.", duringWorkspaceInspection.StandardOutput, StringComparison.Ordinal);
+            Assert.Contains("awaiting authority recovery", duringWorkspaceInspection.StandardOutput, StringComparison.Ordinal);
+            graph.BeforeDiscover = null;
+            Directory.Delete(journal);
+            File.Delete(marker);
+
+            var completeRegistry = File.ReadAllText(Path.Combine(authority, workspaceConfiguration));
+            graph.BuildSucceeds = false;
+            Write(participant, "schema.sql", "CREATE TABLE stock.after_recovery (id int PRIMARY KEY);");
+            var settled = Apply("--workspace", authority);
+            Assert.Equal(5, settled.ExitCode);
+            var pendingGraph = Path.Combine(authority, graphMarker);
+            Assert.True(File.Exists(pendingGraph));
+            Assert.False(File.Exists(marker));
+            var graphAttempts = graph.RefreshCount;
+            graph.BuildSucceeds = true;
+            var pendingWithMembers = File.ReadAllText(pendingGraph);
+            var legacyMarker = System.Text.Json.Nodes.JsonNode.Parse(pendingWithMembers)!.AsObject();
+            Assert.True(legacyMarker.Remove("workspaceParticipants"));
+            File.WriteAllText(pendingGraph, legacyMarker.ToJsonString());
+            Assert.Equal(5, Apply("--workspace", authority).ExitCode);
+            Assert.Equal(graphAttempts, graph.RefreshCount);
+            Assert.True(File.Exists(pendingGraph));
+            File.WriteAllText(pendingGraph, pendingWithMembers);
+
+            var participantEntry = completeRegistry.IndexOf("  - id: participant", StringComparison.Ordinal);
+            Assert.True(participantEntry > 0);
+            Write(authority, workspaceConfiguration, completeRegistry[..participantEntry]);
+            Assert.Equal(5, Apply("--workspace", authority).ExitCode);
+            Assert.Equal(graphAttempts, graph.RefreshCount);
+            Assert.True(File.Exists(pendingGraph));
+
+            Write(authority, workspaceConfiguration, completeRegistry);
+            var refreshed = Apply("--workspace", authority);
+            Assert.True(refreshed.ExitCode == 0, refreshed.StandardOutput + refreshed.StandardError);
+            Assert.False(File.Exists(pendingGraph));
 
             CisCommandCapture Run(string mode, string path, params string[] args)
                 => capture.Dispatcher!.Capture(["docs", "refresh", mode, path, .. args, "--format", "json"]);
@@ -374,6 +432,58 @@ public sealed partial class CisHostBuilderTests
     }
 
     [Fact]
+    public void DocumentationPublicationRequiresSourceOwnershipForAdoptedSameNamedWorkflows()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        const string orders = "src/Orders/Status.cs";
+        const string billing = "src/Billing/Status.cs";
+        const string reference = "docs/references/workflow-state-dictionary.md";
+        fixture.Write(orders, "namespace Orders; public enum DeliveryStatus { Pending, Complete }");
+        fixture.Write(billing, "namespace Billing; public enum DeliveryStatus { Pending, Complete }");
+        const string authored = """
+            | Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status | Evidence |
+            | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+            | WF-ORDERS-DELIVERY | DeliveryStatus | Pending | Waiting for approval | Complete | Submit order | unknown | no | unknown | Verified | unknown |
+            | WF-ORDERS-DELIVERY | DeliveryStatus | Complete | Order complete | unknown | Deliver order | unknown | yes | unknown | Verified | unknown |
+            """;
+        var unbound = ReferenceForAdoption("workflow-state-dictionary", authored);
+        fixture.Write(reference, unbound);
+
+        var checkedAmbiguity = fixture.Run("--check");
+        Assert.Equal(5, checkedAmbiguity.ExitCode);
+        Assert.Contains("ambiguous source ownership", checkedAmbiguity.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("CIS-DOC-MAINT-007", checkedAmbiguity.StandardOutput, StringComparison.Ordinal);
+        Assert.Equal(5, fixture.ApplyPreview().ExitCode);
+        Assert.Equal(unbound, fixture.Read(reference));
+
+        var bound = authored.Replace("Submit order | unknown | no | unknown | Verified | unknown |",
+            $"Submit order | unknown | no | unknown | Verified | {orders}:1 |", StringComparison.Ordinal);
+        fixture.Write(reference, ReferenceForAdoption("workflow-state-dictionary", bound));
+        var applied = fixture.ApplyPreview();
+        Assert.True(applied.ExitCode == 0, applied.StandardOutput + applied.StandardError);
+        var rows = Rows();
+        Assert.Equal(4, rows.Length);
+        Assert.Equal(2, rows.Count(row => row.Contains("| WF-ORDERS-DELIVERY |", StringComparison.Ordinal)));
+        Assert.Contains(rows, row => row.Contains("| Waiting for approval | Complete | Submit order |", StringComparison.Ordinal)
+            && row.Contains($"| Verified | {orders} |", StringComparison.Ordinal));
+        Assert.Contains(rows, row => row.Contains("| Order complete | unknown | Deliver order |", StringComparison.Ordinal)
+            && row.Contains($"| Verified | {orders} |", StringComparison.Ordinal));
+        var billingRows = rows.Where(row => row.Contains($"| Draft | {billing} |", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, billingRows.Length);
+        Assert.All(billingRows, row => Assert.StartsWith("| WF-BILLING-DELIVERY-STATUS |", row, StringComparison.Ordinal));
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        fixture.Write(orders, "namespace Orders;");
+        var removed = fixture.ApplyPreview();
+        Assert.True(removed.ExitCode == 0, removed.StandardOutput + removed.StandardError);
+        Assert.Equal(billingRows, Rows());
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        string[] Rows() => ManagedPublicationTable(fixture.Read(reference)).Split('\n')
+            .Where(line => line.StartsWith("| WF-", StringComparison.Ordinal)).ToArray();
+    }
+
+    [Fact]
     public void DocumentationPublicationKeepsPackageStatusesInCanonicalInventory()
     {
         using var fixture = new DocumentationPublicationFixture(buildGraph: true);
@@ -411,6 +521,24 @@ public sealed partial class CisHostBuilderTests
         Assert.DoesNotContain("Example.Removed", managed[..history], StringComparison.Ordinal);
         Assert.Contains("Example.Removed", managed[history..], StringComparison.Ordinal);
         AssertStatuses(removedPackageIsHistorical: true);
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        fixture.Write(project, "<Project />");
+        fixture.Write(package, """{"name":"web"}""");
+        Assert.Equal(5, fixture.Run("--check").ExitCode);
+        var removedLast = fixture.ApplyPreview();
+        Assert.True(removedLast.ExitCode == 0, removedLast.StandardOutput + removedLast.StandardError);
+        using var lastDiscovery = JsonDocument.Parse(fixture.ReferenceDiscovery().StandardOutput);
+        var family = lastDiscovery.RootElement.GetProperty("families").EnumerateArray()
+            .Single(item => item.GetProperty("kind").GetString() == "package-catalogue");
+        Assert.Equal("complete", family.GetProperty("coverage").GetString());
+        Assert.Empty(family.GetProperty("observations").EnumerateArray());
+        Assert.All(family.GetProperty("canonicalEntries").EnumerateArray(), entry => Assert.True(entry.GetProperty("historical").GetBoolean()));
+        var snapshot = fixture.ReadGraph();
+        var retained = Assert.Single(snapshot.Nodes, node => node.LocalId == "package/example/Example.Removed");
+        Assert.Equal("historical", retained.Lifecycle);
+        Assert.Equal("Verified", retained.Properties["Status"]);
+        Assert.Contains(snapshot.Edges, edge => edge.To == retained.Key && edge.Type == "declares");
         Assert.Equal(0, fixture.Run("--check").ExitCode);
 
         void AssertStatuses(bool removedPackageIsHistorical)
@@ -474,6 +602,13 @@ public sealed partial class CisHostBuilderTests
         }
 
         public string Read(string path) => File.ReadAllText(Path.Combine(_root, path));
+        public CisGraphDocument ReadGraph()
+        {
+            var snapshot = new GraphSnapshotReader(new CisRepositoryContextResolver()).Read(_root);
+            Assert.Equal(0, snapshot.ExitCode);
+            return Assert.IsType<CisGraphDocument>(snapshot.Graph);
+        }
+
 
         public bool Exists(string path) => File.Exists(Path.Combine(_root, path));
 

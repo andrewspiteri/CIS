@@ -1,5 +1,6 @@
 {
   "stryker-config": {
+    "project": "Cis.Abstractions.csproj",
     "test-projects": [
       "../../tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj"
     ],

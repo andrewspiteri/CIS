@@ -96,11 +96,15 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
             var canonicalPath = Path.Combine(context.DocumentationPath, "references", provider.CanonicalFileName);
             var available = File.Exists(canonicalPath) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, canonicalPath);
             if (provider is DeclaredApiReferenceProvider && facts.Applicability == "optional" && !available) continue;
-            var canonical = available
-                ? ParseCanonical(provider.Kind, canonicalPath, context, diagnostics)
+            var canonicalContent = available ? File.ReadAllText(canonicalPath) : null;
+            var canonical = canonicalContent is not null
+                ? ParseCanonicalContent(provider.Kind, Relative(context.RepositoryPath, canonicalPath), canonicalContent, context.RepositoryId, diagnostics)
                 : [];
+            var canRetirePackages = provider.Kind == "package-catalogue" && facts.Coverage == "complete"
+                && canonicalContent is not null && ManagedTableBounds(canonicalContent.Replace("\r\n", "\n", StringComparison.Ordinal)) is not null;
             if (provider is BuiltInReferenceProvider && facts.Applicability == "optional"
-                && IsSourceBackedFamily(provider.Kind) && canonical.Any(entry => !entry.Historical && IsLocal(entry, context.RepositoryId)
+                && !canRetirePackages && IsSourceBackedFamily(provider.Kind)
+                && canonical.Any(entry => !entry.Historical && IsLocal(entry, context.RepositoryId)
                     && (entry.Status.Equals("Active", StringComparison.OrdinalIgnoreCase) || entry.Status.Equals("Verified", StringComparison.OrdinalIgnoreCase))
                     && entry.Evidence.Any(LooksLikePath)))
             {
@@ -655,7 +659,9 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
     {
         var split = item.Identity.LastIndexOf('@'); var package = split > 0 ? item.Identity[..split] : item.DisplayName;
         var component = split > 0 ? item.Identity[(split + 1)..] : "root";
-        return $"| {package.Replace('|', '/')} | {component.Replace('|', '/')} | Declared package dependency | centrally managed | package-reference | Active | {evidence.Replace('|', '/')} |";
+        var version = item.Properties?.GetValueOrDefault("version");
+        var dependencyClass = item.Properties?.GetValueOrDefault("dependencyClass");
+        return $"| {package.Replace('|', '/')} | {component.Replace('|', '/')} | Declared package dependency | {(string.IsNullOrWhiteSpace(version) ? "See dependency manifest" : version.Replace('|', '/'))} | {(string.IsNullOrWhiteSpace(dependencyClass) ? "unknown" : dependencyClass.Replace('|', '/'))} | Draft | {evidence.Replace('|', '/')} |";
     }
 
     private static string ScreenRouteRow(ReferenceObservationState item, string evidence)

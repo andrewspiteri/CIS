@@ -12,11 +12,11 @@ cis:
 
 Governed by `change-impact-studio:spec:package-catalogue`. CIS seeded rows from deterministic repository evidence, including the native example harness dependencies. Review them before changing this document to Active. Additions on 9 October 2026 retain Draft status: discovered project/package identities do not approve ownership boundaries or dependency policy.
 
-<!-- cis:documentation-maintenance:v1 sha256=1a03a331457739108655914d6b1004eb851e09698b1d8797fe04f034a40b93c3 -->
+<!-- cis:documentation-maintenance:v1 sha256=4a1d1cc595785cab1ba214e4eef3c747bf03d7ccf98017688f52b897986f9df5 -->
 
 ## Observed implementation
 
-Repository `change-impact-studio`. Semantic basis `2381f75975feef1bf6382461ae0ff11739d4e99b096acb0c55cd93b42263e0ee`.
+Repository `change-impact-studio`. Semantic basis `d6993538f9c1908ca67c1f1ca84ef92c83ef17982fca6cf3467eb6611f5a48c7`.
 
 | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Repository `change-impact-studio`. Semantic basis `2381f75975feef1bf6382461ae0ff
 | xunit.runner.visualstudio | example-migration-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj:9 |
 | xunit.runner.visualstudio | example-unit-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj:15 |
 | xunit.runner.visualstudio | example-web-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj:8 |
-| xunit.v3.mtp-off | cis-abstractions-tests | Declared package dependency | centrally managed | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:12 |
+| xunit.v3.mtp-off | cis-abstractions-tests | xUnit support for regular VSTest execution | centrally managed | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:14 |
 | xunit.v3.mtp-off | cis-host-tests | NuGet dependency | centrally managed | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
 | xunit.v3.mtp-off | cis-modules-agent-tests | Declared package dependency | centrally managed | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj:11 |
 | xunit.v3.mtp-off | cis-modules-api-tests | Declared package dependency | centrally managed | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj:10 |
@@ -181,6 +181,7 @@ Repository `change-impact-studio`. Semantic basis `2381f75975feef1bf6382461ae0ff
 | xunit.v3.mtp-off | cis-modules-tracker-tests | Declared package dependency | centrally managed | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj:12 |
 | xunit.v3.mtp-off | cis-modules-ui-direction-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj:13 |
 | xunit.v3.mtp-off | cis-mstest-adapter-compat-tests | Test framework for adapter compatibility tests | Centrally managed in Directory.Packages.props; declared version 3.2.2 | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj:7; Directory.Packages.props:15 |
+| xunit.v3 | cis-abstractions-tests | xUnit support for the Microsoft Testing Platform mutation runner | centrally managed | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:15 |
 | xunit.v3 | example-business-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj:11 |
 | xunit.v3 | example-migration-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj:8 |
 | xunit.v3 | example-unit-tests | Declared package dependency | Resolved by MSBuild; see source manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj:14 |
@@ -211,7 +212,6 @@ Repository `change-impact-studio`. Semantic basis `2381f75975feef1bf6382461ae0ff
 | xunit.v3 | cis-modules-technical-intent-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj#L16 | Historical |
 | xunit.v3 | cis-modules-testing-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj#L12 | Historical |
 | xunit.v3 | cis-modules-tracker-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj#L12 | Historical |
-| xunit.v3 | cis-abstractions-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj#L13 | Historical |
 | xunit.v3 | cis-modules-agent-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj#L12 | Historical |
 | xunit.v3 | cis-modules-definition-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | Resolved by MSBuild; see source manifest | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj#L12 | Historical |
 | xunit.v3 | cis-modules-solution-design-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | Resolved by MSBuild; see source manifest | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj#L13 | Historical |
@@ -359,8 +359,8 @@ The table below preserves earlier review metadata. The managed inventory above k
 | Microsoft.NET.Test.Sdk | cis-modules-agent-tests | Declared package dependency | centrally managed | package-reference | Active | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj:10 |
 | xunit.runner.visualstudio | cis-abstractions-tests | Declared package dependency | centrally managed | package-reference | Active | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:13 |
 | xunit.runner.visualstudio | cis-modules-agent-tests | Declared package dependency | centrally managed | package-reference | Active | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj:12 |
-| xunit.v3 | cis-abstractions-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj#L13 |
-| xunit.v3.mtp-off | cis-abstractions-tests | Declared package dependency | centrally managed | package-reference | Active | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:12 |
+| xunit.v3 | cis-abstractions-tests | xUnit support for the Microsoft Testing Platform mutation runner | centrally managed | package-reference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:15 |
+| xunit.v3.mtp-off | cis-abstractions-tests | xUnit support for regular VSTest execution | centrally managed | package-reference | Active | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj:14 |
 | xunit.v3 | cis-modules-agent-tests | Declared package dependency; replaced by xunit.v3.mtp-off for VSTest execution | centrally managed | package-reference | Deprecated | https://github.com/andrewspiteri/CIS/blob/2cb3e31c4ee8a967e5e0c64de211b4af94fa9090/tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj#L12 |
 | xunit.v3.mtp-off | cis-modules-agent-tests | Declared package dependency | centrally managed | package-reference | Active | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj:11 |
 | BenchmarkDotNet | example-performance | Declared package dependency | Resolved by MSBuild; see source manifest | package-reference | Draft | examples/dotnet-engineering/tests/performance/Example.Performance.csproj:5 |

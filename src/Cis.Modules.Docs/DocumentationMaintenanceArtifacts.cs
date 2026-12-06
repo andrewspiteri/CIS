@@ -20,7 +20,12 @@ internal sealed partial class DocumentationMaintenanceService
         string path, string? before, bool selected, bool required, List<DocumentationCatalogEntry> entries)
     {
         var title = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(family.Kind.Replace('-', ' '));
-        var body = RenderFacts(context.RepositoryId, family, previous: before);
+        var body = RenderFacts(context.RepositoryId, family, out var workflowConflict, previous: before);
+        if (workflowConflict is not null)
+        {
+            AddWorkflowOwnershipConflict(plan, context.RepositoryId, path, workflowConflict, required);
+            return "review-required";
+        }
         string after;
         if (before is null)
         {
@@ -68,9 +73,14 @@ internal sealed partial class DocumentationMaintenanceService
         return "stale";
     }
 
-    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, bool includeRepository = false,
+    private static void AddWorkflowOwnershipConflict(Plan plan, string repositoryId, string path, string conflict, bool required)
+        => Add(plan, repositoryId, "CIS-DOC-MAINT-007", path, conflict,
+            "Identify the owner of the retained workflow ID with an exact source path in its Evidence column.", required);
+
+    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, out string? workflowConflict, bool includeRepository = false,
         string? previous = null)
     {
+        workflowConflict = null;
         var heading = family.Kind == "conceptual-model" ? "Supplied conceptual relationships" : "Observed implementation";
         var result = new StringBuilder($"\n\n## {heading}\n\n");
         result.Append("Repository `").Append(Cell(repoId)).Append("`. Semantic basis `").Append(family.SemanticDigest).Append("`.\n\n");
@@ -113,7 +123,7 @@ internal sealed partial class DocumentationMaintenanceService
         }
         else if (family.Kind is "event-dictionary" or "workflow-state-dictionary")
         {
-            RenderLifecycleRows(result, family.Kind, facts, previous, Qualified);
+            workflowConflict = RenderLifecycleRows(result, family.Kind, facts, previous, Qualified);
         }
         else if (family.Kind == "package-catalogue")
         {
@@ -268,14 +278,10 @@ internal sealed partial class DocumentationMaintenanceService
             var comment = key.Groups["trailing"].Value.Trim();
             lines[start] = comment.Length == 0 ? "documents:" : "documents: " + comment;
         }
-        var end = lines.FindIndex(start + 1, line => line.Length > 0 && !char.IsWhiteSpace(line[0])
-            && line[0] != '#' && !line.StartsWith("- ", StringComparison.Ordinal));
-        if (end < 0) end = lines.Count;
-        if (end == lines.Count && lines[^1].Length == 0) end--;
+        var end = CatalogDocumentEnd(lines, start);
         var entryLine = lines.Skip(start + 1).Take(end - start - 1)
             .FirstOrDefault(line => line.TrimStart(' ').StartsWith("- ", StringComparison.Ordinal));
         var entryIndent = entryLine is null ? "  " : entryLine[..entryLine.IndexOf('-')];
-        var fieldIndent = entryIndent + "  ";
         var known = parsed.Documents.ToList();
         var after = new StringBuilder();
         foreach (var entry in entries)
@@ -292,11 +298,7 @@ internal sealed partial class DocumentationMaintenanceService
                 continue;
             }
             known.Add(entry);
-            after.Append(entryIndent).Append("- id: ").Append(Quote(entry.Id)).Append('\n');
-            after.Append(fieldIndent).Append("path: ").Append(Quote(entry.Path)).Append('\n');
-            after.Append(fieldIndent).Append("type: ").Append(Quote(entry.Type)).Append('\n');
-            after.Append(fieldIndent).Append("status: ").Append(Quote(entry.Status)).Append('\n');
-            after.Append(fieldIndent).Append("authority: ").Append(Quote(entry.Authority)).Append('\n');
+            after.Append(CatalogRegistration(entry, entryIndent));
         }
         if (after.Length == 0) return;
         lines.Insert(end, after.ToString().TrimEnd('\n'));
@@ -312,6 +314,17 @@ internal sealed partial class DocumentationMaintenanceService
         if (priorWrite >= 0) plan.Writes[priorWrite] = write;
         else plan.Writes.Add(write);
     }
+
+    private static int CatalogDocumentEnd(List<string> lines, int start)
+    {
+        var end = lines.FindIndex(start + 1, line => line.Length > 0 && !char.IsWhiteSpace(line[0])
+            && line[0] != '#' && !line.StartsWith("- ", StringComparison.Ordinal));
+        return end >= 0 ? end : lines[^1].Length == 0 ? lines.Count - 1 : lines.Count;
+    }
+
+    private static string CatalogRegistration(DocumentationCatalogEntry entry, string indent) =>
+        $"{indent}- id: {Quote(entry.Id)}\n{indent}  path: {Quote(entry.Path)}\n" +
+        $"{indent}  type: {Quote(entry.Type)}\n{indent}  status: {Quote(entry.Status)}\n{indent}  authority: {Quote(entry.Authority)}\n";
 
     private void InspectPlannedCatalog(Plan plan)
     {

@@ -7,6 +7,8 @@ public interface ICisDocumentationChangeScopeReader
     IReadOnlyList<CisDocumentationChangeCandidate> ListGitChanges(string authorityRepository) => [];
 
     string ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog) => catalog;
+
+    string ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog, string relativePath) => catalog;
 }
 
 public sealed record CisDocumentationChangeCandidate(string ChangeId, CisDocumentationChangeScope Scope)

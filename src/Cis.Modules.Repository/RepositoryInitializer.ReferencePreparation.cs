@@ -44,6 +44,13 @@ public sealed partial class RepositoryInitializer
             if (duplicate is not null)
                 return new(root, inventories, warnings, [$"Ambiguous discovered identity in {artifact.RelativePath}: {duplicate.Key}. Resolve the source declarations before preparation."], false);
             var before = File.Exists(path) ? File.ReadAllText(path) : null;
+            if (before is not null && (before.Contains("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)
+                || before.Contains("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal)))
+            {
+                warnings.Add($"Preserved the maintenance-managed reference {artifact.RelativePath}. Use cis docs refresh to review and update it.");
+                inventories.Add(new(kind, artifact.RelativePath, newRows.Length, 0, "preserved"));
+                continue;
+            }
             var after = artifact.Content; var action = before is null ? "created" : "refreshed"; var added = newRows.Length;
             managed.TryGetValue(artifact.RelativePath, out var prior);
             var pristine = before is not null && prior?.Ownership == "managed" && prior.AppliedHash == ComputeHash(before)

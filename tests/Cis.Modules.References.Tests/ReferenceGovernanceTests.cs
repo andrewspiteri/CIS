@@ -125,8 +125,8 @@ public sealed class ReferenceGovernanceTests
         Assert.Contains("CreateListCommand", first, StringComparison.Ordinal);
         Assert.Contains("ListCreatedEvent", first, StringComparison.Ordinal);
         Assert.Contains("Features:MaximumLists", first, StringComparison.Ordinal);
-        Assert.Contains("schema_version", first, StringComparison.Ordinal);
-        Assert.Contains("documentation_root", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("schema_version", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("documentation_root", first, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -155,6 +155,238 @@ public sealed class ReferenceGovernanceTests
             .Build();
 
         Assert.Equal(0, application.Invoke(["references", "diff", "--repo", repository.Path, "--base", "HEAD", "--format", "agent"]));
+    }
+
+    [Fact]
+    public void Diff_ComparesSemanticPackagePropertiesAndIgnoresLineMovement()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string project = "src/example.csproj";
+        const string v1 = """<Project><ItemGroup><PackageReference Include="Example.Client" Version="1.0.0" /></ItemGroup></Project>""";
+        repository.Replace(project, v1);
+        repository.Commit("Add project");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        repository.Replace(project, "\n" + v1);
+        Assert.DoesNotContain(service.Diff(repository.Path, "HEAD").Changes, change => change.Change.StartsWith("source-", StringComparison.Ordinal));
+
+        repository.Replace(project, v1.Replace("1.0.0", "2.0.0", StringComparison.Ordinal));
+        var diff = service.Diff(repository.Path, "HEAD");
+        Assert.Equal(0, diff.ExitCode);
+        Assert.Contains(diff.Changes, change => change.Kind == "package-catalogue" && change.Change == "source-changed"
+            && change.Identity == "Example.Client@example");
+        Assert.Contains(diff.Diagnostics, item => item.Code == "CIS-REF-DIFF-003");
+        var changed = Assert.IsAssignableFrom<IReadOnlySet<string>>(service.ChangedFamilies(repository.Path, "HEAD"));
+        Assert.Contains("package-catalogue", changed);
+        Assert.DoesNotContain("configuration-dictionary", changed);
+        Assert.False(File.Exists(System.IO.Path.Combine(repository.Path, ".cis", "local", "references", "inventory.json")));
+    }
+
+    [Fact]
+    public void Assess_DoesNotTreatRepositoryPoliciesAsApplicationFacts()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        File.Delete(System.IO.Path.Combine(repository.Path, "appsettings.json"));
+        repository.Replace(".cis/schema-targets.json", """{"permission":"PERM-POLICY-ONLY"}""");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        var result = service.Assess(repository.Path);
+        var config = Assert.Single(result.Families, family => family.Kind == "configuration-dictionary");
+        Assert.Empty(config.Facts);
+        Assert.DoesNotContain(result.Families.SelectMany(family => family.Facts), fact => fact.Identity == "PERM-POLICY-ONLY");
+        Assert.Contains(".cis/schema-targets.json", Assert.Single(result.Families, family => family.Kind == "erd").SourcePaths);
+    }
+
+    [Fact]
+    public void AdditivePathsPreserveManagedReferenceAndDirectToRefresh()
+    {
+        using var repository = ReferenceRepository.CreateEmpty();
+        repository.Replace("data/schema.sql", "CREATE TABLE stock.item (id bigint PRIMARY KEY);");
+        using var services = ReferenceServices();
+        var initializer = services.GetRequiredService<RepositoryInitializer>();
+        Assert.Equal(0, initializer.Initialize(new(repository.Path, "docs/cis", DryRun: false, Confirmed: true)).ExitCode);
+        repository.Replace("src/Example/Example.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        repository.Replace("src/Example/appsettings.json", """{"Features":{"Original":true}}""");
+        Assert.Empty(initializer.PrepareObservedReferences(repository.Path).Errors);
+        const string relativePath = "docs/cis/references/configuration-dictionary.md";
+        var path = System.IO.Path.Combine(repository.Path, relativePath);
+        var original = File.ReadAllText(path).ReplaceLineEndings("\n");
+        var table = original.IndexOf("\n|", StringComparison.Ordinal);
+        Assert.True(table >= 0);
+        var body = original[table..] + "\n";
+        var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
+        var managed = original[..table] + $"\n<!-- cis:documentation-maintenance:v1 sha256={digest} -->{body}<!-- cis:documentation-maintenance:end -->\n";
+        repository.Replace(relativePath, managed);
+        repository.Replace("src/Example/appsettings.json", """{"Features":{"Original":true,"Added":true}}""");
+
+        var references = services.GetRequiredService<ReferenceGovernanceService>();
+        var reconcile = references.Reconcile(repository.Path, ["configuration-dictionary"], yes: true);
+        Assert.Equal(5, reconcile.ExitCode);
+        Assert.Contains(reconcile.Diagnostics, item => item.Contains("cis docs refresh", StringComparison.Ordinal));
+        var preparation = initializer.PrepareObservedReferences(repository.Path);
+        Assert.Empty(preparation.Errors);
+        Assert.Contains(preparation.Warnings, item => item.Contains(relativePath, StringComparison.Ordinal) && item.Contains("cis docs refresh", StringComparison.Ordinal));
+        Assert.Equal(managed, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Assess_ReportsRequiredPhysicalFactsEvenWithoutCanonicalArtifacts()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("data/schema.sql", "CREATE TABLE stock.item (id bigint PRIMARY KEY, label text NOT NULL);");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+        var initial = service.Assess(repository.Path);
+        var erd = Assert.Single(initial.Families, family => family.Kind == "erd");
+        var data = Assert.Single(initial.Families, family => family.Kind == "data-dictionary");
+        Assert.Equal("required", erd.Applicability);
+        Assert.Equal("complete", erd.Coverage);
+        Assert.False(erd.CanonicalAvailable);
+        Assert.Equal("table", Assert.Single(erd.Facts).Properties!["factKind"]);
+        Assert.Contains(data.Facts, fact => fact.Properties?.GetValueOrDefault("column") == "label"
+            && fact.Properties!.GetValueOrDefault("nullable") == "false");
+        Assert.False(File.Exists(System.IO.Path.Combine(repository.Path, ".cis", "local", "references", "inventory.json")));
+
+        var validation = service.Validate(repository.Path, strict: true);
+        Assert.Equal(5, validation.ExitCode);
+        Assert.Contains(validation.Diagnostics, item => item.Code == "CIS-DOC-MAINT-004" && item.Kind == "erd");
+    }
+
+    [Fact]
+    public void Initialize_SeedsStandaloneSqlWithoutAnOrmPackage()
+    {
+        using var repository = ReferenceRepository.CreateEmpty();
+        repository.Replace("data/schema.sql", "CREATE TABLE stock.item (id bigint PRIMARY KEY, label text NOT NULL);");
+        using var services = ReferenceServices();
+        var initializer = services.GetRequiredService<RepositoryInitializer>();
+        var result = initializer.Initialize(new(repository.Path, "docs/cis", DryRun: false, Confirmed: true));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.True(result.Applied);
+        Assert.Contains(result.Classification!.Components, item => item.Capabilities.Contains("persistence", StringComparer.Ordinal));
+        var erd = File.ReadAllText(System.IO.Path.Combine(repository.Path, "docs", "cis", "references", "erd.md"));
+        var data = File.ReadAllText(System.IO.Path.Combine(repository.Path, "docs", "cis", "references", "data-dictionary.md"));
+        Assert.Contains("/standalone/stock/item", erd, StringComparison.Ordinal);
+        Assert.Contains("No physical relationships are declared in this target.", erd, StringComparison.Ordinal);
+        Assert.Contains("| label | text | yes |", data, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Assess_PreservesExistingTypeOrmMappingsAndShowsTheirCoverageLimit()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("src/stock.ts", """
+            import { Entity, Column, ManyToOne } from 'typeorm';
+            @Entity()
+            class Stock {
+                @Column({type: 'text', nullable: true})
+                code: string;
+                @ManyToOne(() => Warehouse)
+                warehouse: Warehouse;
+            }
+            """);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        var result = service.Assess(repository.Path);
+        var erd = Assert.Single(result.Families, family => family.Kind == "erd");
+        var data = Assert.Single(result.Families, family => family.Kind == "data-dictionary");
+        Assert.Equal("required", erd.Applicability);
+        Assert.Equal("partial", erd.Coverage);
+        Assert.Equal("ManyToOne", Assert.Single(erd.Facts).Properties!["mappingKind"]);
+        Assert.Equal("true", Assert.Single(data.Facts).Properties!["mapping:nullable"]);
+    }
+
+    [Fact]
+    public void Assess_RequiresDeclaredOpenApiEvenWhenNoOperationFactsAreAvailable()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("src/openapi.json", """{"name":"just a filename"}""");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        Assert.DoesNotContain(service.Assess(repository.Path).Families, family => family.Kind == "api-dictionary");
+
+        repository.Replace("src/contract.json", """{"openapi":"3.1.0","info":{"title":"Warehouse","version":"1"},"paths":{}}""");
+        var api = Assert.Single(service.Assess(repository.Path).Families, family => family.Kind == "api-dictionary");
+        Assert.Equal("required", api.Applicability);
+        Assert.Equal("unsupported", api.Coverage);
+        Assert.Empty(api.Facts);
+        Assert.Equal("src/contract.json", Assert.Single(api.SourcePaths));
+    }
+
+    [Fact]
+    public void Assess_ReusesUnchangedProvidersAndRechecksChangedFilesByContent()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        var initial = service.Assess(repository.Path);
+        repository.Replace("appsettings.json", """{"Features":{"MaximumLists":"ten"}}""");
+        var second = service.Assess(repository.Path);
+        var before = Assert.Single(initial.Families, family => family.Kind == "configuration-dictionary");
+        var after = Assert.Single(second.Families, family => family.Kind == "configuration-dictionary");
+        Assert.NotEqual(before.SemanticDigest, after.SemanticDigest);
+        Assert.Equal(1, after.ExaminedSources);
+        Assert.True(after.ReusedSources > 0);
+        Assert.DoesNotContain(after.Facts.SelectMany(item => item.Properties?.Values ?? []), value => value == "ten");
+        var permissions = Assert.Single(second.Families, family => family.Kind == "permissions-dictionary");
+        Assert.Equal(1, permissions.ExaminedSources);
+        Assert.True(permissions.ReusedSources > 0);
+    }
+
+    [Fact]
+    public void Assess_ReusesPersistedFactsInFreshServicesAndFallsBackOnCorruption()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("data/schema.sql", "CREATE TABLE stock.item (id bigint PRIMARY KEY);");
+        var path = Path.Combine(repository.Path, ".cis", "local", "references", "extraction-cache.json");
+        CisReferenceFamilyAssessment Cold(string kind)
+        {
+            using var services = ReferenceServices();
+            var assessment = services.GetRequiredService<ICisReferenceAssessment>().Assess(repository.Path);
+            return Assert.Single(assessment.Families, family => family.Kind == kind);
+        }
+
+        using (var services = ReferenceServices())
+        {
+            var assessment = services.GetRequiredService<ICisReferenceAssessment>();
+            var first = assessment.Assess(repository.Path);
+            Assert.All(first.Families, family => Assert.Equal(0, family.ReusedSources));
+            Assert.False(File.Exists(path));
+            assessment.PersistReusableAssessment(repository.Path);
+        }
+
+        var persisted = File.ReadAllText(path);
+        var warm = Cold("configuration-dictionary");
+        Assert.Equal(0, warm.ExaminedSources);
+        Assert.True(warm.ReusedSources > 0);
+        Assert.Equal(0, Cold("erd").ExaminedSources);
+
+        var input = Path.Combine(repository.Path, "appsettings.json");
+        var timestamp = File.GetLastWriteTimeUtc(input);
+        repository.Replace("appsettings.json", """{"Features":{"MaximumLists":"ten"}}""");
+        File.SetLastWriteTimeUtc(input, timestamp);
+        var changed = Cold("configuration-dictionary");
+        Assert.Equal(1, changed.ExaminedSources);
+        Assert.True(changed.ReusedSources > 0);
+        Assert.NotEqual(warm.SemanticDigest, changed.SemanticDigest);
+        Assert.Equal(persisted, File.ReadAllText(path));
+
+        var damaged = persisted.Replace("\"repositoryId\":\"references-fixture\"", "\"repositoryId\":\"unrelated\"", StringComparison.Ordinal);
+        Assert.NotEqual(persisted, damaged);
+        File.WriteAllText(path, damaged);
+        var recovered = Cold("configuration-dictionary");
+        Assert.Equal(0, recovered.ReusedSources);
+        Assert.Equal(changed.SemanticDigest, recovered.SemanticDigest);
+        Assert.Equal(damaged, File.ReadAllText(path));
+    }
+
+    private static ServiceProvider ReferenceServices()
+    {
+        var services = new ServiceCollection();
+        new RepositoryModule().RegisterServices(services);
+        new ReferencesModule().RegisterServices(services);
+        return services.BuildServiceProvider();
     }
 
     [Fact]
@@ -427,10 +659,16 @@ public sealed class ReferenceGovernanceTests
     {
         public string Path { get; }
         private ReferenceRepository(string path) => Path = path;
-        public static ReferenceRepository Create(bool aligned, bool initializeGit = false)
+        public static ReferenceRepository CreateEmpty()
         {
             var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cis-reference-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
+            return new(root);
+        }
+        public static ReferenceRepository Create(bool aligned, bool initializeGit = false)
+        {
+            var repository = CreateEmpty();
+            var root = repository.Path;
             Write(root, ".cis/repository.yml", "schema_version: 1\nrepository:\n  id: references-fixture\ndocumentation_root: docs/cis\n");
             Write(root, "docs/cis/catalog.yml", "schema_version: 1\nrepository: references-fixture\ndocuments:\n");
             Write(root, "docs/cis/references/configuration-dictionary.md", Table("Configuration Dictionary", "Name | Path | Status | Evidence", "Features:MaximumLists | appsettings.json#Features:MaximumLists | Active | appsettings.json"));
@@ -445,10 +683,15 @@ public sealed class ReferenceGovernanceTests
                 Git(root, "init"); Git(root, "config", "user.email", "tests@cis.local"); Git(root, "config", "user.name", "CIS Tests");
                 Git(root, "add", "."); Git(root, "commit", "-m", "baseline");
             }
-            return new(root);
+            return repository;
         }
         public void Append(string relative, string content) => Append(Path, relative, content);
         public void Replace(string relative, string content) => Write(Path, relative, content);
+        public void Commit(string message)
+        {
+            Git(Path, "add", ".");
+            Git(Path, "commit", "-m", message);
+        }
         public void Dispose() { try { Directory.Delete(Path, true); } catch { } }
         public static string Table(string title, string headers, string row)
         {

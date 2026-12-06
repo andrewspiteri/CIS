@@ -183,7 +183,9 @@ public sealed class ReferenceIdentityTests
         var service = fixture.Service("data-dictionary");
         service.Discover(fixture.Authority);
         var path = Path.Combine(fixture.Authority, ".cis/local/references/inventory.json");
-        File.WriteAllText(path, File.ReadAllText(path).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1", StringComparison.Ordinal));
+        var oldInventory = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        oldInventory["schemaVersion"] = 1;
+        File.WriteAllText(path, oldInventory.ToJsonString());
         Assert.NotEqual(0, service.Validate(fixture.Authority, strict: false, refresh: false).ExitCode);
         Assert.Equal(0, service.Validate(fixture.Authority, strict: true).ExitCode);
     }

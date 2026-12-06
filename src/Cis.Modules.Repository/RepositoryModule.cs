@@ -392,6 +392,11 @@ public sealed class RepositoryModule : ICisModule
             RenderAgentItems("warning", result.Warnings);
             RenderAgentItems("collision", result.Collisions);
             RenderAgentItems("error", result.Errors);
+            if (result.DocumentationMaintenance is { } maintenance)
+            {
+                Console.WriteLine($"documentationReady={maintenance.DocumentationReady.ToString().ToLowerInvariant()};" +
+                    $"documentationExitCode={maintenance.ExitCode};documentationFindings={maintenance.Diagnostics.Count}");
+            }
             return;
         }
 
@@ -432,6 +437,12 @@ public sealed class RepositoryModule : ICisModule
         RenderHumanItems("Warning", result.Warnings);
         RenderHumanItems("Collision", result.Collisions);
         RenderHumanItems("Error", result.Errors);
+        if (result.DocumentationMaintenance is { } readiness)
+        {
+            Console.WriteLine(readiness.DocumentationReady
+                ? "Documentation is ready for the inspected scope."
+                : $"Documentation maintenance has {readiness.Diagnostics.Count} findings. Run cis docs refresh to review them.");
+        }
 
         if (result.ConfirmationRequired)
         {

@@ -5,13 +5,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cis.Modules.Docs;
 
-public sealed class DocsModule : ICisModule
+public sealed partial class DocsModule : ICisModule
 {
     private static readonly string[] SupportedFormats = ["human", "json", "agent"];
 
     public string Name => "docs";
 
-    public string Description => "Inventory and validate repository-owned documentation.";
+    public string Description => "Inventory, validate, and maintain repository-owned documentation.";
 
     public void RegisterServices(IServiceCollection services)
     {
@@ -19,6 +19,8 @@ public sealed class DocsModule : ICisModule
         services.AddSingleton<MarkdownDocumentInspector>();
         services.AddSingleton<DocumentationInventoryService>();
         services.AddSingleton<DocumentationValidationService>();
+        services.AddSingleton<DocumentationMaintenanceService>();
+        services.AddSingleton<ICisDocumentationMaintenance>(provider => provider.GetRequiredService<DocumentationMaintenanceService>());
         services.AddSingleton<ICisRepositoryDoctorCheck, DocumentationDoctorCheck>();
     }
 
@@ -30,6 +32,7 @@ public sealed class DocsModule : ICisModule
 
         docs.Subcommands.Add(CreateInventoryCommand(inventoryService));
         docs.Subcommands.Add(CreateValidateCommand(validationService));
+        docs.Subcommands.Add(CreateRefreshCommand(services.GetRequiredService<DocumentationMaintenanceService>()));
         commands.Add(docs);
     }
 
@@ -57,7 +60,7 @@ public sealed class DocsModule : ICisModule
 
     private static Command CreateValidateCommand(DocumentationValidationService service)
     {
-        var command = new Command("validate", "Validate the documentation catalog against repository files.");
+        var command = new Command("validate", "Check catalog and Markdown structure. Use docs refresh --check for readiness.");
         var repo = CreateRepositoryOption();
         var format = CreateFormatOption();
         var strict = new Option<bool>("--strict")

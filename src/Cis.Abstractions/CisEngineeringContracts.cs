@@ -5,7 +5,11 @@ namespace Cis.Abstractions;
 [JsonConverter(typeof(JsonStringEnumConverter<EngineeringGateState>))]
 public enum EngineeringGateState { Passed, Failed, Missing, Stale, Skipped, Inapplicable }
 
-public sealed record EngineeringGateRequirement(string Id, string Reason, bool AllowsInapplicability);
+public sealed record EngineeringGateRequirement(string Id, string Reason, bool AllowsInapplicability)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CheckedAtCompletion { get; init; }
+}
 public sealed record EngineeringGateEvidence(string Id, EngineeringGateState State, string Rationale,
     IReadOnlyList<EngineeringEvidenceArtifact> Artifacts);
 public sealed record EngineeringEvidenceArtifact(string Path, string Sha256, string? Selector = null);

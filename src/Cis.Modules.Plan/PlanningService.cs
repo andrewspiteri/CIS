@@ -27,6 +27,7 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
     private readonly ICisEngineeringAssessment? _engineering;
     private readonly ICisGraphSnapshotReader? _graphReader;
     private readonly IReadOnlyList<ICisRepositoryDoctorCheck> _repositoryChecks;
+    private readonly ICisDocumentationMaintenance? _documentation;
 
     public PlanningService(
         ChangeDossierStore changes,
@@ -42,7 +43,8 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
         ICisWorkspaceRegistry? workspaceRegistry = null,
         ICisEngineeringAssessment? engineering = null,
         ICisGraphSnapshotReader? graphReader = null,
-        IEnumerable<ICisRepositoryDoctorCheck>? repositoryChecks = null)
+        IEnumerable<ICisRepositoryDoctorCheck>? repositoryChecks = null,
+        ICisDocumentationMaintenance? documentation = null)
     {
         _changes = changes;
         _impacts = impacts;
@@ -59,6 +61,7 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
         _engineering = engineering;
         _graphReader = graphReader;
         _repositoryChecks = (repositoryChecks ?? []).ToArray();
+        _documentation = documentation;
     }
 
     public PlanResult Build(string repositoryPath, string changeId)
@@ -1057,7 +1060,7 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
         => Completion().Review(change, task, ReadPlan(change).Source?.Targets, () => ReadTaskContract(change, task),
             () => ReadTaskDigest(change.RepositoryPath, change.Id, task.Id));
 
-    private TaskEngineeringCompletion Completion() => new(_resolver, _workspaceRegistry, _engineering, _graphReader, _repositoryChecks);
+    private TaskEngineeringCompletion Completion() => new(_resolver, _workspaceRegistry, _engineering, _graphReader, _repositoryChecks, _documentation);
 
     private string? ReadTaskContract(ChangeDossier change, PlanWorkItem task, bool allowMissing = false)
     {

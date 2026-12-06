@@ -36,3 +36,38 @@ public interface ICisReferenceProvider
         CisReferenceDiscoveryContext context,
         CisReferenceSourceFile source);
 }
+
+/// <summary>Assesses live source and canonical reference state without writing inventory or documentation.</summary>
+public interface ICisReferenceAssessment
+{
+    CisReferenceAssessment Assess(string repositoryPath);
+    IReadOnlySet<string>? ChangedFamilies(string repositoryPath, string baseRevision) => null;
+    void PersistReusableAssessment(string repositoryPath) { }
+}
+
+public sealed record CisReferenceAssessment(string? RepositoryPath, string? RepositoryId,
+    bool RepositoryConfigurationValid, IReadOnlyList<CisReferenceFamilyAssessment> Families,
+    IReadOnlyList<CisReferenceCoverageFinding> Findings);
+
+public sealed record CisReferenceFamilyAssessment(string Kind, string CanonicalPath, string Applicability,
+    string Coverage, IReadOnlyList<string> SourcePaths, string SourceDigest, string SemanticDigest,
+    IReadOnlyList<CisReferenceObservation> Facts, bool CanonicalAvailable, int CanonicalEntries,
+    int ExaminedSources = 0, int ReusedSources = 0);
+
+public sealed record CisReferenceCoverageFinding(string Code, string Message, string Remediation,
+    IReadOnlyList<string> Evidence, string Severity = "error", string Kind = "schema");
+
+/// <summary>Discovers a selected schema across a single bounded source snapshot without executing the target.</summary>
+public interface ICisSchemaReferenceProvider
+{
+    CisSchemaReferenceDiscovery Discover(CisReferenceDiscoveryContext context, IReadOnlyList<CisReferenceSourceFile> sources);
+}
+
+public sealed record CisSchemaReferenceDiscovery(IReadOnlyList<CisReferenceObservation> Observations,
+    IReadOnlyList<string> SourcePaths, string Applicability, string Coverage, IReadOnlyList<CisReferenceCoverageFinding> Findings);
+
+/// <summary>Uses the shared source discovery scope before the repository has a documentation catalog.</summary>
+public interface ICisSchemaReferenceDiscovery
+{
+    CisSchemaReferenceDiscovery DiscoverSchema(CisReferenceDiscoveryContext context);
+}

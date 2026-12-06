@@ -1,0 +1,418 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Cis.Abstractions;
+
+namespace Cis.Modules.Docs;
+
+internal sealed partial class DocumentationMaintenanceService(
+    ICisRepositoryContextResolver repositories,
+    DocumentationCatalogReader catalogs,
+    DocumentationValidationService validation,
+    ICisReferenceAssessment? references = null,
+    ICisWorkspaceRegistry? workspaces = null,
+    ICisDocumentationChangeScopeReader? changes = null,
+    ICisDocumentationGraphRefresh? graphRefresh = null,
+    ICisGraphSnapshotReader? graphSnapshots = null,
+    ICisBrdSourceEvidenceProvider? suppliedEvidence = null,
+    ICisConceptualModelAssessment? conceptualModels = null) : ICisDocumentationMaintenance
+{
+    internal sealed record Request(string Path, bool Workspace, string Mode,
+        string? BaseRevision = null, string? ChangeId = null, string? PlanHash = null, string? ResolutionsPath = null,
+        IReadOnlyList<string>? RepositoryIds = null, bool Publication = false);
+
+    private sealed record Write(CisRepositoryContext Context, string Path, string? Before, string After)
+    {
+        public CisDocumentationMaintenanceFile Describe() =>
+            new(Context.RepositoryId, Path, Before is null ? "create" : "update", Before is null ? null : Digest(Before), Digest(After));
+
+        public string Absolute => SafePath(Context, Path);
+    }
+
+    private sealed class Plan(Request request)
+    {
+        public Request Request { get; } = request;
+        public List<CisDocumentationMaintenanceDiagnostic> Diagnostics { get; } = [];
+        public List<CisDocumentationMaintenanceObligation> Obligations { get; } = [];
+        public List<Write> Writes { get; } = [];
+        public List<CisDocumentationLegacyDebt> LegacyDebt { get; } = [];
+        public Dictionary<string, CisRepositoryContext> RepositoryContexts { get; } = new(StringComparer.Ordinal);
+        public List<string> Basis { get; } = [];
+        public Dictionary<string, string> SelectedGitBases { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, HashSet<string>> SelectedFamilies { get; } = new(StringComparer.Ordinal);
+        public bool WorkspaceMembershipChanged { get; set; }
+        public CisRepositoryContext? Authority { get; set; }
+        public bool Invalid { get; set; }
+        public bool Comprehensive => Request.BaseRevision is null && Request.ChangeId is null && Request.RepositoryIds is null;
+        public bool Ready => !Invalid && Diagnostics.All(item => !item.Blocking);
+        public string Scope => Request.Workspace ? "workspace" : Authority?.RepositoryId ?? "repository";
+        public string Hash => Digest(JsonSerializer.Serialize(new
+        {
+            Version = 1, Scope, Request.BaseRevision, Request.ChangeId, Request.RepositoryIds, Request.Publication,
+            Basis = Basis.Order(StringComparer.Ordinal),
+            Writes = Writes.Select(item => item.Describe()),
+        }));
+
+        public CisDocumentationMaintenanceReport Report(string operation, int exitCode,
+            IReadOnlyList<CisDocumentationMaintenanceFile>? applied = null) =>
+            new(Request.Mode, operation, Scope, Comprehensive, Ready && exitCode == 0, exitCode,
+                Invalid || Request.Mode == "check" ? null : Hash, Obligations, Diagnostics,
+                Writes.Select(item => item.Describe()).ToArray(), applied ?? [])
+            {
+                SelectedGitBases = SelectedGitBases,
+                LegacyDebt = LegacyDebt,
+                VerificationStage = Request.Publication ? "committed-participants" : "effective-working-tree",
+                SelectedRepositoryIds = Request.RepositoryIds ?? SelectedFamilies.Keys.Order(StringComparer.Ordinal).ToArray(),
+            };
+    }
+
+    public CisDocumentationMaintenanceReport Check(string repositoryPath, string? baseRevision = null, string? changeId = null)
+        => Run(new(repositoryPath, false, "check", baseRevision, changeId));
+
+    public CisDocumentationMaintenanceReport CheckWorkspace(string workspacePath, string? changeId = null, IReadOnlyList<string>? repositoryIds = null)
+        => Run(new(workspacePath, true, "check", ChangeId: changeId, RepositoryIds: repositoryIds));
+
+    public CisDocumentationMaintenanceReport CheckWorkspacePublication(string workspacePath, string changeId)
+        => Run(new(workspacePath, true, "check", ChangeId: changeId, Publication: true));
+
+    public CisDocumentationMaintenanceReport PrepareInitializedRepository(string repositoryPath)
+    {
+        var request = new Request(repositoryPath, false, "preview");
+        var preview = Run(request);
+        return preview.ExitCode == 0 && preview.PlanHash is not null && preview.PlannedFiles.Count > 0
+            ? Run(request with { Mode = "apply", PlanHash = preview.PlanHash })
+            : Check(repositoryPath);
+    }
+
+    internal CisDocumentationMaintenanceReport Run(Request request)
+    {
+        var plan = new Plan(request);
+        try
+        {
+            Inspect(plan);
+            if (plan.Invalid) return plan.Report("invalid-scope", 2);
+            if (request.Mode == "preview") return plan.Report("planned", 0);
+            if (request.Mode == "check") return plan.Report("checked", plan.Ready ? 0 : 5);
+            if (!string.Equals(request.PlanHash, plan.Hash, StringComparison.Ordinal))
+            {
+                Add(plan, plan.Authority?.RepositoryId ?? "", "CIS-DOC-MAINT-007", "",
+                    "The selected sources or proposed outputs changed after preview.", "Preview the current plan and use its hash.");
+                return plan.Report("stale-plan", 5);
+            }
+
+            return Apply(plan);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or JsonException or InvalidOperationException)
+        {
+            Add(plan, plan.Authority?.RepositoryId ?? "", "CIS-DOC-MAINT-010", "",
+                $"Documentation maintenance failed ({exception.GetType().Name}).", "Check repository access and documentation configuration.");
+            return plan.Report("failed", 5);
+        }
+    }
+
+    private void Inspect(Plan plan)
+    {
+        var request = plan.Request;
+        var workspace = request.Workspace ? workspaces?.ResolveForMaintenance(request.Path) : null;
+        if (request.Workspace && workspace?.Workspace?.AuthorityRepository is null)
+        {
+            Invalid(plan, "The selected workspace has no resolvable authority repository.");
+            return;
+        }
+
+        var authority = repositories.Resolve(workspace?.Workspace?.AuthorityRepository?.RepositoryPath ?? request.Path);
+        if (!authority.IsSuccess || authority.Context is null)
+        {
+            Invalid(plan, "The repository has no usable CIS documentation configuration.");
+            return;
+        }
+
+        var context = plan.Authority = authority.Context;
+        if (Interrupted(context))
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-010", ".cis/local/documentation-maintenance/pending",
+                "A documentation publication was interrupted.", "Inspect the recovery inventory and restore the listed files before retrying.");
+
+        CisDocumentationChangeScope? change = null;
+        if (request.ChangeId is { } changeId)
+        {
+            change = changes?.Read(context.RepositoryPath, changeId);
+            if (change?.Valid != true)
+            {
+                Invalid(plan, $"CIS could not resolve the declared change {changeId}.");
+                return;
+            }
+            if (request.ResolutionsPath is not null && request.BaseRevision is null && change.BaseRevision is null)
+            {
+                Invalid(plan, "The selected change has no repository Git basis for the submitted disposition.");
+                return;
+            }
+        }
+
+        var participants = workspace?.Workspace?.DeliveryRepositories ?? [];
+        if (request.RepositoryIds?.Any(id => id != context.RepositoryId && participants.All(member => member.Id != id)) == true)
+        {
+            Invalid(plan, "The selected scope includes an unregistered owned repository.");
+            return;
+        }
+        var assessments = new List<CisReferenceAssessment>();
+        InspectRepository(plan, context, request.BaseRevision ?? change?.BaseRevision, change, assessments);
+        if (plan.Invalid) return;
+
+        foreach (var member in participants.OrderBy(item => item.Id, StringComparer.Ordinal))
+        {
+            var participant = repositories.Resolve(member.RepositoryPath);
+            if (participant.Context is not { } owned || !participant.IsSuccess || owned.RepositoryId != member.Id)
+            {
+                var requiredMember = request.RepositoryIds is not { Count: > 0 } ids || ids.Contains(member.Id, StringComparer.Ordinal);
+                Add(plan, member.Id, "CIS-DOC-MAINT-002", "", "The registered owned repository is unavailable.",
+                    "Restore the checkout and verify its registered repository identity.", requiredMember);
+                continue;
+            }
+
+            if (request.RepositoryIds is { Count: > 0 } selected && !selected.Contains(member.Id, StringComparer.Ordinal))
+            {
+                if (references?.Assess(owned.RepositoryPath) is { RepositoryConfigurationValid: true } assessment)
+                    assessments.Add(assessment);
+                continue;
+            }
+
+            var basis = change?.RepositoryBaselines.GetValueOrDefault(member.Id);
+            InspectRepository(plan, owned, basis, null, assessments);
+        }
+
+        if (request.Workspace && !plan.Invalid)
+            InspectProjections(plan, context, participants, assessments);
+    }
+
+    private void InspectRepository(Plan plan, CisRepositoryContext context, string? revision,
+        CisDocumentationChangeScope? change, List<CisReferenceAssessment> assessments)
+    {
+        plan.RepositoryContexts[context.RepositoryId] = context;
+        var commit = revision is null ? null : ResolveCommit(context, revision);
+        var delta = commit is null ? null : ReadDelta(context, commit);
+        if (revision is not null && delta is null)
+        {
+            if (plan.Request.Workspace && context != plan.Authority)
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The selected participant Git basis is unavailable.",
+                    "Restore the required revision and inspect its workspace projection.");
+            else
+                Invalid(plan, $"The selected Git base for {context.RepositoryId} does not resolve or could not be compared.");
+            return;
+        }
+
+        if (commit is not null)
+        {
+            plan.SelectedGitBases[context.RepositoryId] = commit;
+            plan.Basis.Add($"base:{context.RepositoryId}:{commit}");
+        }
+
+        string? declaredCommit = null;
+        if (change?.BaseRevision is { } declaredRevision && revision != declaredRevision)
+        {
+            declaredCommit = ResolveCommit(context, declaredRevision);
+            var declaredDelta = declaredCommit is null ? null : ReadDelta(context, declaredCommit);
+            if (declaredDelta is null)
+            {
+                Invalid(plan, $"The declared change baseline for {context.RepositoryId} cannot be compared.");
+                return;
+            }
+            plan.Basis.Add($"change-base:{context.RepositoryId}:{declaredCommit}");
+            foreach (var item in declaredDelta) delta![item.Key] = item.Value;
+        }
+
+        var declared = change?.RepositoryDeclaredPaths.GetValueOrDefault(context.RepositoryId) ?? change?.DeclaredPaths ?? [];
+        if (delta is not null && change is not null && declared.Count > 0)
+        {
+            var outside = delta.Keys.Where(path => !declared.Any(prefix =>
+                prefix == "." || path == prefix || path.StartsWith(prefix.TrimEnd('/') + "/", StringComparison.Ordinal))
+                && !path.StartsWith(change.EvidenceRoot?.TrimEnd('/') + "/", StringComparison.Ordinal)).ToArray();
+            foreach (var path in outside)
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-001", path, "The actual change includes this path outside the declared scope.",
+                    "Reconcile the change scope against the working tree.");
+            if (outside.Length > 0) { plan.Invalid = true; return; }
+        }
+
+        if (references?.Assess(context.RepositoryPath) is not { RepositoryConfigurationValid: true } assessment)
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-003", "", "No reference assessment is available.",
+                "Load the built-in reference providers and check the repository configuration.");
+            return;
+        }
+
+        var conceptual = conceptualModels?.AssessConceptualModel(context.RepositoryPath);
+        var families = conceptual?.Family is { } designModel ? assessment.Families.Append(designModel).ToArray() : assessment.Families;
+        assessments.Add(assessment with { Families = families });
+        var scopedPaths = delta?.Keys.Concat(declared).ToHashSet(StringComparer.Ordinal);
+        if (context == plan.Authority && scopedPaths?.Contains(".cis/workspace.yml") == true)
+            plan.WorkspaceMembershipChanged = true;
+        var affected = commit is null ? null : references.ChangedFamilies(context.RepositoryPath, commit);
+        if (affected is not null && declaredCommit is not null)
+        {
+            var declaredFamilies = references.ChangedFamilies(context.RepositoryPath, declaredCommit);
+            affected = declaredFamilies is null ? null : affected.Concat(declaredFamilies).ToHashSet(StringComparer.Ordinal);
+        }
+        var documentationPrefix = context.DocumentationRoot.TrimEnd('/') + "/";
+        var catalogPath = Relative(context, context.CatalogPath);
+        var structural = validation.Validate(context.RepositoryPath, strict: true);
+        foreach (var message in structural.Errors.Concat(structural.Warnings).Distinct(StringComparer.Ordinal))
+        {
+            var published = message.Replace(context.RepositoryPath, ".", CisPathSafety.PlatformComparison);
+            var blocking = scopedPaths is null || !published.StartsWith("Markdown document is not cataloged: ", StringComparison.Ordinal)
+                || scopedPaths.Any(path => published.EndsWith(": " + path, StringComparison.Ordinal));
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-008", catalogPath, published,
+                "Reconcile the Markdown inventory and catalog.", blocking);
+        }
+
+        var catalog = catalogs.Read(context.CatalogPath).Catalog;
+        var newEntries = new List<DocumentationCatalogEntry>();
+        var selectedKinds = new HashSet<string>(StringComparer.Ordinal);
+        plan.SelectedFamilies[context.RepositoryId] = selectedKinds;
+        foreach (var family in families)
+        {
+            var relative = Path.IsPathRooted(family.CanonicalPath) ? Relative(context, family.CanonicalPath) : family.CanonicalPath;
+            var selected = scopedPaths is null || scopedPaths.Contains(relative)
+                || affected?.Contains(family.Kind) == true
+                || family.Kind == "conceptual-model" && family.SourcePaths.Any(scopedPaths.Contains)
+                || affected is null && (family.SourcePaths.Any(scopedPaths.Contains)
+                    || FamilyMayBeAffected(family.Kind, scopedPaths, documentationPrefix));
+            if (selected) selectedKinds.Add(family.Kind);
+            InspectFamily(plan, context, family, relative, selected, newEntries);
+        }
+
+        foreach (var finding in assessment.Findings.Concat(conceptual?.Findings ?? []))
+        {
+            var blocking = finding.Severity == "error" &&
+                (scopedPaths is null || selectedKinds.Contains(finding.Kind)
+                    || finding.Kind == "schema" && (selectedKinds.Contains("erd") || selectedKinds.Contains("data-dictionary"))
+                    || finding.Evidence.Any(scopedPaths.Contains));
+            Add(plan, context.RepositoryId, finding.Code, string.Join(", ", finding.Evidence),
+                finding.Message, finding.Remediation, blocking);
+        }
+
+        InspectSuppliedEvidence(plan, context, scopedPaths);
+        if (catalog is not null)
+        {
+            RegisterDiscoveredDocuments(plan, context, catalog, scopedPaths, newEntries);
+            PlanReferenceNavigation(plan, context, catalog, newEntries);
+            PlanCatalog(plan, context, catalog, newEntries);
+            CheckLinks(plan, context, catalog, scopedPaths);
+        }
+
+        if (delta is not null)
+        {
+            plan.Basis.AddRange(delta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
+            if (change is not null) InspectAuthoredResolutions(plan, context, change, delta, catalog);
+        }
+        InspectLegacyDebt(plan, context);
+    }
+
+    private void InspectSuppliedEvidence(Plan plan, CisRepositoryContext context, HashSet<string>? scopedPaths)
+    {
+        foreach (var source in (suppliedEvidence?.Discover(context) ?? []).OrderBy(item => item.Id, StringComparer.Ordinal))
+        {
+            if (source.Assessment.Equals("Rejected", StringComparison.OrdinalIgnoreCase)) continue;
+            var required = source.Assessment.Equals("Adopted", StringComparison.OrdinalIgnoreCase);
+            var selected = scopedPaths is null || scopedPaths.Contains(source.SourcePath)
+                || scopedPaths.Contains(context.DocumentationRoot.TrimEnd('/') + "/references/source-evidence.md");
+            var available = source.DetectedDigest is not null;
+            var current = available && source.RegisteredDigest == source.DetectedDigest;
+            var obligation = "supplied-source:" + source.Id;
+            plan.Basis.Add($"{context.RepositoryId}:{obligation}:{source.RegisteredDigest}:{source.DetectedDigest}");
+            plan.Obligations.Add(new(context.RepositoryId, obligation, source.SourcePath, required ? "required" : "optional",
+                available ? "complete" : "unavailable", current ? "current" : "review-required", source.Assessment, 0,
+                [source.SourcePath], source.RegisteredDigest, source.DetectedDigest ?? ""));
+            if (!current)
+                Add(plan, context.RepositoryId, available ? "CIS-DOC-MAINT-006" : "CIS-DOC-MAINT-002", source.SourcePath,
+                    available ? "Registered design evidence changed after assessment." : "Registered design evidence is unavailable.",
+                    "Inspect the source evidence and reconcile the relevant design interpretation under the existing authority.", required && selected);
+        }
+    }
+
+    private static void InspectFamily(Plan plan, CisRepositoryContext context, CisReferenceFamilyAssessment family,
+        string path, bool selected, List<DocumentationCatalogEntry> entries)
+    {
+        var before = Read(context, path);
+        var lifecycle = before is null ? "missing" : Metadata(before, "status") ?? "unassessed";
+        var currency = "unassessed";
+        var required = selected && family.Applicability is "required" or "undetermined";
+        plan.Basis.Add($"{context.RepositoryId}:{family.Kind}:{family.SourceDigest}:{family.SemanticDigest}:{(before is null ? "missing" : Digest(before))}");
+        if (family.Applicability == "undetermined")
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-001", path, "Reference applicability could not be established.",
+                "Resolve the family source scope or ownership.", required);
+        }
+        else if (family.Applicability == "required" || family.Applicability == "optional" && family.Facts.Count > 0
+                 || HasManagedRegion(before))
+        {
+            if (family.Coverage != "complete" && family.Applicability != "not-applicable")
+            {
+                Add(plan, context.RepositoryId, CoverageCode(family.Coverage), path,
+                    $"{family.Kind} coverage is {family.Coverage}.", "Resolve the source binding or extraction findings.", required);
+            }
+            else if (family.Facts.Count == 0 && family.Applicability == "required")
+            {
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-004", path, "Required reference has no meaningful observed facts.",
+                    "Confirm the relevant source coverage and applicable implementation.", required);
+            }
+            else if (selected || HasManagedRegion(before))
+            {
+                currency = InspectFamilyOutput(plan, context, family, path, before, selected, required, entries);
+            }
+        }
+
+        plan.Obligations.Add(new(context.RepositoryId, family.Kind, path, family.Applicability, family.Coverage,
+            currency, lifecycle, family.Facts.Count, family.SourcePaths, family.SemanticDigest, family.SourceDigest)
+        {
+            ExaminedSources = family.ExaminedSources,
+            ReusedSources = family.ReusedSources,
+        });
+    }
+
+    private static string CoverageCode(string coverage) => coverage switch
+    {
+        "unavailable" => "CIS-DOC-MAINT-002",
+        "failed" => "CIS-DOC-MAINT-010",
+        _ => "CIS-DOC-MAINT-003",
+    };
+
+    private static bool FamilyMayBeAffected(string kind, IEnumerable<string> paths, string docsPrefix)
+        => paths.Any(path => path.StartsWith(".cis/", StringComparison.Ordinal) && !path.StartsWith(".cis/local/", StringComparison.Ordinal)
+            || (kind is "erd" or "data-dictionary" && Path.GetExtension(path) is ".sql")
+            || (kind is "package-catalogue" or "module-ownership-map" && Path.GetExtension(path) is ".csproj")
+            || (!path.StartsWith(docsPrefix, StringComparison.Ordinal) && kind is "erd" or "data-dictionary"
+                && Path.GetExtension(path) is ".cs" or ".ts" or ".prisma"));
+
+    private static void Invalid(Plan plan, string message)
+    {
+        plan.Invalid = true;
+        Add(plan, plan.Authority?.RepositoryId ?? "", "CIS-DOC-MAINT-001", "", message,
+            "Select a configured repository or workspace and a valid change basis.");
+    }
+
+    private static void Add(Plan plan, string repo, string code, string path, string message, string action, bool blocking = true)
+        => plan.Diagnostics.Add(new(code, repo, path, message, action, blocking));
+
+    private static string SafePath(CisRepositoryContext context, string path)
+    {
+        if (!CisPathSafety.TryResolveUnderRoot(context.RepositoryPath, path, out var absolute)
+            || CisPathSafety.ContainsReparsePoint(context.RepositoryPath, absolute))
+            throw new InvalidDataException("A documentation path is unsafe.");
+        return absolute;
+    }
+
+    private static string Relative(CisRepositoryContext context, string path)
+        => Path.GetRelativePath(context.RepositoryPath, path).Replace('\\', '/');
+
+    private static string? Read(CisRepositoryContext context, string path)
+    {
+        var absolute = SafePath(context, path);
+        return File.Exists(absolute) ? File.ReadAllText(absolute) : null;
+    }
+
+    private static string? Metadata(string document, string key, bool nested = false)
+        => CisFrontMatter.Read(document, key, nested)?.Trim('"', '\'');
+
+    private static string Digest(string value)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+}

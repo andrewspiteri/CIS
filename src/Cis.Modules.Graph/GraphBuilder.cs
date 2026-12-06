@@ -22,7 +22,7 @@ public sealed partial class GraphBuilder
         "cis.markdown.repository-profile/1",
         "cis.markdown.component-sheet/1",
         "cis.markdown.verification-map/1",
-        "cis.markdown.reference-table/2",
+        "cis.markdown.reference-table/3",
         "cis.markdown.governance-link/1",
         "cis.markdown.api-governance/1",
         "cis.api.state/1",

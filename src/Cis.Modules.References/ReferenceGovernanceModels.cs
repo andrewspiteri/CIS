@@ -19,7 +19,8 @@ public sealed record CanonicalReferenceEntry(
     string Path,
     int Line,
     string? RepositoryId = null,
-    string? CanonicalKey = null);
+    string? CanonicalKey = null,
+    string? PhysicalDigest = null);
 
 public sealed record ReferenceObservationState(
     string Kind,
@@ -30,7 +31,9 @@ public sealed record ReferenceObservationState(
     IReadOnlyList<string> Aliases,
     bool CanonicalDeclared,
     string? CanonicalIdentity,
-    string? CanonicalKey = null);
+    string? CanonicalKey = null,
+    IReadOnlyDictionary<string, string>? Properties = null,
+    string? SemanticDigest = null);
 
 public sealed record ReferenceFamilyState(
     string Kind,
@@ -38,7 +41,12 @@ public sealed record ReferenceFamilyState(
     string CanonicalPath,
     bool CanonicalAvailable,
     IReadOnlyList<CanonicalReferenceEntry> CanonicalEntries,
-    IReadOnlyList<ReferenceObservationState> Observations);
+    IReadOnlyList<ReferenceObservationState> Observations,
+    string Applicability = "optional",
+    string Coverage = "unassessed",
+    IReadOnlyList<string>? SourcePaths = null,
+    string? SourceDigest = null,
+    string? SemanticDigest = null);
 
 public sealed record ReferenceInventoryDocument(
     int SchemaVersion,

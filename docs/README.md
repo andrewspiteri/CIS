@@ -23,6 +23,8 @@ This repository uses `docs` as its documentation root while developing CIS itsel
 
 Reader entry points:
 
+- [Documentation maintenance command](manual/cis_docs_refresh.md) and [maintenance specification](specs/documentation-maintenance-and-completeness-spec.md)
+
 - [`../README.md`](../README.md) — build, run, initialize, and find the right documentation
 - [`articles/README.md`](articles/README.md) — published and planned articles about CIS and engineering governance
 - [`manual/README.md`](manual/README.md) — command reference organized by module

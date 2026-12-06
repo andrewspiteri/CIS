@@ -2396,7 +2396,8 @@ status: Draft
         TaskTypeRegistry? taskTypes = null,
         IEnumerable<ICisFeatureApprovalAuthority>? featureAuthorities = null,
         IEnumerable<IChangeReadinessCheck>? readinessChecks = null,
-        bool engineering = false)
+        bool engineering = false,
+        ICisDocumentationMaintenance? documentation = null)
     {
         var resolver = new CisRepositoryContextResolver();
         var reader = new DocumentationCatalogReader();
@@ -2404,7 +2405,8 @@ status: Draft
         var inventory = new DocumentationInventoryService(resolver, reader, inspector);
         var docsValidation = new DocumentationValidationService(resolver, reader, inventory, inspector);
         var graph = new GraphBuilder(resolver, reader, inventory, docsValidation);
-        var changes = new ChangeDossierStore(resolver, () => DateTimeOffset.Parse("2026-08-09T10:00:00Z"));
+        var changes = new ChangeDossierStore(resolver, () => DateTimeOffset.Parse("2026-08-09T10:00:00Z"),
+            documentation: () => documentation);
         var impacts = new ImpactAnalysisService(changes, new GraphQueryService(resolver));
         var decisions = new DecisionService(changes, resolver);
         var usage = new ToolUsageStore();
@@ -2416,7 +2418,8 @@ status: Draft
             workspaceRegistry: new WorkspaceRegistry(resolver),
             engineering: engineering ? new EngineeringAssessmentService() : null,
             graphReader: engineering ? new GraphSnapshotReader(resolver) : null,
-            repositoryChecks: engineering ? [new EngineeringAlignmentDoctorCheck()] : []);
+            repositoryChecks: engineering ? [new EngineeringAlignmentDoctorCheck()] : [],
+            documentation: documentation);
         var designs = new DesignService(changes, new DesignTemplateCatalog(), featureAuthorities ?? [],
             () => DateTimeOffset.Parse("2026-08-09T10:00:00Z"), designRunner);
         return new Services(changes, decisions, impacts, plans, designs, usage, graph, docsValidation);

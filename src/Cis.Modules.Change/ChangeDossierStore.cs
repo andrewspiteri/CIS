@@ -8,7 +8,7 @@ using Cis.Abstractions;
 
 namespace Cis.Modules.Change;
 
-public sealed partial class ChangeDossierStore
+public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeReader
 {
     private const string CreationInputsFileName = "creation-inputs.json";
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -21,13 +21,15 @@ public sealed partial class ChangeDossierStore
     private readonly IReadOnlyList<IChangeReadinessCheck> _readinessChecks;
     private readonly ICisWorkspaceRegistry? _workspaceRegistry;
     private readonly IReadOnlyList<IChangeDocumentApplicabilitySource> _documentApplicabilitySources;
+    private readonly Func<ICisDocumentationMaintenance?>? _documentation;
 
     public ChangeDossierStore(
         ICisRepositoryContextResolver resolver,
         Func<DateTimeOffset>? clock = null,
         IEnumerable<IChangeReadinessCheck>? readinessChecks = null,
         ICisWorkspaceRegistry? workspaceRegistry = null,
-        IEnumerable<IChangeDocumentApplicabilitySource>? documentApplicabilitySources = null)
+        IEnumerable<IChangeDocumentApplicabilitySource>? documentApplicabilitySources = null,
+        Func<ICisDocumentationMaintenance?>? documentation = null)
     {
         _resolver = resolver;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
@@ -35,6 +37,7 @@ public sealed partial class ChangeDossierStore
         _workspaceRegistry = workspaceRegistry;
         _documentApplicabilitySources = (documentApplicabilitySources
             ?? _readinessChecks.OfType<IChangeDocumentApplicabilitySource>()).ToArray();
+        _documentation = documentation;
     }
 
     public ChangeResult Create(ChangeCreateRequest request)
@@ -208,7 +211,7 @@ public sealed partial class ChangeDossierStore
             "changes",
             changeId,
             "proposal.md");
-        if (!File.Exists(proposalPath))
+        if (!File.Exists(proposalPath) || CisPathSafety.ContainsReparsePoint(resolution.Context.RepositoryPath, proposalPath))
         {
             return null;
         }
@@ -293,6 +296,17 @@ public sealed partial class ChangeDossierStore
         if (string.Equals(change.Status, "Closed", StringComparison.OrdinalIgnoreCase))
         {
             return new ChangeResult("unchanged", change, [change], [], Applied: false);
+        }
+
+        if (_documentation?.Invoke() is { } documentation)
+        {
+            var workspaceScoped = change.RepositoryBaselines is { Count: > 1 }
+                || File.Exists(Path.Combine(change.RepositoryPath, ".cis/workspace.yml"));
+            var report = workspaceScoped
+                ? documentation.CheckWorkspacePublication(change.RepositoryPath, change.Id)
+                : documentation.Check(change.RepositoryPath, change.BaselineKind == "git" ? change.Baseline : null, change.Id);
+            var errors = CisDocumentationCompletion.BlockingErrors(report);
+            if (errors.Count > 0) return new ChangeResult("blocked", change, [change], errors, Applied: false);
         }
 
         var proposalPath = AbsoluteDossierFile(change, "proposal.md");

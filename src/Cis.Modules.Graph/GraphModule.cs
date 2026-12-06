@@ -23,6 +23,7 @@ public sealed class GraphModule : ICisModule
         services.AddSingleton<ICisRepositoryDoctorCheck, GraphDoctorCheck>();
         services.AddSingleton<ICisGraphQueryService, GraphQueryService>();
         services.AddSingleton<ICisGraphSnapshotReader, GraphSnapshotReader>();
+        services.AddSingleton<ICisDocumentationGraphRefresh, DocumentationGraphRefresh>();
     }
 
     public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services)

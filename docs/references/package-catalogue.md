@@ -12,6 +12,186 @@ cis:
 
 Governed by `change-impact-studio:spec:package-catalogue`. CIS seeded rows from deterministic repository evidence, including the native example harness dependencies. Review them before changing this document to Active. Additions on 9 October 2026 retain Draft status: discovered project/package identities do not approve ownership boundaries or dependency policy.
 
+<!-- cis:documentation-maintenance:v1 sha256=9122db6967421e12492b0170091937ebf7aec9f5dab0f7cab03e144eebc17f73 -->
+
+## Observed implementation
+
+Repository `change-impact-studio`. Semantic basis `dd9cf3298743e133e66cd4fcd88a3eee160567019488d7848ab2ada6fc3551fc`.
+
+| Package | Component | Version declaration | Dependency class | Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| @playwright/test | cis-playwright-browser-smoke | 1.62.1 | devDependencies | Draft | tests/fixtures/PlaywrightBrowserSmoke/package.json |
+| BenchmarkDotNet | example-performance | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/performance/Example.Performance.csproj |
+| MSTest.TestAdapter | tests | 4.5.1 | PackageReference | Draft | tests/fixtures/MSTestAdapterCompat/Tests/Tests.csproj |
+| MSTest.TestFramework | tests | 4.5.1 | PackageReference | Draft | tests/fixtures/MSTestAdapterCompat/Tests/Tests.csproj |
+| Microsoft.AspNetCore.Authentication.JwtBearer | example-web | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Web/Example.Web.csproj |
+| Microsoft.AspNetCore.OpenApi | example-web | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Web/Example.Web.csproj |
+| Microsoft.CodeAnalysis.CSharp | cis-modules-api | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Api/Cis.Modules.Api.csproj |
+| Microsoft.CodeAnalysis.CSharp | cis-modules-graph | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Graph/Cis.Modules.Graph.csproj |
+| Microsoft.CodeAnalysis.CSharp | cis-modules-references | See dependency manifest | PackageReference | Draft | src/Cis.Modules.References/Cis.Modules.References.csproj |
+| Microsoft.Data.Sqlite | cis-modules-graph | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Graph/Cis.Modules.Graph.csproj |
+| Microsoft.Extensions.DependencyInjection.Abstractions | cis-abstractions | See dependency manifest | PackageReference | Draft | src/Cis.Abstractions/Cis.Abstractions.csproj |
+| Microsoft.Extensions.DependencyInjection | cis-host | See dependency manifest | PackageReference | Draft | src/Cis.Host/Cis.Host.csproj |
+| Microsoft.Extensions.DependencyInjection | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
+| Microsoft.Extensions.Logging.Abstractions | example-core | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Core/Example.Core.csproj |
+| Microsoft.NET.Test.Sdk | cis-abstractions-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-host-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-agent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-api-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-artifacts-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Artifacts.Tests/Cis.Modules.Artifacts.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-brd-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Brd.Tests/Cis.Modules.Brd.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-ci-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Ci.Tests/Cis.Modules.Ci.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-context-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Context.Tests/Cis.Modules.Context.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-definition-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-delivery-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Delivery.Tests/Cis.Modules.Delivery.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-docs-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Docs.Tests/Cis.Modules.Docs.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-feedback-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Feedback.Tests/Cis.Modules.Feedback.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-graph-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Graph.Tests/Cis.Modules.Graph.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-index-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Index.Tests/Cis.Modules.Index.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-mcp-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Mcp.Tests/Cis.Modules.Mcp.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-references-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.References.Tests/Cis.Modules.References.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-repository-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Repository.Tests/Cis.Modules.Repository.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-security-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Security.Tests/Cis.Modules.Security.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-skills-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Skills.Tests/Cis.Modules.Skills.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-solution-design-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-standards-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Standards.Tests/Cis.Modules.Standards.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-technical-intent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-testing-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-tracker-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-modules-ui-direction-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj |
+| Microsoft.NET.Test.Sdk | cis-mstest-adapter-compat-tests | See dependency manifest | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj |
+| Microsoft.NET.Test.Sdk | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| Microsoft.NET.Test.Sdk | example-migration-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj |
+| Microsoft.NET.Test.Sdk | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |
+| Microsoft.NET.Test.Sdk | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+| Microsoft.NET.Test.Sdk | tests | 18.10.1 | PackageReference | Draft | tests/fixtures/MSTestAdapterCompat/Tests/Tests.csproj |
+| Microsoft.OpenApi | example-web | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Web/Example.Web.csproj |
+| Microsoft.Playwright | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+| Mono.Cecil | cis-mstest-adapter-compat-tool | 0.11.6 | PackageReference | Draft | tools/Cis.MSTestAdapterCompat/Tool/Cis.MSTestAdapterCompat.Tool.csproj |
+| Mono.Cecil | weaver | 0.11.6 | PackageReference | Draft | tools/function-profiler/Weaver/Weaver.csproj |
+| Npgsql | example-persistence | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Persistence/Example.Persistence.csproj |
+| SQLitePCLRaw.bundle_e_sqlite3 | cis-modules-graph | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Graph/Cis.Modules.Graph.csproj |
+| SSH.NET | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| SSH.NET | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+| SonarAnalyzer.CSharp | directory-build | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/Directory.Build.props |
+| System.CommandLine | cis-abstractions | See dependency manifest | PackageReference | Draft | src/Cis.Abstractions/Cis.Abstractions.csproj |
+| System.CommandLine | cis-host | See dependency manifest | PackageReference | Draft | src/Cis.Host/Cis.Host.csproj |
+| System.CommandLine | cis-modules-agent | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Agent/Cis.Modules.Agent.csproj |
+| System.CommandLine | cis-modules-ai | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Ai/Cis.Modules.Ai.csproj |
+| System.CommandLine | cis-modules-api | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Api/Cis.Modules.Api.csproj |
+| System.CommandLine | cis-modules-artifacts | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Artifacts/Cis.Modules.Artifacts.csproj |
+| System.CommandLine | cis-modules-brd | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Brd/Cis.Modules.Brd.csproj |
+| System.CommandLine | cis-modules-change | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Change/Cis.Modules.Change.csproj |
+| System.CommandLine | cis-modules-ci | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Ci/Cis.Modules.Ci.csproj |
+| System.CommandLine | cis-modules-context | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Context/Cis.Modules.Context.csproj |
+| System.CommandLine | cis-modules-decision | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Decision/Cis.Modules.Decision.csproj |
+| System.CommandLine | cis-modules-definition | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Definition/Cis.Modules.Definition.csproj |
+| System.CommandLine | cis-modules-design | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Design/Cis.Modules.Design.csproj |
+| System.CommandLine | cis-modules-diagnostics | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Diagnostics/Cis.Modules.Diagnostics.csproj |
+| System.CommandLine | cis-modules-docs | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Docs/Cis.Modules.Docs.csproj |
+| System.CommandLine | cis-modules-feedback | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Feedback/Cis.Modules.Feedback.csproj |
+| System.CommandLine | cis-modules-frontend | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Frontend/Cis.Modules.Frontend.csproj |
+| System.CommandLine | cis-modules-generate | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Generate/Cis.Modules.Generate.csproj |
+| System.CommandLine | cis-modules-graph | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Graph/Cis.Modules.Graph.csproj |
+| System.CommandLine | cis-modules-host | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Host/Cis.Modules.Host.csproj |
+| System.CommandLine | cis-modules-impact | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Impact/Cis.Modules.Impact.csproj |
+| System.CommandLine | cis-modules-index | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Index/Cis.Modules.Index.csproj |
+| System.CommandLine | cis-modules-learn | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Learn/Cis.Modules.Learn.csproj |
+| System.CommandLine | cis-modules-mcp | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Mcp/Cis.Modules.Mcp.csproj |
+| System.CommandLine | cis-modules-plan | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Plan/Cis.Modules.Plan.csproj |
+| System.CommandLine | cis-modules-references | See dependency manifest | PackageReference | Draft | src/Cis.Modules.References/Cis.Modules.References.csproj |
+| System.CommandLine | cis-modules-repository | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Repository/Cis.Modules.Repository.csproj |
+| System.CommandLine | cis-modules-security | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Security/Cis.Modules.Security.csproj |
+| System.CommandLine | cis-modules-skills | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Skills/Cis.Modules.Skills.csproj |
+| System.CommandLine | cis-modules-solution-design | See dependency manifest | PackageReference | Draft | src/Cis.Modules.SolutionDesign/Cis.Modules.SolutionDesign.csproj |
+| System.CommandLine | cis-modules-standards | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Standards/Cis.Modules.Standards.csproj |
+| System.CommandLine | cis-modules-technical-intent | See dependency manifest | PackageReference | Draft | src/Cis.Modules.TechnicalIntent/Cis.Modules.TechnicalIntent.csproj |
+| System.CommandLine | cis-modules-testing | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Testing/Cis.Modules.Testing.csproj |
+| System.CommandLine | cis-modules-tracker | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Tracker/Cis.Modules.Tracker.csproj |
+| System.CommandLine | cis-modules-ui-direction | See dependency manifest | PackageReference | Draft | src/Cis.Modules.UiDirection/Cis.Modules.UiDirection.csproj |
+| System.CommandLine | cis-modules-verify | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Verify/Cis.Modules.Verify.csproj |
+| System.CommandLine | cis-modules-workflow | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Workflow/Cis.Modules.Workflow.csproj |
+| System.CommandLine | example-cli | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/src/Example.Cli/Example.Cli.csproj |
+| Testcontainers.PostgreSql | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| Testcontainers.PostgreSql | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+| YamlDotNet | cis-abstractions | See dependency manifest | PackageReference | Draft | src/Cis.Abstractions/Cis.Abstractions.csproj |
+| YamlDotNet | cis-modules-docs | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Docs/Cis.Modules.Docs.csproj |
+| YamlDotNet | cis-modules-repository | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Repository/Cis.Modules.Repository.csproj |
+| YamlDotNet | cis-modules-skills | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Skills/Cis.Modules.Skills.csproj |
+| YamlDotNet | cis-modules-standards | See dependency manifest | PackageReference | Draft | src/Cis.Modules.Standards/Cis.Modules.Standards.csproj |
+| coverlet.collector | directory-build | See dependency manifest | PackageReference | Draft | tests/Directory.Build.props |
+| coverlet.collector | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| coverlet.collector | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |
+| xunit.runner.visualstudio | cis-abstractions-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj |
+| xunit.runner.visualstudio | cis-host-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-agent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-api-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-artifacts-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Artifacts.Tests/Cis.Modules.Artifacts.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-brd-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Brd.Tests/Cis.Modules.Brd.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-ci-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Ci.Tests/Cis.Modules.Ci.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-context-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Context.Tests/Cis.Modules.Context.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-definition-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-delivery-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Delivery.Tests/Cis.Modules.Delivery.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-docs-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Docs.Tests/Cis.Modules.Docs.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-feedback-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Feedback.Tests/Cis.Modules.Feedback.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-graph-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Graph.Tests/Cis.Modules.Graph.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-index-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Index.Tests/Cis.Modules.Index.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-mcp-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Mcp.Tests/Cis.Modules.Mcp.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-references-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.References.Tests/Cis.Modules.References.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-repository-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Repository.Tests/Cis.Modules.Repository.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-security-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Security.Tests/Cis.Modules.Security.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-skills-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Skills.Tests/Cis.Modules.Skills.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-solution-design-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-standards-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Standards.Tests/Cis.Modules.Standards.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-technical-intent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-testing-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-tracker-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj |
+| xunit.runner.visualstudio | cis-modules-ui-direction-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj |
+| xunit.runner.visualstudio | cis-mstest-adapter-compat-tests | See dependency manifest | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj |
+| xunit.runner.visualstudio | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| xunit.runner.visualstudio | example-migration-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj |
+| xunit.runner.visualstudio | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |
+| xunit.runner.visualstudio | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+| xunit.v3 | cis-abstractions-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj |
+| xunit.v3 | cis-host-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
+| xunit.v3 | cis-modules-agent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj |
+| xunit.v3 | cis-modules-api-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj |
+| xunit.v3 | cis-modules-artifacts-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Artifacts.Tests/Cis.Modules.Artifacts.Tests.csproj |
+| xunit.v3 | cis-modules-brd-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Brd.Tests/Cis.Modules.Brd.Tests.csproj |
+| xunit.v3 | cis-modules-ci-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Ci.Tests/Cis.Modules.Ci.Tests.csproj |
+| xunit.v3 | cis-modules-context-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Context.Tests/Cis.Modules.Context.Tests.csproj |
+| xunit.v3 | cis-modules-definition-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj |
+| xunit.v3 | cis-modules-delivery-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Delivery.Tests/Cis.Modules.Delivery.Tests.csproj |
+| xunit.v3 | cis-modules-docs-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Docs.Tests/Cis.Modules.Docs.Tests.csproj |
+| xunit.v3 | cis-modules-feedback-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Feedback.Tests/Cis.Modules.Feedback.Tests.csproj |
+| xunit.v3 | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
+| xunit.v3 | cis-modules-graph-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Graph.Tests/Cis.Modules.Graph.Tests.csproj |
+| xunit.v3 | cis-modules-index-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Index.Tests/Cis.Modules.Index.Tests.csproj |
+| xunit.v3 | cis-modules-mcp-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Mcp.Tests/Cis.Modules.Mcp.Tests.csproj |
+| xunit.v3 | cis-modules-references-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.References.Tests/Cis.Modules.References.Tests.csproj |
+| xunit.v3 | cis-modules-repository-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Repository.Tests/Cis.Modules.Repository.Tests.csproj |
+| xunit.v3 | cis-modules-security-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Security.Tests/Cis.Modules.Security.Tests.csproj |
+| xunit.v3 | cis-modules-skills-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Skills.Tests/Cis.Modules.Skills.Tests.csproj |
+| xunit.v3 | cis-modules-solution-design-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj |
+| xunit.v3 | cis-modules-standards-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Standards.Tests/Cis.Modules.Standards.Tests.csproj |
+| xunit.v3 | cis-modules-technical-intent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj |
+| xunit.v3 | cis-modules-testing-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj |
+| xunit.v3 | cis-modules-tracker-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj |
+| xunit.v3 | cis-modules-ui-direction-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj |
+| xunit.v3 | cis-mstest-adapter-compat-tests | See dependency manifest | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj |
+| xunit.v3 | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
+| xunit.v3 | example-migration-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj |
+| xunit.v3 | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |
+| xunit.v3 | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
+
+<!-- cis:documentation-maintenance:end -->
+
+## Earlier draft inventory
+
+The table below records the prior curated draft. Use the observed implementation section above for current package declarations.
+
 | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
 |---|---|---|---|---|---|---|
 | Microsoft.CodeAnalysis.CSharp | cis-modules-graph | NuGet dependency | centrally managed | package-reference | Draft | src/Cis.Modules.Graph/Cis.Modules.Graph.csproj |

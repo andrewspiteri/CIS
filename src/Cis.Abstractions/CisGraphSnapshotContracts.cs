@@ -38,3 +38,8 @@ public sealed record CisGraphSnapshotReadResult(
 {
     public IReadOnlyList<CisGraphDiagnostic> Diagnostics { get; init; } = [];
 }
+
+public interface ICisDocumentationGraphRefresh
+{
+    bool Refresh(string path, bool workspace);
+}

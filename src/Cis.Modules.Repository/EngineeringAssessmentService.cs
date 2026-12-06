@@ -24,6 +24,8 @@ public sealed class EngineeringAssessmentService : ICisEngineeringAssessment
             new("alignment", "Reassess all standards, CIS definitions, skills and adopted configuration", false),
             new("context", "Source-backed callers, contracts and operational context; material omissions resolved", false),
             new("traceability", "Current scoped requirements, implementation and verification mappings", false),
+            new(CisDocumentationCompletion.GateId, "Required documentation coverage, structure, currency and reconciliation", false)
+                { CheckedAtCompletion = true },
             new("review", "Assigned independent reviewer checks final-state logic and closing evidence", false),
         };
         var classification = new RepositoryClassifier().Classify(context.RepositoryPath);

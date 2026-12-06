@@ -6,7 +6,8 @@ namespace Cis.Modules.Plan;
 
 /// <summary>Assesses each task target while retaining canonical tasks and native agent records at their authority.</summary>
 internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver resolver, ICisWorkspaceRegistry? registry,
-    ICisEngineeringAssessment? engineering, ICisGraphSnapshotReader? graph, IReadOnlyList<ICisRepositoryDoctorCheck> checks)
+    ICisEngineeringAssessment? engineering, ICisGraphSnapshotReader? graph, IReadOnlyList<ICisRepositoryDoctorCheck> checks,
+    ICisDocumentationMaintenance? documentation = null)
 {
     internal (EngineeringCompletionReceipt? Template, IReadOnlyList<string> Errors) Prepare(ChangeDossier change, PlanWorkItem task,
         IReadOnlyList<string>? fallbackTargets, string? document, string? target, string? taskContractDigest = null)
@@ -39,13 +40,15 @@ internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver re
             bool authorityAdopted;
             using (CisPerformanceTrace.Start("completion.adoption.authority"))
                 authorityAdopted = CisEngineeringPolicy.Read(authority.RepositoryPath)?.RequireTaskCompletion == true;
-            if (!authorityAdopted && !AnyTargetAdopted(change, task, fallbackTargets)) return [];
+            if (!authorityAdopted && !AnyTargetAdopted(change, task, fallbackTargets))
+                return CheckDocumentation(change, task.Targets is { Count: > 0 } ? task.Targets : fallbackTargets);
             var scopes = new TaskCompletionScopes(resolver, registry).Resolve(change, task, fallbackTargets);
+            var repositoryIds = scopes.Select(scope => scope.Context.RepositoryId).ToArray();
             Dictionary<string, bool> adoptedTargets;
             using (CisPerformanceTrace.Start("completion.adoption.targets"))
                 adoptedTargets = scopes.ToDictionary(scope => scope.Context.RepositoryId,
                     scope => CisEngineeringPolicy.Read(scope.Context.RepositoryPath)?.RequireTaskCompletion == true, StringComparer.Ordinal);
-            if (!authorityAdopted && adoptedTargets.Values.All(adopted => !adopted)) return [];
+            if (!authorityAdopted && adoptedTargets.Values.All(adopted => !adopted)) return CheckDocumentation(change, repositoryIds);
             // Share only initial observations within this review. DocumentationRoot affects
             // dossier exclusions; the final captures below deliberately bypass this dictionary.
             var initialIdentities = new Dictionary<(string Root, string DocumentationRoot), string>();
@@ -130,6 +133,7 @@ internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver re
             }
             using (CisPerformanceTrace.Start("completion.final-fence"))
             {
+                errors.AddRange(CheckDocumentation(change, repositoryIds));
                 foreach (var (context, digest) in identities)
                     if (CisExecutionIdentity.Capture(context) != digest)
                         errors.Add(context.RepositoryId + ": Participant inputs changed while other repositories were being reviewed.");
@@ -140,6 +144,18 @@ internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver re
         }
         catch (Exception error) when (Recoverable(error)) { errors.Add(error.Message); }
         return errors;
+    }
+
+    private IReadOnlyList<string> CheckDocumentation(ChangeDossier change, IReadOnlyList<string>? repositoryIds)
+    {
+        if (documentation is null) return [];
+        using var timing = CisPerformanceTrace.Start("completion.documentation");
+        var workspaceScoped = change.RepositoryBaselines is { Count: > 1 }
+            || File.Exists(Path.Combine(change.RepositoryPath, ".cis/workspace.yml"));
+        var report = workspaceScoped
+            ? documentation.CheckWorkspace(change.RepositoryPath, change.Id, repositoryIds is { Count: > 0 } ? repositoryIds : null)
+            : documentation.Check(change.RepositoryPath, change.BaselineKind == "git" ? change.Baseline : null, change.Id);
+        return CisDocumentationCompletion.BlockingErrors(report);
     }
 
     private static string Policy(CisRepositoryContext context) => Path.Combine(context.RepositoryPath, ".cis/engineering-defaults.json");

@@ -7,6 +7,9 @@ namespace Cis.Modules.Repository;
 
 public sealed partial class RepositoryClassifier
 {
+    private static readonly Regex SchemaDeclaration = new(@"(?im)^\s*(?:CREATE\s+(?:(?:UNLOGGED|TEMPORARY)\s+)?TABLE|ALTER\s+TABLE|DROP\s+TABLE)\b",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cis",
@@ -37,9 +40,13 @@ public sealed partial class RepositoryClassifier
 
     private static RepositoryClassification ClassifyCore(string repositoryPath)
     {
+        repositoryPath = Path.GetFullPath(repositoryPath);
         var components = new List<RepositoryComponentClassification>();
         var warnings = new List<string>();
         var files = EnumerateRepositoryFiles(repositoryPath, warnings).ToArray();
+        var schemaFiles = files.Where(path => path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
+                && !IsTestSourcePath(repositoryPath, path))
+            .Where(path => HasSchemaDeclaration(repositoryPath, path, warnings)).ToArray();
 
         var csharpProjects = files
             .Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -47,7 +54,7 @@ public sealed partial class RepositoryClassifier
             .ToArray();
         foreach (var projectPath in csharpProjects.Where(path => !IsLikelyBackupProject(path, csharpProjects)))
         {
-            var component = ClassifyCSharpProject(repositoryPath, projectPath, warnings);
+            var component = ClassifyCSharpProject(repositoryPath, projectPath, schemaFiles, warnings);
             if (component is not null)
             {
                 components.Add(component);
@@ -82,6 +89,19 @@ public sealed partial class RepositoryClassifier
         components.AddRange(ClassifyKotlinProjects(repositoryPath, files, warnings));
         MergeGodotProjects(components, ClassifyGodotProjects(repositoryPath, files, warnings));
         components.AddRange(ClassifyLooseSourceAreas(repositoryPath, files, components));
+
+        const string schemaBinding = ".cis/schema-targets.json";
+        var bindingPath = Path.Combine(repositoryPath, schemaBinding);
+        var hasSchemaBinding = File.Exists(bindingPath) && !CisPathSafety.ContainsReparsePoint(repositoryPath, bindingPath);
+        var uncoveredSchemaFiles = schemaFiles.Where(path => !components.Any(component =>
+            component.Capabilities.Contains("persistence", StringComparer.Ordinal)
+            && CisPathSafety.IsUnderRoot(Path.GetFullPath(component.Root, repositoryPath), path))).ToArray();
+        if (uncoveredSchemaFiles.Length > 0 || hasSchemaBinding && !components.Any(component => component.Capabilities.Contains("persistence")))
+        {
+            components.Add(new("schema", ".", ["sql"], [], ["database"], ["persistence"], "high",
+                uncoveredSchemaFiles.Take(10).Select(path => ToRepositoryPath(repositoryPath, path))
+                    .Concat(hasSchemaBinding ? [schemaBinding] : []).ToArray()));
+        }
 
         var terraformFiles = files
             .Where(path => path.EndsWith(".tf", StringComparison.OrdinalIgnoreCase))
@@ -162,6 +182,7 @@ public sealed partial class RepositoryClassifier
     private static RepositoryComponentClassification? ClassifyCSharpProject(
         string repositoryPath,
         string projectPath,
+        IReadOnlyList<string> schemaFiles,
         ICollection<string> warnings)
     {
         XDocument project;
@@ -270,7 +291,10 @@ public sealed partial class RepositoryClassifier
             evidence.Add("messaging consumer markers");
         }
 
-        if (projectText.Contains("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase))
+        var ownedSql = schemaFiles.Where(path => CisPathSafety.IsUnderRoot(projectDirectory, path)).ToArray();
+        var embeddedSchema = SchemaDeclaration.IsMatch(source);
+        var entityFramework = projectText.Contains("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase);
+        if (!isTest && (entityFramework || embeddedSchema || ownedSql.Length > 0))
         {
             roles.Add("database");
             capabilities.Add("persistence");
@@ -279,7 +303,9 @@ public sealed partial class RepositoryClassifier
                 capabilities.Add("migrations");
             }
 
-            evidence.Add("EF Core or migration markers");
+            if (entityFramework) evidence.Add("EF Core or migration markers");
+            if (embeddedSchema) evidence.Add("Embedded schema declarations in C# sources");
+            evidence.AddRange(ownedSql.Take(5).Select(path => ToRepositoryPath(repositoryPath, path)));
         }
 
         return new RepositoryComponentClassification(
@@ -291,6 +317,19 @@ public sealed partial class RepositoryClassifier
             capabilities.Distinct(StringComparer.Ordinal).Order().ToArray(),
             "high",
             evidence.Distinct(StringComparer.Ordinal).ToArray());
+    }
+
+    private static bool HasSchemaDeclaration(string repositoryPath, string path, ICollection<string> warnings)
+    {
+        try
+        {
+            return new FileInfo(path).Length <= 8 * 1024 * 1024 && SchemaDeclaration.IsMatch(File.ReadAllText(path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"Unable to inspect schema source {ToRepositoryPath(repositoryPath, path)}.");
+            return false;
+        }
     }
 
     private static bool IsLikelyBackupProject(string projectPath, IReadOnlyList<string> allProjects)

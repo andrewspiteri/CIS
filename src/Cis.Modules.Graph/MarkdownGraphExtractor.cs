@@ -84,14 +84,24 @@ internal static class MarkdownGraphExtractor
     public static ExtractedReferenceTable? ExtractReferenceTable(string path, string content)
     {
         var slug = Path.GetFileNameWithoutExtension(path);
+        const string workspacePrefix = "workspace-observed-";
+        var workspace = slug.StartsWith(workspacePrefix, StringComparison.Ordinal);
+        if (workspace) slug = slug[workspacePrefix.Length..];
         if (!ReferenceFamilies.TryGetValue(slug, out var family))
         {
             return null;
         }
 
         var lines = SplitLines(content);
-        for (var index = 0; index + 1 < lines.Length; index++)
+        var owned = Array.FindIndex(lines, line => line.StartsWith("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal));
+        var ownedEnd = Array.IndexOf(lines, "<!-- cis:documentation-maintenance:end -->");
+        var managed = false;
+        IReadOnlyList<string>? workspaceHeaders = null;
+        var workspaceRows = new List<IReadOnlyDictionary<string, string>>();
+        for (var index = Math.Max(0, owned); index + 1 < lines.Length && (ownedEnd < 0 || index < ownedEnd); index++)
         {
+            if (lines[index].StartsWith("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)) managed = true;
+            if (lines[index] == "<!-- cis:documentation-maintenance:end -->") managed = false;
             if (!IsTableLine(lines[index]) || !IsSeparatorRow(ParseTableRow(lines[index + 1])))
             {
                 continue;
@@ -116,10 +126,15 @@ internal static class MarkdownGraphExtractor
                 rows.Add(row);
             }
 
-            return new ExtractedReferenceTable(family, headers, rows);
+            if (managed && headers.Contains("ID", StringComparer.Ordinal) && headers.Contains("Name", StringComparer.Ordinal))
+                family = family with { IdentityFields = ["ID"], LabelFields = ["Name"] };
+            if (!workspace) return new ExtractedReferenceTable(family, headers, rows);
+            workspaceHeaders ??= headers;
+            if (workspaceHeaders.SequenceEqual(headers, StringComparer.Ordinal)) workspaceRows.AddRange(rows);
         }
 
-        return new ExtractedReferenceTable(family, [], []);
+        // A retired owned-participant view has no active rows.
+        return new ExtractedReferenceTable(family, workspaceHeaders ?? (workspace ? family.IdentityFields : []), workspaceRows);
     }
 
     public static string? ExtractGoverningDocumentId(string content)
@@ -197,6 +212,7 @@ internal static class MarkdownGraphExtractor
             new ReferenceFamilyDefinition("module-ownership-map", "module-boundary", ["Module ID"], ["ownership"], ["Module ID"], ["Module / context"]),
             new ReferenceFamilyDefinition("data-dictionary", "entity-field", ["Entity", "Field"], ["contract", "data"], ["Owner"], ["Entity", "Field"]),
             new ReferenceFamilyDefinition("erd", "entity-relationship", ["Entity", "Relationship", "Target"], ["data"], ["Owner"], ["Entity", "Relationship", "Target"]),
+            new ReferenceFamilyDefinition("conceptual-model", "conceptual-relationship", ["Concept", "Relationship", "Target"], ["design", "data"], [], ["Concept", "Relationship", "Target"]),
             new ReferenceFamilyDefinition("traceability-matrix", "trace-link", ["Trace ID"], ["traceability"], ["Component"], ["Requirement / source"]),
         };
         return families.ToDictionary(family => family.Slug, StringComparer.OrdinalIgnoreCase);

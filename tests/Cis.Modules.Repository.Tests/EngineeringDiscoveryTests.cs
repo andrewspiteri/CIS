@@ -165,6 +165,8 @@ public sealed class EngineeringDiscoveryTests
         Assert.DoesNotContain("cis-docs", starter.Profile, StringComparison.Ordinal);
         Assert.DoesNotContain("documentation.xml", starter.Profile, StringComparison.Ordinal);
         Assert.Contains("cis docs validate", starter.Workflow, StringComparison.Ordinal);
+        Assert.Contains("| docs-maintenance | cis docs refresh --repo . --check --format agent | . | - | docs | no |",
+            starter.Workflow, StringComparison.Ordinal);
         Assert.Null(RepositoryTestingStarter.CreateImportProfile(repo.Path, classification));
     }
 

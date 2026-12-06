@@ -126,6 +126,41 @@ public sealed class ReferenceGovernanceTests
     }
 
     [Theory]
+    [InlineData("export enum /* states */ OrderStatus { Open, Closed }")]
+    [InlineData("export enum OrderStatus { Open, Closed }")]
+    public void Assess_DiscoversStandaloneTypeScriptWorkflowEnum(string source)
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("src/workflow.ts", source);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        var assessment = service.Assess(repository.Path);
+        var workflow = Assert.Single(assessment.Families, family => family.Kind == "workflow-state-dictionary");
+        Assert.Equal("required", workflow.Applicability);
+        Assert.Equal("complete", workflow.Coverage);
+        Assert.Equal(["OrderStatus.Closed", "OrderStatus.Open"], workflow.Facts.Select(fact => fact.Identity));
+    }
+
+    [Fact]
+    public void Assess_DoesNotRequireWorkflowCoverageForUnrelatedScriptIdentifiers()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace("src/workflow.ts", """
+            const enumerated = true;
+            if (enumerated) {} /[`]/.test('input');
+            """);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        var assessment = service.Assess(repository.Path);
+        var workflow = Assert.Single(assessment.Families, family => family.Kind == "workflow-state-dictionary");
+        Assert.Equal("optional", workflow.Applicability);
+        Assert.Equal("complete", workflow.Coverage);
+        Assert.Empty(workflow.Facts);
+    }
+
+    [Theory]
     [InlineData("src/Workflow.cs", """
         public enum OrderStatus { Open }
         #if FEATURE

@@ -321,42 +321,43 @@ internal sealed partial class DocumentationMaintenanceService
         var filename = ResolutionFilename(owner, context);
         var comparisons = new SortedDictionary<string, bool>(StringComparer.Ordinal);
         var ownerHead = owner == context ? head : ResolveCommit(owner, "HEAD");
-        var deletedReceipts = candidates.Count != 0 && ownerHead is not null
-            ? DeletedReceiptPaths(owner, ownerHead) : new HashSet<string>(StringComparer.Ordinal);
-        if (deletedReceipts is null)
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", owner.DocumentationRoot.TrimEnd('/') + "/changes",
-                "Git history could not be inspected for retired documentation receipts.",
-                "Restore access to the retained receipt history before checking comprehensive readiness.");
+        var knownReceiptBases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
             if (candidate.Scope.EvidenceRoot is not { } root) continue;
             var relative = $"{root.TrimEnd('/')}/{filename}";
-            var prefix = relative[..^5] + "/";
             var baseline = CandidateGitBaseline(candidate, owner, context);
+            if (baseline is not null) knownReceiptBases[relative] = baseline;
             var open = !string.Equals(candidate.Status, "Closed", StringComparison.OrdinalIgnoreCase);
             var hasReceipt = false;
             if (ReadOptionalReceipt(owner, relative) is { } content)
-            {
                 hasReceipt = AddComparison(ReadRetainedResolution(content)?.ComparisonBase ?? baseline, open);
-            }
-            else if (candidate.Scope.Valid && deletedReceipts?.Contains(relative) == true)
-            {
-                var previous = PreviousReceipt(owner, ownerHead!, relative);
-                AddMissingReceipt(relative, previous?.ComparisonBase ?? baseline);
-            }
-            if (candidate.Scope.Valid && deletedReceipts is not null)
-                foreach (var path in deletedReceipts.Where(path => path.StartsWith(prefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-                {
-                    var basis = path[prefix.Length..];
-                    if (basis.EndsWith(".json", StringComparison.Ordinal) && CommitId().IsMatch(basis[..^5])
-                        && ReadOptionalReceipt(owner, path) is null)
-                        AddMissingReceipt(path, basis[..^5]);
-                }
             if (CisPathSafety.TryResolveUnderRoot(owner.RepositoryPath, relative[..^5], out var directory)
                 && Directory.Exists(directory) && !CisPathSafety.ContainsReparsePoint(owner.RepositoryPath, directory))
                 foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
                     hasReceipt |= AddComparison(Path.GetFileNameWithoutExtension(path), open);
             if (candidate.Scope.Valid && open && !hasReceipt) AddComparison(baseline, true);
+        }
+
+        // A deletion proven by Git remains evidence even when its dossier no longer resolves.
+        if (ownerHead is not null)
+        {
+            var changesRoot = owner.DocumentationRoot.TrimEnd('/') + "/changes";
+            var changesPrefix = changesRoot + "/";
+            var deletedReceipts = DeletedReceiptPaths(owner, ownerHead, changesRoot);
+            if (deletedReceipts is null)
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", changesRoot,
+                    "Git history could not be inspected for retired documentation receipts.",
+                    "Restore access to the retained receipt history before checking comprehensive readiness.");
+            else
+                foreach (var path in deletedReceipts.Order(StringComparer.Ordinal))
+                {
+                    if (!IsChangeReceipt(path, changesPrefix, filename, out var comparison)
+                        || ReadOptionalReceipt(owner, path) is not null) continue;
+                    var basis = comparison ?? PreviousReceipt(owner, ownerHead, path)?.ComparisonBase
+                        ?? knownReceiptBases.GetValueOrDefault(path);
+                    AddMissingReceipt(path, basis);
+                }
         }
 
         var assessed = new HashSet<string>(StringComparer.Ordinal);
@@ -416,9 +417,25 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
-    private static HashSet<string>? DeletedReceiptPaths(CisRepositoryContext owner, string head)
+    private static bool IsChangeReceipt(string path, string changesPrefix, string filename, out string? comparison)
     {
-        var root = owner.DocumentationRoot.TrimEnd('/') + "/changes";
+        comparison = null;
+        if (!path.StartsWith(changesPrefix, StringComparison.Ordinal)) return false;
+        var dossierEnd = path.IndexOf('/', changesPrefix.Length);
+        if (dossierEnd < 0 || !ReceiptDossierId().IsMatch(path.AsSpan(changesPrefix.Length, dossierEnd - changesPrefix.Length)))
+            return false;
+
+        var receipt = path[(dossierEnd + 1)..];
+        if (receipt == filename) return true;
+        var comparisonPrefix = filename[..^5] + "/";
+        if (!receipt.StartsWith(comparisonPrefix, StringComparison.Ordinal) || !receipt.EndsWith(".json", StringComparison.Ordinal))
+            return false;
+        comparison = receipt[comparisonPrefix.Length..^5];
+        return comparison.Length is 40 or 64 && CommitId().IsMatch(comparison);
+    }
+
+    private static HashSet<string>? DeletedReceiptPaths(CisRepositoryContext owner, string head, string root)
+    {
         var history = Git(owner.RepositoryPath, "--literal-pathspecs", "log", "--full-history", "--format=", "--name-only",
             "--diff-filter=D", "--no-renames", "-z", head, "--", root);
         var working = Git(owner.RepositoryPath, "--literal-pathspecs", "diff", "--name-only", "--diff-filter=D",
@@ -707,6 +724,9 @@ internal sealed partial class DocumentationMaintenanceService
 
     [GeneratedRegex(@"^(?:[a-f0-9]{40}|[a-f0-9]{64})$", RegexOptions.CultureInvariant)]
     private static partial Regex CommitId();
+
+    [GeneratedRegex(@"\ACIS-[0-9]{4,}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ReceiptDossierId();
 
     [GeneratedRegex(@"\A\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n", RegexOptions.CultureInvariant)]
     private static partial Regex FrontMatter();

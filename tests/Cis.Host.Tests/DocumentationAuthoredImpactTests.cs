@@ -183,9 +183,10 @@ public sealed partial class CisHostBuilderTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ComprehensiveCheckRetainsClosedHistoryAndAcceptsExactSuccessorCoverage(bool deletePriorReceipt)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ComprehensiveCheckRetainsClosedHistoryAndAcceptsExactSuccessorCoverage(bool deletePriorReceipt, bool comparisonSpecific)
     {
         var root = Directory.CreateTempSubdirectory("cis-docs-closed-history-").FullName;
         try
@@ -195,7 +196,15 @@ public sealed partial class CisHostBuilderTests
             using var host = CreateAuthoredFixtureHost(probe);
             var dispatch = probe.Dispatcher!;
             PrepareAuthoredChange(dispatch, root);
+            string? comparisonBase = null;
+            if (comparisonSpecific)
+            {
+                AuthoredFixtureGit(root, "-c", "user.name=CIS fixture", "-c", "user.email=fixture@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "--quiet", "-m", "Alternate receipt comparison");
+                comparisonBase = AuthoredFixtureGit(root, "rev-parse", "HEAD").Trim();
+            }
             Record("CIS-0001", 5);
+            if (comparisonBase is not null) Record("CIS-0001", 5, comparisonBase);
             CommitAuthoredFixture(root);
             var closed = dispatch.Capture(["change", "close", "CIS-0001", "--repo", root, "--format", "json"]);
             Assert.True(closed.ExitCode == 0, closed.StandardOutput + closed.StandardError);
@@ -205,18 +214,22 @@ public sealed partial class CisHostBuilderTests
             var historicalReceipt = File.ReadAllText(firstReceipt);
             if (deletePriorReceipt)
             {
-                File.Delete(firstReceipt);
+                var missingPath = comparisonBase is null ? "docs/changes/CIS-0001/documentation-resolutions.json"
+                    : $"docs/changes/CIS-0001/documentation-resolutions/{comparisonBase}.json";
+                File.Delete(Path.Combine(root, missingPath));
                 SetPolicy(6);
                 Assert.Equal(5, Refresh("--check").ExitCode);
                 CommitAuthoredFixture(root);
-                var missing = Refresh("--check");
-                Assert.Equal(5, missing.ExitCode);
-                Assert.Equal("review-required", ReadAuthoredObligation(missing, "fixture").GetProperty("currency").GetString());
-                using var report = JsonDocument.Parse(missing.StandardOutput);
-                Assert.Contains(report.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
-                    diagnostic.GetProperty("artifact").GetString() == "docs/changes/CIS-0001/documentation-resolutions.json"
-                    && diagnostic.GetProperty("code").GetString() == "CIS-DOC-MAINT-009"
-                    && diagnostic.GetProperty("blocking").GetBoolean());
+                AssertMissingReceipt(missingPath);
+                Assert.Equal(5, Refresh("--change", "CIS-0001", "--check").ExitCode);
+
+                File.Delete(Path.Combine(root, "docs/changes/CIS-0001/creation-inputs.json"));
+                CommitAuthoredFixture(root);
+                AssertMissingReceipt(missingPath);
+
+                File.Delete(Path.Combine(root, "docs/changes/CIS-0001/proposal.md"));
+                CommitAuthoredFixture(root);
+                AssertMissingReceipt(missingPath);
             }
             else
             {
@@ -237,23 +250,38 @@ public sealed partial class CisHostBuilderTests
                 Assert.Equal(5, Refresh("--check").ExitCode);
             }
             Assert.Equal("", AuthoredFixtureGit(root, "status", "--porcelain"));
-            Assert.Equal(5, Refresh("--change", "CIS-0001", "--check").ExitCode);
+            Assert.Equal(deletePriorReceipt ? 2 : 5, Refresh("--change", "CIS-0001", "--check").ExitCode);
 
             CisCommandCapture Refresh(params string[] args) =>
                 dispatch.Capture(["docs", "refresh", "--repo", root, "--format", "json", .. args]);
 
+            void AssertMissingReceipt(string missingPath)
+            {
+                var missing = Refresh("--check");
+                Assert.Equal(5, missing.ExitCode);
+                using var report = JsonDocument.Parse(missing.StandardOutput);
+                Assert.Contains(report.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
+                    diagnostic.GetProperty("artifact").GetString() == missingPath
+                    && diagnostic.GetProperty("code").GetString() == "CIS-DOC-MAINT-009"
+                    && diagnostic.GetProperty("blocking").GetBoolean());
+                Assert.Contains(report.RootElement.GetProperty("obligations").EnumerateArray(), obligation =>
+                    obligation.GetProperty("id").GetString() == "authored-impact"
+                    && obligation.GetProperty("currency").GetString() == "review-required");
+            }
+
             void SetPolicy(int count) =>
                 WriteAuthoredFixture(root, "src/Policy.cs", $"public static class Policy {{ public const int RetryCount = {count}; }}\n");
 
-            void Record(string changeId, int count)
+            void Record(string changeId, int count, string? baseline = null)
             {
                 SetPolicy(count);
                 WriteAuthoredFixture(root, "docs/retries.md", RetryGuide(count));
                 var input = Path.Combine(root, ".cis/local/resolution-input.json");
-                var obligation = ReadAuthoredObligation(Refresh("--change", changeId, "--check"), "fixture");
+                string[] scope = baseline is null ? ["--change", changeId] : ["--change", changeId, "--base", baseline];
+                var obligation = ReadAuthoredObligation(Refresh([.. scope, "--check"]), "fixture");
                 File.WriteAllText(input, AuthoredResolution(obligation, "fixture", changeId,
                     new { repository = "fixture", path = "src/Policy.cs", locator = $"RetryCount = {count}" }));
-                ApplyAuthoredResolution(args => Refresh(["--change", changeId, .. args]), input);
+                ApplyAuthoredResolution(args => Refresh([.. scope, .. args]), input);
             }
         }
         finally { DeleteTemporaryRepository(root); }

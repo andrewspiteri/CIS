@@ -95,6 +95,10 @@ attached to every derived fact.
 | `properties` | Type-specific scalar or bounded-list data |
 | `provenance` | How the node was declared, discovered, proposed, or confirmed |
 
+The graph assigns the `historical` lifecycle to retained package rows whose
+`Inventory` value is `Historical`. The node properties preserve the catalogue
+row's recorded `Status`.
+
 Large document bodies, source files, embeddings, and model prompts are not stored in
 node properties. Queries return locators so callers retrieve canonical content only
 when needed.

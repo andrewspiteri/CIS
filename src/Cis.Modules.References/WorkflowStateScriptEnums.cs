@@ -14,6 +14,8 @@ internal static class WorkflowStateScriptEnums
     private static readonly Regex RegularExpression = new("""
         \G/(?:\\[^\r\n] | \[(?:\\[^\r\n]|[^\r\n\\\]])*\] | [^\r\n/\\\[])+/[A-Za-z]*
         """, RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace);
+    private static readonly Regex EnumKeyword = new(@"(?:^|[^\w$])enum(?:$|[^\w$])",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Declaration = new(@"\benum\s+(?<name>[A-Za-z_$][A-Za-z0-9_$]*)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Body = new(@"\G\s*(?::\s*[A-Za-z_][A-Za-z0-9_.]*\s*)?\{(?<members>[^{}]*)\}",
@@ -27,7 +29,7 @@ internal static class WorkflowStateScriptEnums
     {
         limitation = null;
         var result = new List<Enum>();
-        if (!Declaration.Matches(source).Any(IsWorkflow)) return result;
+        if (!EnumKeyword.IsMatch(source)) return result;
         var masked = MaskNonCode(source, out var complete);
         if (!complete) limitation = "Workflow enum coverage could not establish script token boundaries.";
         foreach (Match declaration in Declaration.Matches(masked))

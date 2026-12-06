@@ -563,9 +563,10 @@ public sealed partial class CisHostBuilderTests
         using var fixture = new DocumentationPublicationFixture(buildGraph: true);
         const string project = "src/Example/Example.csproj";
         const string reference = "docs/references/package-catalogue.md";
-        fixture.Write(project, """
+        const string dependency = """
             <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.2.3" /></ItemGroup></Project>
-            """);
+            """;
+        fixture.Write(project, dependency);
         fixture.Write(reference, ReferenceForAdoption("package-catalogue", """
             | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
             | --- | --- | --- | --- | --- | --- | --- |
@@ -576,6 +577,7 @@ public sealed partial class CisHostBuilderTests
         Assert.True(adopted.ExitCode == 0, adopted.StandardOutput + adopted.StandardError);
         var before = fixture.Read(reference);
         Assert.DoesNotContain("### Retained package records", ManagedPublicationTable(before), StringComparison.Ordinal);
+        AssertStrictGraphValidation("verified");
 
         fixture.Remove(project);
         AssertCannotRetire("CIS-DOC-MAINT-003");
@@ -602,7 +604,22 @@ public sealed partial class CisHostBuilderTests
         Assert.Equal("Example.Client@example", historical.GetProperty("identity").GetString());
         Assert.Equal("Verified", historical.GetProperty("status").GetString());
         Assert.True(historical.GetProperty("historical").GetBoolean());
+        AssertStrictGraphValidation("historical");
         Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        fixture.Write(project, dependency);
+        var restored = fixture.ApplyPreview();
+        Assert.True(restored.ExitCode == 0, restored.StandardOutput + restored.StandardError);
+        AssertStrictGraphValidation("verified");
+
+        void AssertStrictGraphValidation(string lifecycle)
+        {
+            var validation = fixture.ValidateGraphStrictly();
+            Assert.True(validation.ExitCode == 0, validation.StandardOutput + validation.StandardError);
+            var node = Assert.Single(fixture.ReadGraph().Nodes, candidate => candidate.LocalId == "package/example/Example.Client");
+            Assert.Equal(lifecycle, node.Lifecycle);
+            Assert.Equal("Verified", node.Properties["Status"]);
+        }
 
         void AssertCannotRetire(string diagnostic)
         {
@@ -649,6 +666,9 @@ public sealed partial class CisHostBuilderTests
 
         public CisCommandCapture ReferenceDiscovery() =>
             _capture.Dispatcher!.Capture(["references", "discover", "--repo", _root, "--format", "json"]);
+
+        public CisCommandCapture ValidateGraphStrictly() =>
+            _capture.Dispatcher!.Capture(["graph", "validate", "--repo", _root, "--strict", "--format", "json"]);
 
         public CisCommandCapture ApplyPreview()
         {

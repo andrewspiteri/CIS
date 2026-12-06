@@ -196,6 +196,8 @@ public sealed class ReferenceGovernanceTests
         if (true) {} /[`]/.test("input");
         enum OrderStatus { Open = 1 }
         """, "could not establish script token boundaries", "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", "namespace Orders { public enum OrderStatus { Open } } namespace Billing { public enum OrderStatus { Open } }",
+        "More than one workflow declaration has the same name within one source file", "OrderStatus.Open")]
     public void Assess_DistinguishesKnownWorkflowStatesFromIncompleteEnumCoverage(string path, string source,
         string? limitation, string? knownIdentity)
     {

@@ -173,6 +173,8 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
     {
         var observations = Match(source,
             (Stable, match => (match.Groups["key"].Value, match.Groups["key"].Value, Aliases(match.Groups["key"].Value)))).ToList();
+        var workflowNames = new HashSet<string>(StringComparer.Ordinal);
+        var repeatedName = false;
         limitation = null;
         if (source.Content.Contains("enum", StringComparison.Ordinal))
         {
@@ -209,10 +211,13 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
                 }
             }
         }
+        if (repeatedName)
+            limitation ??= "More than one workflow declaration has the same name within one source file.";
         return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
 
         void Observe(string workflow, IEnumerable<string> members, int line)
         {
+            if (!workflowNames.Add(workflow)) repeatedName = true;
             foreach (var state in members.Distinct(StringComparer.Ordinal))
             {
                 var identity = workflow + "." + state;

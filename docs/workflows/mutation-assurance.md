@@ -42,7 +42,7 @@ The profile disables background build-worker reuse so SDK workers do not outlive
 a completed native command. Other targets can declare their own environment in
 the same shared profile contract.
 
-Outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
+Governed outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
 `latest-run.json` records every attempted run, including failures without a report.
 `latest-result.json` retains the latest readable diagnostic or qualification report;
 `last-qualification.json` retains the last passing full profile report. Hash-bound
@@ -77,10 +77,19 @@ writers finish. Additional profiles need their own reviewed retention-family pat
 
 ## Hosted job setup
 
-The mutation job needs an approved CIS change and task, a permitted controller,
-and their finite work allocation. Keep the work ledger and the representative
-pilot evidence in durable storage for the owning authority. A rerun uses the
-same accounting state, including consumed capacity and any recovery holds.
+The GitHub CI mutation job runs `tools/run-hosted-mutation.ps1` on its exact clean
+checkout. It uses the same profile to run the canary and full native scope with the
+declared resource limits, then checks the report source and conservative threshold.
+GitHub retains the native reports, assessments, and run records from
+`.cis/local/testing/mutation/hosted-<run-id>/` as CI evidence. The release smoke job
+depends on the successful mutation job.
+
+## Governed execution setup
+
+The governed CLI route in `tools/run-mutation.ps1` needs an approved CIS change
+and task, a permitted controller, and their finite work allocation. Keep the work
+ledger and representative pilot evidence in durable storage for the owning authority.
+A rerun uses the same accounting state, including consumed capacity and recovery holds.
 
 1. Make the authority and its retained accounting state available to the job.
    Verify the binding with `cis agent work status <change> --task <task> --repo <authority>`.
@@ -97,8 +106,9 @@ same accounting state, including consumed capacity and any recovery holds.
    `cis agent work progress`. Run `pwsh tools/run-mutation.ps1` after the
    candidate can use that current, settled pilot.
 
-A clean checkout without the owner and allocation holds before native launch.
-The job can report a mutation score only after admission and native execution.
+A governed invocation in a clean checkout holds before native launch until its owner
+and allocation are available. It can report a mutation score after admission and
+native execution.
 
 ## Before a broad campaign
 

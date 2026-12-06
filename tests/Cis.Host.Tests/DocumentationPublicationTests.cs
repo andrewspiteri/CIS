@@ -557,6 +557,63 @@ public sealed partial class CisHostBuilderTests
         }
     }
 
+    [Fact]
+    public void DocumentationPublicationRequiresAnObservedEmptyInventoryToRetainTheLastVerifiedPackage()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        const string project = "src/Example/Example.csproj";
+        const string reference = "docs/references/package-catalogue.md";
+        fixture.Write(project, """
+            <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.2.3" /></ItemGroup></Project>
+            """);
+        fixture.Write(reference, ReferenceForAdoption("package-catalogue", """
+            | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
+            | --- | --- | --- | --- | --- | --- | --- |
+            | Example.Client | example | Reviewed previous dependency | Pin 1.2.3 | PackageReference | Verified | src/Example/Example.csproj |
+            """));
+
+        var adopted = fixture.ApplyPreview();
+        Assert.True(adopted.ExitCode == 0, adopted.StandardOutput + adopted.StandardError);
+        var before = fixture.Read(reference);
+        Assert.DoesNotContain("### Retained package records", ManagedPublicationTable(before), StringComparison.Ordinal);
+
+        fixture.Remove(project);
+        AssertCannotRetire("CIS-DOC-MAINT-003");
+
+        fixture.Write(project, "<Project>");
+        AssertCannotRetire("CIS-DOC-MAINT-010");
+
+        fixture.Write(project, "<Project />");
+        var applied = fixture.ApplyPreview();
+        Assert.True(applied.ExitCode == 0, applied.StandardOutput + applied.StandardError);
+        var managed = ManagedPublicationTable(fixture.Read(reference));
+        var retained = managed.IndexOf("### Retained package records", StringComparison.Ordinal);
+        Assert.True(retained > 0, managed);
+        Assert.DoesNotContain("Example.Client", managed[..retained], StringComparison.Ordinal);
+        Assert.Contains("| Example.Client | example | Reviewed previous dependency | Pin 1.2.3 | PackageReference | Verified | src/Example/Example.csproj | Historical |",
+            managed[retained..], StringComparison.Ordinal);
+
+        using var report = JsonDocument.Parse(fixture.ReferenceDiscovery().StandardOutput);
+        var family = report.RootElement.GetProperty("families").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("kind").GetString() == "package-catalogue");
+        Assert.Equal("complete", family.GetProperty("coverage").GetString());
+        Assert.Empty(family.GetProperty("observations").EnumerateArray());
+        var historical = Assert.Single(family.GetProperty("canonicalEntries").EnumerateArray());
+        Assert.Equal("Example.Client@example", historical.GetProperty("identity").GetString());
+        Assert.Equal("Verified", historical.GetProperty("status").GetString());
+        Assert.True(historical.GetProperty("historical").GetBoolean());
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        void AssertCannotRetire(string diagnostic)
+        {
+            var check = fixture.Run("--check");
+            Assert.Equal(5, check.ExitCode);
+            Assert.Contains(diagnostic, check.StandardOutput, StringComparison.Ordinal);
+            Assert.Equal(5, fixture.ApplyPreview().ExitCode);
+            Assert.Equal(before, fixture.Read(reference));
+        }
+    }
+
     private static string ManagedPublicationTable(string content)
         => content[content.IndexOf("## Observed implementation", StringComparison.Ordinal)..
             content.IndexOf("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal)];
@@ -611,6 +668,8 @@ public sealed partial class CisHostBuilderTests
 
 
         public bool Exists(string path) => File.Exists(Path.Combine(_root, path));
+
+        public void Remove(string relative) => File.Delete(Path.Combine(_root, relative));
 
         public void Write(string relative, string body)
         {

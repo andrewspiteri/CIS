@@ -100,7 +100,7 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
             var canonical = canonicalContent is not null
                 ? ParseCanonicalContent(provider.Kind, Relative(context.RepositoryPath, canonicalPath), canonicalContent, context.RepositoryId, diagnostics)
                 : [];
-            var canRetirePackages = provider.Kind == "package-catalogue" && facts.Coverage == "complete"
+            var canRetirePackages = provider.Kind == "package-catalogue" && facts.Coverage == "complete" && facts.Sources.Count > 0
                 && canonicalContent is not null && ManagedTableBounds(canonicalContent.Replace("\r\n", "\n", StringComparison.Ordinal)) is not null;
             if (provider is BuiltInReferenceProvider && facts.Applicability == "optional"
                 && !canRetirePackages && IsSourceBackedFamily(provider.Kind)

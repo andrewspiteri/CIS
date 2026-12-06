@@ -85,6 +85,7 @@ internal sealed partial class AgentWorkLedger
 
     internal IReadOnlyList<(string ChangeId, string TaskId)> NativeOwners(CisRepositoryContext authority)
     {
+        if (!File.Exists(SafePath(authority, RelativePath)) && !File.Exists(SafePath(authority, AdoptionPath))) return [];
         using var held = AcquireTransactionLock(SafePath(authority, CisAgentWorkPaths.Lock));
         var state = Load(authority);
         if (state is null || state.CorrectionOnly) return [];
@@ -95,6 +96,7 @@ internal sealed partial class AgentWorkLedger
     internal (CisAgentWorkReference Reference, CisAgentWorkExecution Execution)? NativeExecution(
         CisRepositoryContext authority, string executionId)
     {
+        if (!File.Exists(SafePath(authority, RelativePath)) && !File.Exists(SafePath(authority, AdoptionPath))) return null;
         using var held = AcquireTransactionLock(SafePath(authority, CisAgentWorkPaths.Lock));
         var state = Load(authority);
         if (state is null || state.CorrectionOnly) return null;

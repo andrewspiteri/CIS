@@ -10,6 +10,31 @@ namespace Cis.Modules.Agent.Tests;
 public sealed partial class AgentExecutionTests
 {
     [Fact]
+    public void NativeWork_FirstLookupHoldsForMissingAuthorityWithoutCreatingLocalState()
+    {
+        using var repository = AgentRepository.Create();
+        AdoptWorkControl(repository);
+        var native = (ICisNativeWorkController)new AgentService(new CisRepositoryContextResolver());
+        var accountingDirectory = Path.GetDirectoryName(Path.Combine(repository.Path, CisAgentWorkPaths.Lock))!;
+        Assert.False(Directory.Exists(accountingDirectory));
+
+        var inspected = native.Inspect(repository.Path);
+        var admission = native.Admit(new(repository.Path, "native/clean-checkout", "mutation-qualification", 30));
+        var recovery = native.Admit(new(repository.Path, "native/clean-recovery", "mutation-qualification", 30)
+        { RecoveryOfExecutionId = "missing-execution" });
+
+        Assert.Equal("held", inspected.Status);
+        Assert.Equal("held", admission.Status);
+        Assert.False(admission.Allowed);
+        Assert.Null(admission.Scope);
+        Assert.Contains(inspected.Errors, error => error.Contains("unambiguous approved owner and controller", StringComparison.Ordinal));
+        Assert.Equal(inspected.Errors, admission.Errors);
+        Assert.False(recovery.Allowed);
+        Assert.Contains(recovery.Errors, error => error.Contains("Restoration must retain its original native execution", StringComparison.Ordinal));
+        Assert.False(Directory.Exists(accountingDirectory));
+    }
+
+    [Fact]
     public void NativeWork_FailedCanaryRetainsOriginalRestorationBeforeAnyPilotPhase()
     {
         using var repository = AgentRepository.Create();

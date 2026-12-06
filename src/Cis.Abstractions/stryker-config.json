@@ -10,7 +10,7 @@
     ],
     "configuration": "Release",
     "target-framework": "net10.0",
-    "test-runner": "mtp",
+    "test-runner": "vstest",
     "coverage-analysis": "off",
     "concurrency": 1,
     "additional-timeout": 10000,

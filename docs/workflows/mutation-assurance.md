@@ -40,7 +40,14 @@ The .NET profile also disables background build-worker reuse in its target proce
 so SDK workers do not outlive a completed native command. Other targets can declare
 their own environment in the same shared profile contract.
 
-Outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
+The GitHub CI mutation job runs `tools/run-hosted-mutation.ps1` on its exact clean
+checkout. It uses the same profile to run the canary and full native scope with the
+declared resource limits, then checks the report source and conservative threshold.
+GitHub retains the native reports, assessments, and run records from
+`.cis/local/testing/mutation/hosted-<run-id>/` as CI evidence. Governed local work
+continues through `tools/run-mutation.ps1` with its existing CIS authority.
+
+Governed outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
 `latest-run.json` records every attempted run, including failures without a report.
 `latest-result.json` retains the latest readable diagnostic or qualification report;
 `last-qualification.json` retains the last passing full profile report. Hash-bound

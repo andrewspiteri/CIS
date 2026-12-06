@@ -9,14 +9,20 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
-      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
-      "rationale": "The command guide now describes retained comparison bases, scoped historical diagnostics, deleted graph input hashes, the verified PostgreSQL export path, and recovery of authority and participant publication markers.",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
+      "rationale": "The guide describes clean-tree drift after closure, when a verified successor covers the same current authored impact, and the evidence required to adopt a workflow ID. It also documents retained package history, scoped diagnostics, graph evidence and interrupted publication recovery.",
       "evidence": [
         {
           "repository": "change-impact-studio",
           "path": "docs/manual/cis_docs_refresh.md",
           "locator": "#authored-dispositions",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Docs/DocumentationMaintenanceScope.cs",
+          "locator": "InspectComprehensiveAuthoredResolutions",
           "revision": null
         }
       ],
@@ -32,14 +38,26 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
-      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
-      "rationale": "Reviewed event and workflow identities, producer and state fields, and the managed package table. The catalogue retains reviewed lifecycle statuses and retired package identities while listing current dependencies.",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
+      "rationale": "The managed workflow dictionary ties governed identities to their declaration paths. The lifecycle checks preserve the owner\u0027s reviewed meaning and status. A complete empty package inventory retains the former dependency and its reviewed policy in history.",
       "evidence": [
         {
           "repository": "change-impact-studio",
           "path": "Directory.Packages.props",
           "locator": "xunit.v3.mtp-off",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Docs/DocumentationMaintenanceLifecycleRows.cs",
+          "locator": "permitUnlocated",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.References/ReferenceGovernanceService.cs",
+          "locator": "observedPackageInventory",
           "revision": null
         }
       ],
@@ -59,8 +77,8 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
-      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
       "rationale": "Initialization still discovers and prepares reference artifacts in the existing command flow. The changes preserve declared ownership, tighten source coverage, and verify canonical API and projection inputs against the same documented repository and module boundaries.",
       "evidence": [
         {
@@ -88,14 +106,20 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
-      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
-      "rationale": "The existing plans and workflows still use VSTest, the published delivery gates and the same release assurance steps. The CI documentation step uses its existing Git base, and the gate now requires current authored evidence when the comparison changes implementation.",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
+      "rationale": "The existing delivery and release gates still require verification, mutation and security evidence. The PR job launches the bounded hosted runner with the reviewed profile and VSTest adapter. The release-smoke dependency and tag-triggered publication workflow retain their existing gate definitions.",
       "evidence": [
         {
           "repository": "change-impact-studio",
           "path": ".github/workflows/ci.yml",
           "locator": "Check documentation readiness",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": ".github/workflows/ci.yml",
+          "locator": "./tools/run-hosted-mutation.ps1",
           "revision": null
         }
       ],
@@ -113,14 +137,62 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
-      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
       "rationale": "The command and conformance inventories retain their identities, scope, and evidence lifecycle. The maintenance service now validates links and exact source evidence across the selected scope and protects canonical writes without changing those published identities or their review status.",
       "evidence": [
         {
           "repository": "change-impact-studio",
           "path": "src/Cis.Modules.Docs/DocumentationMaintenanceService.cs",
           "locator": "InspectAuthoredResolutions",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:workflow:mutation-assurance"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
+      "rationale": "The workflow guide records the bounded GitHub runner\u0027s clean checkout, native reports and conservative assessment separately from governed local work.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/workflows/mutation-assurance.md",
+          "locator": "tools/run-hosted-mutation.ps1",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "tools/run-hosted-mutation.ps1",
+          "locator": "Invoke-BoundedMutationProcess",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:configuration-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "96c5660b1408dab927598a5af352c2c6cf731c75b6b41f98d7422abfe6aacb0d",
+      "documentContentDigest": "e1314303ce159465c830f72559ef5155e815559dd10b1eef98cd06fdc8012a71",
+      "rationale": "The configuration dictionary links the runner selector to its JSON source for the live value. The selector still has the same purpose and ownership.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Abstractions/stryker-config.json",
+          "locator": "\u0022test-runner\u0022: \u0022vstest\u0022",
           "revision": null
         }
       ],
@@ -490,6 +562,131 @@
       "disposition": "unchanged",
       "sourceBasisDigest": "3b92855a8db3a89738980797f3dc4e5f57094dc4d227ad501b5f216c3a3da122",
       "documentContentDigest": "2af434b0aff3849bd63368d00a6b0f6af343cbe6f4f6cb86909132da53a21a6f",
+      "rationale": "The command and conformance inventories retain their identities, scope, and evidence lifecycle. The maintenance service now validates links and exact source evidence across the selected scope and protects canonical writes without changing those published identities or their review status.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Docs/DocumentationMaintenanceService.cs",
+          "locator": "InspectAuthoredResolutions",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-docs-refresh"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
+      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "rationale": "The command guide now describes retained comparison bases, scoped historical diagnostics, deleted graph input hashes, the verified PostgreSQL export path, and recovery of authority and participant publication markers.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_docs_refresh.md",
+          "locator": "#authored-dispositions",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:event-dictionary",
+        "change-impact-studio:reference:package-catalogue",
+        "change-impact-studio:reference:workflow-state-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
+      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "rationale": "Reviewed event and workflow identities, producer and state fields, and the managed package table. The catalogue retains reviewed lifecycle statuses and retired package identities while listing current dependencies.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "xunit.v3.mtp-off",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-repo-init",
+        "change-impact-studio:reference:api-dictionary",
+        "change-impact-studio:reference:module-ownership-map",
+        "change-impact-studio:reference:projection-dictionary",
+        "change-impact-studio:reference:repository-profile",
+        "change-impact-studio:reference:traceability-matrix",
+        "change-impact-studio:spec:classification-driven-initialisation"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
+      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "rationale": "Initialization still discovers and prepares reference artifacts in the existing command flow. The changes preserve declared ownership, tighten source coverage, and verify canonical API and projection inputs against the same documented repository and module boundaries.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Repository/RepositoryInitializer.ReferencePreparation.cs",
+          "locator": "PrepareReferenceArtifacts",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:code-quality-architecture",
+        "change-impact-studio:plan:engineering-defaults-implementation",
+        "change-impact-studio:plan:testing-harness-defaults",
+        "change-impact-studio:spec:delivery-and-assurance",
+        "change-impact-studio:standard:versioning-release",
+        "change-impact-studio:workflow:cis-0005-closeout-contracts",
+        "change-impact-studio:workflow:cis-0005-source-closeout",
+        "change-impact-studio:workflow:release-assurance",
+        "change-impact-studio:workflow:standard-delivery"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
+      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
+      "rationale": "The existing plans and workflows still use VSTest, the published delivery gates and the same release assurance steps. The CI documentation step uses its existing Git base, and the gate now requires current authored evidence when the comparison changes implementation.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": ".github/workflows/ci.yml",
+          "locator": "Check documentation readiness",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:command-dictionary",
+        "change-impact-studio:reference:data-dictionary",
+        "change-impact-studio:reference:human-readable-content-implementation",
+        "change-impact-studio:reference:problem-details-catalogue",
+        "change-impact-studio:reference:standards-conformance-matrix"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "c372af239a575394cc87c8ede4cee368c5bb959f26b2b1d15ae88115ed96763a",
+      "documentContentDigest": "3fddad8c09a08a341b00bec6f3d7a318e60c2f0c0cdaaf0351425c06fc5e9c18",
       "rationale": "The command and conformance inventories retain their identities, scope, and evidence lifecycle. The maintenance service now validates links and exact source evidence across the selected scope and protects canonical writes without changing those published identities or their review status.",
       "evidence": [
         {

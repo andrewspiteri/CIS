@@ -92,6 +92,16 @@ public sealed partial class DeliveryWorkflowTests
         Assert.Contains(fixture.Review(), error => error.StartsWith("second:", StringComparison.Ordinal) && error.Contains("missing", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ParticipantCompletionRequiresDocumentationWhenTheProviderIsUnavailable()
+    {
+        using var fixture = new ParticipantClosureFixture { Documentation = null };
+        fixture.WriteReceipt("first");
+        fixture.WriteReceipt("second");
+
+        Assert.Contains(fixture.Review(), error => error.Contains("Documentation readiness verification is unavailable", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("participant-source", "stale")]
     [InlineData("authority-source", "authority context")]
@@ -166,7 +176,7 @@ public sealed partial class DeliveryWorkflowTests
         internal ICisGraphSnapshotReader? GraphOverride { get; set; }
         internal IReadOnlyList<ICisRepositoryDoctorCheck> Checks { get; set; } = [new ClosingAlignment()];
         internal bool RequireBuild { get; set; }
-        internal ICisDocumentationMaintenance? Documentation { get; set; }
+        internal ICisDocumentationMaintenance? Documentation { get; set; } = new DocumentationReadinessFixture { Ready = true };
         internal TaskEngineeringCompletion Service => new(new CisRepositoryContextResolver(), RegistryAvailable ? new WorkspaceRegistry(new CisRepositoryContextResolver()) : null,
             new ParticipantAssessment(RequireBuild), GraphOverride ?? new ClosingGraph(path => GraphAction?.Invoke(path)), Checks, Documentation);
 
@@ -198,7 +208,7 @@ public sealed partial class DeliveryWorkflowTests
                 Plans = new(services.Changes, services.Impacts, services.Decisions, resolver,
                     toolUsage: services.Usage,
                     workspaceRegistry: new WorkspaceRegistry(resolver), engineering: new ParticipantAssessment(false),
-                    graphReader: new ClosingGraph(), repositoryChecks: [new ClosingAlignment()]);
+                    graphReader: new ClosingGraph(), repositoryChecks: [new ClosingAlignment()], documentation: Documentation);
                 var now = DateTimeOffset.UtcNow;
                 services.Usage.Record(new(["docs", "validate", "--repo", Authority.Path], Authority.Path, now, now,
                     1, 0, 100, 0, []));
@@ -243,7 +253,8 @@ public sealed partial class DeliveryWorkflowTests
                 var resolver = new CisRepositoryContextResolver();
                 Plans = new(services.Changes, services.Impacts, services.Decisions, resolver,
                     workspaceRegistry: new WorkspaceRegistry(resolver), engineering: new ParticipantAssessment(false),
-                    graphReader: new ClosingGraph(path => GraphAction?.Invoke(path)), repositoryChecks: [new ClosingAlignment()]);
+                    graphReader: new ClosingGraph(path => GraphAction?.Invoke(path)), repositoryChecks: [new ClosingAlignment()],
+                    documentation: Documentation);
             }
         }
         internal CisRepositoryContext Context(string id) => new CisRepositoryContextResolver().Resolve(Repository(id).Path).Context!;

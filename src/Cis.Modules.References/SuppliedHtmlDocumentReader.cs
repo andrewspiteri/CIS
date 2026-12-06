@@ -80,9 +80,10 @@ internal static partial class SuppliedHtmlDocumentReader
                     throw new InvalidDataException("A supplied HTML wrapper contains an invalid title or a duplicate or invalid document ID.");
                 var parser = new Reader();
                 parser.Read(html);
-                if (parser.Blocks.Count == 0)
-                    throw new InvalidDataException("A supplied HTML document contains no readable body text or table rows.");
-                totalBlocks += parser.Blocks.Count + parser.Tables.Values.Count(table => table.Conceptual && !table.HasRows);
+                var projections = parser.Blocks.Count + parser.Tables.Values.Count(table => table.Conceptual && !table.HasRows);
+                if (projections == 0)
+                    throw new InvalidDataException("A supplied HTML document contains no readable body text, table rows or conceptual table declarations.");
+                totalBlocks += projections;
                 if (totalBlocks > MaximumBlocks)
                     throw new InvalidDataException("The wrapper exceeds the limit of 10,000 text blocks and table rows.");
                 documents.Add(new SuppliedHtmlDocument(id, title, parser.Blocks, parser.Tables,
@@ -223,7 +224,7 @@ internal static partial class SuppliedHtmlDocumentReader
                     if (_tableCount == MaximumBlocks)
                         throw new InvalidDataException("A supplied HTML document exceeds the limit of 10,000 tables.");
                     _table = ++_tableCount;
-                    Tables.Add(_table, new(Attribute(attributes, "data-cis-model") == "conceptual", false));
+                    Tables.Add(_table, new(AttributeValue(attributes, "data-cis-model")?.Trim() == "conceptual", false));
                 }
             }
             else if (_table > 0)
@@ -232,7 +233,7 @@ internal static partial class SuppliedHtmlDocumentReader
                 {
                     FlushRow();
                     _inRow = !closing;
-                    _elementId = closing ? null : Attribute(attributes, "id");
+                    _elementId = closing ? null : ElementId(attributes);
                 }
                 else if (name is "td" or "th")
                 {
@@ -241,8 +242,8 @@ internal static partial class SuppliedHtmlDocumentReader
                     _inRow |= !closing;
                     if (!closing && _cells.Count == 0) _header = name == "th";
                     _header &= name == "th";
-                    if (!closing && (AttributeValue(attributes, "rowspan") is not (null or "1")
-                        || AttributeValue(attributes, "colspan") is not (null or "1")))
+                    if (!closing && (AttributeValue(attributes, "rowspan")?.Trim() is not (null or "1")
+                        || AttributeValue(attributes, "colspan")?.Trim() is not (null or "1")))
                     {
                         Omitted.Add("table spanning layout");
                         Tables[_table] = Tables[_table] with { UnsupportedLayout = true };
@@ -256,7 +257,7 @@ internal static partial class SuppliedHtmlDocumentReader
                 if (!closing)
                 {
                     _heading = heading;
-                    _elementId = Attribute(attributes, "id");
+                    _elementId = ElementId(attributes);
                 }
             }
             else if (name == "br") _text.Append(' ');
@@ -310,17 +311,17 @@ internal static partial class SuppliedHtmlDocumentReader
             Blocks.Add(block);
         }
 
-        private static string? Attribute(string attributes, string requested)
+        private static string? ElementId(string attributes)
         {
-            var value = AttributeValue(attributes, requested);
-            return value is { Length: > 0 and <= 256 } ? value : null;
+            var value = AttributeValue(attributes, "id");
+            return value is { Length: > 0 and <= 256 } && !value.Any(char.IsControl) ? value : null;
         }
 
         private static string? AttributeValue(string attributes, string requested)
         {
             var match = AttributeToken().Matches(attributes).FirstOrDefault(item =>
                 item.Groups["key"].Value.Equals(requested, StringComparison.OrdinalIgnoreCase));
-            return match is null ? null : Clean(match.Groups["value"].Value);
+            return match is null ? null : WebUtility.HtmlDecode(match.Groups["value"].Value);
         }
     }
 }

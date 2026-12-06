@@ -9,6 +9,8 @@ public interface ICisDocumentationChangeScopeReader
 
 public sealed record CisDocumentationChangeCandidate(string ChangeId, CisDocumentationChangeScope Scope);
 
+public sealed record CisDocumentationGraphBasis(string BuildId, IReadOnlyList<CisRepositoryInput> Inputs);
+
 public sealed record CisDocumentationChangeScope(
     bool Valid,
     string? BaseRevision,
@@ -21,6 +23,9 @@ public sealed record CisDocumentationChangeScope(
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
     public IReadOnlyList<string> RetainedRepositoryIds { get; init; } = [];
+
+    public IReadOnlyDictionary<string, CisDocumentationGraphBasis> RepositoryGraphBaselines { get; init; }
+        = new Dictionary<string, CisDocumentationGraphBasis>(StringComparer.Ordinal);
 }
 
 public static class CisDocumentationCompletion

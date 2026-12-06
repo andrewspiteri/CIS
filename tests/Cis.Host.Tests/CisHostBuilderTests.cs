@@ -106,6 +106,14 @@ public sealed partial class CisHostBuilderTests
             Assert.Contains("CIS-DOC-MAINT-005", stale.StandardOutput + stale.StandardError, StringComparison.Ordinal);
             Assert.Equal(before, File.ReadAllText(reference));
 
+            Write("scripts/tune.py", "batch_size = 12\n");
+            var authoredPlan = Preview();
+            Write("scripts/tune.py", "batch_size = 24\n");
+            var rejectedAuthoredPlan = Apply(authoredPlan);
+            Assert.Equal(5, rejectedAuthoredPlan.ExitCode);
+            Assert.Contains("stale-plan", rejectedAuthoredPlan.StandardOutput, StringComparison.Ordinal);
+            Assert.Equal(before, File.ReadAllText(reference));
+
             var stalePlan = Preview();
             Write("src/appsettings.json", """{"RenamedSetting":"changed shape"}""");
             var rejected = Apply(stalePlan);
@@ -117,7 +125,7 @@ public sealed partial class CisHostBuilderTests
             var after = File.ReadAllText(reference);
             Assert.Contains("RenamedSetting", after, StringComparison.Ordinal);
             Assert.DoesNotContain("OriginalSetting", after, StringComparison.Ordinal);
-            Git("add", "docs", "src");
+            Git("add", "docs", "src", "scripts");
             Git("-c", "user.name=CIS fixture", "-c", "user.email=fixture@example.test",
                 "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Record the refreshed reference");
             AssertReady();

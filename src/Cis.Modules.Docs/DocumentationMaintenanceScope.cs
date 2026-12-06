@@ -22,7 +22,26 @@ internal sealed partial class DocumentationMaintenanceService
         return commit is not null && CommitId().IsMatch(commit) ? commit : null;
     }
 
-    private static Dictionary<string, string>? ReadDelta(CisRepositoryContext context, string commit)
+    private static bool HasUnavailableGitHead(CisRepositoryContext context)
+    {
+        var gitPath = Path.Combine(context.RepositoryPath, ".git");
+        if (!Directory.Exists(gitPath) && !File.Exists(gitPath)) return false;
+        // A symbolic HEAD with no refs is the ordinary state of an unborn repository.
+        var head = Git(context.RepositoryPath, "symbolic-ref", "-q", "HEAD");
+        return head?.StartsWith("refs/heads/", StringComparison.Ordinal) != true
+            || Git(context.RepositoryPath, "for-each-ref", "--format=%(refname)", "refs/heads") is not "";
+    }
+
+    private static Dictionary<string, string> ReadGraphDelta(CisDocumentationGraphBasis baseline, IReadOnlyDictionary<string, string> current)
+    {
+        var previous = baseline.Inputs.ToDictionary(item => item.Path, item => item.Digest, StringComparer.Ordinal);
+        return previous.Keys.Concat(current.Keys).Distinct(StringComparer.Ordinal)
+            .Where(path => previous.GetValueOrDefault(path) != current.GetValueOrDefault(path))
+            .ToDictionary(path => path, path => current.GetValueOrDefault(path) ?? "removed", StringComparer.Ordinal);
+    }
+
+    private static Dictionary<string, string>? ReadDelta(CisRepositoryContext context, string commit,
+        Dictionary<string, string>? portable = null)
     {
         var tracked = Git(context.RepositoryPath, "diff", "--name-only", "-z", "--no-renames", commit, "--");
         var untracked = Git(context.RepositoryPath, "ls-files", "--others", "--exclude-standard", "-z");
@@ -33,9 +52,27 @@ internal sealed partial class DocumentationMaintenanceService
         {
             if (path.StartsWith(".cis/local/", StringComparison.Ordinal)) continue;
             var absolute = SafePath(context, path);
-            if (!File.Exists(absolute)) { result[path] = "removed"; continue; }
+            if (!File.Exists(absolute))
+            {
+                result[path] = "removed";
+                if (portable is not null) portable[path] = "removed";
+                continue;
+            }
             using var stream = File.OpenRead(absolute);
-            result[path] = Convert.ToHexStringLower(SHA256.HashData(stream));
+            if (portable is null || stream.Length > 4L * CisProcessSafety.DefaultMaximumCharactersPerStream)
+            {
+                result[path] = Convert.ToHexStringLower(SHA256.HashData(stream));
+                if (portable is not null) portable[path] = result[path];
+                continue;
+            }
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            var raw = Convert.ToHexStringLower(SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
+            buffer.Position = 0;
+            using var reader = new StreamReader(buffer);
+            var text = reader.ReadToEnd();
+            result[path] = raw;
+            portable[path] = text.Contains('\0') || text.Contains('\uFFFD') ? raw : Digest(NormalizeReceiptText(text));
         }
         return result;
     }
@@ -53,7 +90,8 @@ internal sealed partial class DocumentationMaintenanceService
     }
 
     private void CheckDeclaredScope(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope change,
-        IReadOnlyList<string> declared, string commit, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog)
+        IReadOnlyList<string> declared, IReadOnlyDictionary<string, HashSet<string>> bases,
+        IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog)
     {
         var evidencePrefix = context == plan.Authority && change.EvidenceRoot is { } dossier ? dossier.TrimEnd('/') + "/" : null;
         var catalogPath = Relative(context, context.CatalogPath);
@@ -61,10 +99,10 @@ internal sealed partial class DocumentationMaintenanceService
         {
             if (declared.Any(prefix => prefix == "." || path == prefix || path.StartsWith(prefix.TrimEnd('/') + "/", StringComparison.Ordinal))
                 || evidencePrefix is not null && path.StartsWith(evidencePrefix, StringComparison.Ordinal)) continue;
-            if (plan.AppliedScopeOutputs.Any(write => write.Context == context && write.Path == path && write.After == Read(context, path)))
-                continue;
-            if (path == catalogPath && catalog is not null && IsVerifiedCatalogUpdate(plan, context, path, commit, catalog)
-                || IsVerifiedManagedUpdate(plan, context, path, commit)) continue;
+            var contributing = bases.Where(basis => basis.Value.Contains(path)).Select(basis => basis.Key).ToArray();
+            if (contributing.Length > 0 && contributing.All(commit =>
+                    path == catalogPath && catalog is not null && IsVerifiedCatalogUpdate(plan, context, path, commit, catalog)
+                    || IsVerifiedManagedUpdate(plan, context, path, commit))) continue;
             Add(plan, context.RepositoryId, "CIS-DOC-MAINT-001", path, "The actual change includes this path outside the declared scope.",
                 "Reconcile the change scope against the working tree.");
             plan.Invalid = true;
@@ -85,20 +123,20 @@ internal sealed partial class DocumentationMaintenanceService
             var id = Metadata(document, "stable_id", nested: true);
             var type = Metadata(document, "type");
             return title is not null && id is not null && type is "reference" or "navigation"
-                && preserved.TrimEnd() == MatchNewline(document, NewDocument(title, id, type)).TrimEnd();
+                && NormalizeReceiptText(preserved).TrimEnd() == NewDocument(title, id, type).TrimEnd();
         }
         if (TryManagedRegion(prior, out var priorStart, out var priorEnd))
-            return preserved == prior.Remove(priorStart, priorEnd - priorStart);
+            return SamePortableText(preserved, prior.Remove(priorStart, priorEnd - priorStart));
         if (AdoptionMarker().Matches(prior) is { Count: 1 } markers)
-            return preserved == prior.Remove(markers[0].Index, markers[0].Length);
+            return SamePortableText(preserved, prior.Remove(markers[0].Index, markers[0].Length));
         if (path == context.DocumentationRoot.TrimEnd('/') + "/references/README.md")
-            return preserved.TrimEnd() == prior.TrimEnd();
+            return SamePortableText(preserved.TrimEnd(), prior.TrimEnd());
         if (!IsUneditedStarter(context, path, prior)) return false;
         var normalized = prior.Replace("\r\n", "\n", StringComparison.Ordinal);
         var section = normalized.IndexOf("\n## ", StringComparison.Ordinal);
         var table = normalized.IndexOf("\n|", StringComparison.Ordinal);
         var cut = section >= 0 && (table < 0 || section < table) ? section : table;
-        return preserved.TrimEnd() == MatchNewline(prior, (cut < 0 ? normalized : normalized[..cut]).TrimEnd());
+        return NormalizeReceiptText(preserved).TrimEnd() == (cut < 0 ? normalized : normalized[..cut]).TrimEnd();
     }
 
     private bool IsVerifiedCatalogUpdate(Plan plan, CisRepositoryContext context, string path, string commit, DocumentationCatalog current)
@@ -111,7 +149,8 @@ internal sealed partial class DocumentationMaintenanceService
         var replay = new Plan(plan.Request);
         replay.Writes.Add(new(context, path, before, before));
         PlanCatalog(replay, context, prior, additions);
-        return replay.Diagnostics.Count == 0 && replay.Writes.Single().After == Read(context, path);
+        return replay.Diagnostics.Count == 0 && Read(context, path) is { } content
+            && SamePortableText(replay.Writes.Single().After, content);
     }
 
     private sealed record DebtEntry(string ObligationId, string Artifact, string SourceDigest, string Owner, string RemediationChange);
@@ -173,7 +212,8 @@ internal sealed partial class DocumentationMaintenanceService
     }
 
     private void InspectAuthoredResolutions(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope? change,
-        string comparisonBase, string historicalBasis, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog)
+        string comparisonBase, string historicalBasis, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog,
+        IReadOnlySet<string>? graphInputs = null)
     {
         var authority = plan.Authority!;
         var docs = context.DocumentationRoot.TrimEnd('/') + "/";
@@ -192,21 +232,18 @@ internal sealed partial class DocumentationMaintenanceService
         var impacted = (catalog?.Documents ?? []).Where(item => !item.Path.StartsWith(docs + "changes/", StringComparison.Ordinal)
                 && item.Type is not ("navigation" or "feature-specification"))
             .Select(item => (item.Id, item.Path, Content: AuthoredContent(Read(context, item.Path))))
-            .Where(item => item.Content is not null
-                && (delta.ContainsKey(item.Path) || MentionsAnySource(item.Content, sourcePaths)))
+            .Where(item => item.Content is not null && (delta.ContainsKey(item.Path)
+                || MentionsAnySource(item.Content, sourcePaths) || LinksToSource(context, item.Path, item.Content, sourcePaths)))
             .OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
         var ids = impacted.Select(item => item.Id).ToArray();
-        var sourceBasis = Digest(JsonSerializer.Serialize(sources.Select(item => new
-        {
-            item.Key,
-            Value = ReceiptSourceDigest(context, item.Key, item.Value),
-        })));
+        var sourceBasis = Digest(JsonSerializer.Serialize(sources));
         var docBasis = Digest(JsonSerializer.Serialize(impacted.Select(item => new
         {
             item.Id,
             Content = NormalizeReceiptText(item.Content!),
         })));
         var evidencePaths = impacted.Select(item => item.Path).Concat(sourcePaths).ToHashSet(StringComparer.Ordinal);
+        plan.Basis.Add($"authored:{context.RepositoryId}:{comparisonBase}:{sourceBasis}:{docBasis}");
         var owner = change is null ? context : authority;
         var participants = change is not null && owner.RepositoryId != context.RepositoryId;
         var filename = participants ? $"documentation-resolutions/{Uri.EscapeDataString(context.RepositoryId)}.json"
@@ -217,28 +254,47 @@ internal sealed partial class DocumentationMaintenanceService
         ResolutionFile? priorRecord = null;
         string? priorText = null;
         var current = false;
-        foreach (var item in candidates)
+        foreach (var invalid in candidates.Where(item => !item.Scope.Valid))
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", $"{docs}changes/{invalid.ChangeId}",
+                "A recorded Git change could not be read for the authored-impact check.",
+                "Restore its dossier and retained repository basis before relying on the comparison.");
+        foreach (var item in candidates.Where(item => item.Scope.Valid))
         {
             if (item.Scope.EvidenceRoot is not { } root) continue;
             var candidateBaseline = change is null ? item.Scope.BaseRevision : historicalBasis;
-            if (candidateBaseline is null || !CommitId().IsMatch(candidateBaseline)) continue;
-            var candidatePath = $"{root.TrimEnd('/')}/{filename}";
-            var content = Read(owner, candidatePath);
-            plan.Basis.Add($"disposition:{owner.RepositoryId}:{candidatePath}:{(content is null ? "missing" : Digest(content))}");
-            var record = ReadRetainedResolution(content);
-            if (content is not null && record is null)
-                plan.MalformedResolutionPaths.Add((owner.RepositoryId, candidatePath));
+            if (candidateBaseline is null || graphInputs is null && !CommitId().IsMatch(candidateBaseline)) continue;
+            var legacyPath = $"{root.TrimEnd('/')}/{filename}";
+            var scopedPath = $"{legacyPath[..^5]}/{comparisonBase.Replace(':', '-')}.json";
+            var (legacyText, legacyRecord) = ReadReceipt(legacyPath);
+            var (scopedText, scopedRecord) = ReadReceipt(scopedPath);
+            var legacyComparison = legacyRecord?.ComparisonBase ?? candidateBaseline;
+            var useScoped = scopedText is not null || legacyComparison != comparisonBase;
+            var candidatePath = useScoped ? scopedPath : legacyPath;
+            var (content, record) = useScoped ? (scopedText, scopedRecord) : (legacyText, legacyRecord);
             if (change is not null)
             {
+                path = candidatePath;
                 priorRecord = record;
                 priorText = content;
             }
             if (!ValidResolutions(record, item.ChangeId, context, participants, ids, sourceBasis, docBasis,
-                    comparisonBase, candidateBaseline, evidencePaths))
+                    comparisonBase, candidateBaseline, evidencePaths, graphInputs))
                 continue;
             path = candidatePath;
             current = true;
             break;
+        }
+
+        if (current && plan.Request.Publication && participants)
+        {
+            var head = ResolveCommit(context, "HEAD");
+            var unpublished = head is null ? null : ReadDelta(context, head);
+            var currentEvidence = priorRecord!.Resolutions!.SelectMany(entry => entry.Evidence!)
+                .Where(evidence => evidence.Revision is null).Select(evidence => evidence.Path);
+            if (unpublished is null || evidencePaths.Concat(currentEvidence).Any(unpublished.ContainsKey))
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", path,
+                    "Participant implementation and authored documents used for this disposition must be committed.",
+                    "Commit the assessed participant files before closing the coordinated change.");
         }
 
         plan.Obligations.Add(new(context.RepositoryId, "authored-impact", path, "required", "complete",
@@ -258,7 +314,7 @@ internal sealed partial class DocumentationMaintenanceService
         plan.ResolutionMatched = true;
         if (!ValidResolutions(candidate with { ComparisonBase = candidate.ComparisonBase ?? comparisonBase },
                 plan.Request.ChangeId, context, participants, ids, sourceBasis, docBasis,
-                comparisonBase, historicalBasis, evidencePaths, permitDecision: true))
+                comparisonBase, historicalBasis, evidencePaths, graphInputs, permitDecision: true))
         {
             Invalid(plan, "The resolution must identify the selected repository, current digests, affected artifacts and resolvable actor evidence.");
             return;
@@ -275,6 +331,16 @@ internal sealed partial class DocumentationMaintenanceService
                 ComparisonBase = comparisonBase,
             }, ResolutionJson) + "\n";
             plan.Writes.Add(new(owner, path, priorText, after));
+        }
+
+        (string? Content, ResolutionFile? Record) ReadReceipt(string receiptPath)
+        {
+            var content = Read(owner, receiptPath);
+            plan.Basis.Add($"disposition:{owner.RepositoryId}:{receiptPath}:{(content is null ? "missing" : Digest(content))}");
+            var record = ReadRetainedResolution(content);
+            if (content is not null && record is null)
+                plan.MalformedResolutionPaths.Add((owner.RepositoryId, receiptPath));
+            return (content, record);
         }
     }
 
@@ -299,7 +365,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static bool ValidResolutions(ResolutionFile? file, string? changeId, CisRepositoryContext context, bool participant,
         string[] ids, string sourceBasis, string docBasis, string comparisonBase, string historicalBasis,
-        HashSet<string> evidencePaths, bool permitDecision = false)
+        HashSet<string> evidencePaths, IReadOnlySet<string>? graphInputs, bool permitDecision = false)
     {
         if (file is not { SchemaVersion: 1, Resolutions.Count: > 0 }
             || !string.Equals(file.ChangeId, changeId, StringComparison.OrdinalIgnoreCase)
@@ -307,28 +373,34 @@ internal sealed partial class DocumentationMaintenanceService
             || (file.RepositoryId ?? (participant ? null : context.RepositoryId)) != context.RepositoryId) return false;
         if (ids.Length == 0 && file.Resolutions.Count != 1) return false;
         return file.Resolutions.All(entry => entry is not null && ValidResolution(entry, context, ids.Length == 0,
-                sourceBasis, docBasis, historicalBasis, evidencePaths, permitDecision))
+                sourceBasis, docBasis, historicalBasis, evidencePaths, graphInputs, permitDecision))
             && file.Resolutions.SelectMany(entry => entry.ArtifactIds!).Order(StringComparer.Ordinal).SequenceEqual(ids);
     }
 
     private static bool ValidResolution(Resolution entry, CisRepositoryContext context, bool noImpact,
-        string sourceBasis, string docBasis, string historicalBasis, HashSet<string> evidencePaths, bool permitDecision)
+        string sourceBasis, string docBasis, string historicalBasis, HashSet<string> evidencePaths,
+        IReadOnlySet<string>? graphInputs, bool permitDecision)
         => entry.ObligationId == "authored-impact"
             && (entry.Disposition is "updated" or "unchanged" or "superseded" || permitDecision && entry.Disposition == "decision-required")
             && entry.ArtifactIds is not null && (noImpact ? entry.ArtifactIds.Count == 0 : entry.ArtifactIds.Count != 0)
             && entry.SectionIds?.Any(string.IsNullOrWhiteSpace) != true
             && entry.SourceBasisDigest == sourceBasis && entry.DocumentContentDigest == docBasis
             && !string.IsNullOrWhiteSpace(entry.Rationale) && !string.IsNullOrWhiteSpace(entry.Actor)
-            && entry.Evidence is { Count: > 0 } && entry.Evidence.All(item => item is not null && ResolvesEvidence(context, item, historicalBasis))
+            && entry.Evidence is { Count: > 0 } && entry.Evidence.All(item => item is not null && ResolvesEvidence(context, item, historicalBasis, graphInputs))
             && entry.Evidence.Any(item => evidencePaths.Contains(item.Path));
 
-    private static bool ResolvesEvidence(CisRepositoryContext context, ResolutionEvidence item, string historicalBasis)
+    private static bool ResolvesEvidence(CisRepositoryContext context, ResolutionEvidence item, string historicalBasis, IReadOnlySet<string>? graphInputs)
     {
         if (item.Repository != context.RepositoryId || string.IsNullOrWhiteSpace(item.Locator)
             || !CisPathSafety.TryResolveUnderRoot(context.RepositoryPath, item.Path, out var absolute)
             || CisPathSafety.ContainsReparsePoint(context.RepositoryPath, absolute)) return false;
         string? content;
-        if (item.Revision is null)
+        if (graphInputs is not null)
+        {
+            if (item.Revision is not null || !graphInputs.Contains(item.Path)) return false;
+            content = ReadEvidenceFile(absolute);
+        }
+        else if (item.Revision is null)
         {
             var membership = Git(context.RepositoryPath, "--literal-pathspecs", "ls-files", "-z",
                 "--cached", "--others", "--exclude-standard", "--", item.Path);
@@ -357,14 +429,9 @@ internal sealed partial class DocumentationMaintenanceService
         File.Exists(absolute) && new FileInfo(absolute).Length <= 4L * CisProcessSafety.DefaultMaximumCharactersPerStream
             ? File.ReadAllText(absolute) : null;
 
-    private static string ReceiptSourceDigest(CisRepositoryContext context, string path, string raw)
-    {
-        if (raw == "removed") return raw;
-        var content = ReadEvidenceFile(SafePath(context, path));
-        return content is null || content.Contains('\0') || content.Contains('\uFFFD') ? raw : Digest(NormalizeReceiptText(content));
-    }
-
     private static string NormalizeReceiptText(string content) => content.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    private static bool SamePortableText(string left, string right) => NormalizeReceiptText(left) == NormalizeReceiptText(right);
 
     private static string? ReadGitFile(CisRepositoryContext context, string commit, string path)
     {

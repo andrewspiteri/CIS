@@ -88,12 +88,14 @@ public sealed class SuppliedHtmlDocumentReaderTests
         Assert.False(File.Exists(System.IO.Path.Combine(repository.Path, "docs/references/source-evidence.md")));
     }
 
-    [Fact]
-    public void EmptyConceptualTableMakesCoveragePartialWithoutProjectingOrdinaryEmptyTables()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EmptyConceptualTableMakesCoveragePartialWithoutProjectingOrdinaryEmptyTables(bool addNarrative)
     {
         using var repository = new SourceRepository();
-        repository.Write("inputs/design.json", HtmlWrapper("""
-            <p>Design narrative.</p>
+        var narrative = addNarrative ? "<p>Design narrative.</p>" : "";
+        repository.Write("inputs/design.json", HtmlWrapper(narrative + """
             <table></table>
             <table data-cis-model=conceptual></table>
             """));
@@ -105,7 +107,27 @@ public sealed class SuppliedHtmlDocumentReaderTests
         Assert.Empty(assessment.Family!.Facts);
         Assert.Contains(assessment.Findings, finding => finding.Code == "CIS-DOC-MAINT-003"
             && finding.Message.Contains("no readable rows", StringComparison.Ordinal));
-        Assert.Equal(3, ReadSourceMap(repository, source).Length);
+        Assert.Equal(addNarrative ? 3 : 2, ReadSourceMap(repository, source).Length);
+    }
+
+    [Fact]
+    public void AdditionalHeaderRowsAreNotConceptualClaims()
+    {
+        using var repository = new SourceRepository();
+        repository.Write("inputs/design.json", HtmlWrapper("""
+            <table data-cis-model="conceptual">
+            <tr><th>Entity</th><th>Relationship</th><th>Target</th></tr>
+            <tr><th>Entity</th><th>Relationship</th><th>Target</th></tr>
+            </table>
+            """));
+        Assert.Equal(0, repository.Service.Import(repository.Path, "inputs/design.json", "Adopted",
+            "fixture-author", "Review model.").ExitCode);
+
+        var assessment = repository.Service.AssessConceptualModel(repository.Path);
+        Assert.Equal("partial", assessment.Family?.Coverage);
+        Assert.Empty(assessment.Family!.Facts);
+        Assert.Contains(assessment.Findings, finding => finding.Code == "CIS-DOC-MAINT-003"
+            && finding.Message.Contains("more than one header row", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -209,6 +231,37 @@ public sealed class SuppliedHtmlDocumentReaderTests
     }
 
     [Fact]
+    public void RegistrationMergesCatalogEditsMadeDuringProjection()
+    {
+        using var repository = new SourceRepository();
+        var timeReads = 0;
+        var service = new SourceEvidenceProjectionService(new CisRepositoryContextResolver(), new DocumentationCatalogMerger(),
+            clock: () =>
+            {
+                if (++timeReads == 2)
+                    repository.Write("docs/catalog.yml", """
+                        schema_version: 1
+                        repository: html-fixture
+                        documents:
+                          - id: html-fixture:reference:other
+                            path: docs/references/other.md
+                            type: reference
+                            status: active
+                            authority: canonical
+                        """ + "\n");
+                return DateTimeOffset.UtcNow;
+            });
+        repository.Write("inputs/design.json", HtmlWrapper("<p>Design narrative.</p>"));
+
+        var imported = service.Import(repository.Path, "inputs/design.json", "Reference", "fixture-author", "Register evidence.");
+
+        Assert.Equal(0, imported.ExitCode);
+        var catalog = repository.Read("docs/catalog.yml");
+        Assert.Contains("html-fixture:reference:other", catalog, StringComparison.Ordinal);
+        Assert.Contains("html-fixture:reference:source-evidence", catalog, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ExplicitRowAnchorsSurviveAnEarlierParagraphAndDuplicateIdsAreReported()
     {
         using var repository = new SourceRepository();
@@ -240,6 +293,29 @@ public sealed class SuppliedHtmlDocumentReaderTests
     }
 
     [Fact]
+    public void DecodedRowIdsWithDifferentWhitespaceRemainDistinctWhenRowsMove()
+    {
+        using var repository = new SourceRepository();
+        const string relative = "inputs/design.json";
+        const string first = "<tr id='A&#160;B'><td>Invoice</td></tr>";
+        const string second = "<tr id='A&#8195;B'><td>Receipt</td></tr>";
+        repository.Write(relative, HtmlWrapper($"<table>{first}{second}</table>"));
+        var imported = repository.Service.Import(repository.Path, relative, "Reference", "fixture-author", "Cite both rows.");
+        var registered = Assert.Single(imported.Sources);
+        var original = ReadSourceMap(repository, registered);
+        var invoice = Assert.Single(original, anchor => anchor.ParagraphId == "A\u00a0B");
+        var receipt = Assert.Single(original, anchor => anchor.ParagraphId == "A\u2003B");
+        Assert.DoesNotContain(imported.Diagnostics, finding => finding.Contains("Duplicate explicit row ID", StringComparison.Ordinal));
+
+        repository.Write(relative, HtmlWrapper($"<table>{second}{first}</table>"));
+        var rebuilt = Assert.Single(repository.Service.Build(repository.Path, registered.Id).Sources);
+        var updated = ReadSourceMap(repository, rebuilt);
+
+        Assert.Contains(updated, anchor => anchor.Anchor == invoice.Anchor && anchor.Text == invoice.Text);
+        Assert.Contains(updated, anchor => anchor.Anchor == receipt.Anchor && anchor.Text == receipt.Text);
+    }
+
+    [Fact]
     public void ChangedWrapperPreservesAcceptedBasisAndReportsInvalidContent()
     {
         using var repository = new SourceRepository();
@@ -268,7 +344,16 @@ public sealed class SuppliedHtmlDocumentReaderTests
         var rejected = repository.Service.Build(repository.Path, registered.Id);
         Assert.NotEqual(0, rejected.ExitCode);
         Assert.Equal("invalid", Assert.Single(rejected.Sources).Status);
+        var rejectedAcceptance = repository.Service.Accept(repository.Path, registered.Id, "fixture-author", "Review revision.", yes: true);
+        Assert.Equal("invalid", rejectedAcceptance.Status);
+        Assert.False(rejectedAcceptance.Applied);
         Assert.Equal(registry, repository.Read("docs/references/source-evidence.md"));
+
+        var validReplacement = HtmlWrapper("<p>Corrected evidence.</p>");
+        repository.Write("inputs/design.json", validReplacement);
+        var accepted = repository.Service.Accept(repository.Path, registered.Id, "fixture-author", "Accept corrected revision.", yes: true);
+        Assert.Equal("accepted", accepted.Status);
+        Assert.Equal(Digest(validReplacement), Assert.Single(accepted.Sources).RegisteredDigest);
     }
 
     [Fact]

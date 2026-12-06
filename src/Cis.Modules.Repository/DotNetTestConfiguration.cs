@@ -191,7 +191,8 @@ internal sealed record DotNetTestConfiguration(bool IsTest, IReadOnlyList<string
 
         var sdk = project.Root?.Attribute("Sdk")?.Value ?? "";
         var frameworks = new List<string>();
-        if (packages.Contains("xunit") || packages.Contains("xunit.v3") || packages.Contains("xunit.v3.core")) frameworks.Add("xunit");
+        if (packages.Contains("xunit") || packages.Contains("xunit.v3") || packages.Contains("xunit.v3.core")
+            || packages.Contains("xunit.v3.mtp-off")) frameworks.Add("xunit");
         if (packages.Contains("NUnit")) frameworks.Add("nunit");
         if (packages.Contains("MSTest.TestFramework") || packages.Contains("MSTest") || sdk.StartsWith("MSTest.Sdk", StringComparison.OrdinalIgnoreCase)) frameworks.Add("mstest");
         if (packages.Contains("TUnit")) frameworks.Add("tunit");

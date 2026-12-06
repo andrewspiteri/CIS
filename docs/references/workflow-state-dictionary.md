@@ -12,14 +12,43 @@ cis:
 
 Governed by `change-impact-studio:spec:workflow-state-dictionary`. The inventory below reflects observed workflow state declarations. Review individual states and permitted transitions before changing this document to Active.
 
-<!-- cis:documentation-maintenance:v1 sha256=f35181fe792d928421e869cdb3f45580bd3f38b99560c7452f7b160a3bfb5e80 -->
+<!-- cis:documentation-maintenance:v1 sha256=42bb7d58eb81b09b475cd62fe1bb02fcbaf9213aeeca04767400de1c40f5f450 -->
 
 ## Observed implementation
 
-Repository `change-impact-studio`. Semantic basis `96ee3b3ec498405206df4a6343d4a3d6540a620d4791bc65079d7eb41e627de3`.
+Repository `change-impact-studio`. Semantic basis `7667bb670d3befdbf945803cb551fa2215b4b05345dacfc21c4fd640e98c7dd7`.
 
-| ID | Name | Status | Evidence |
-| --- | --- | --- | --- |
-| EngineeringGateState | EngineeringGateState | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Failed | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Inapplicable | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Missing | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Passed | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Skipped | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Stale | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
 
 <!-- cis:documentation-maintenance:end -->
+## Earlier catalog entries
+
+These rows preserve the pre-refresh inventory, including test declarations outside the current observed source scope.
+
+| Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Failed | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Inapplicable | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Missing | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Passed | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Skipped | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Stale | Declared state; evidence: src/Cis.Abstractions/CisEngineeringContracts.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REFERENCES-TESTS-ORDER-STATUS | OrderStatus | Closed | Declared state; evidence: tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REFERENCES-TESTS-ORDER-STATUS | OrderStatus | Open | Declared state; evidence: tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-DEPOSIT-STATUS | DepositStatus | Matured | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-DEPOSIT-STATUS | DepositStatus | Pending | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-FAKE-STATUS | FakeStatus | Never | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-ORDER-STATUS | OrderStatus | Completed | Declared state; evidence: tests/Cis.Modules.Repository.Tests/RepositoryInitializerTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-ORDER-STATUS | OrderStatus | Draft | Declared state; evidence: tests/Cis.Modules.Repository.Tests/RepositoryInitializerTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-ORDER-STATUS | OrderStatus | Submitted | Declared state; evidence: tests/Cis.Modules.Repository.Tests/RepositoryInitializerTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-OWNED-STATUS | OwnedStatus | Complete | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-OWNED-STATUS | OwnedStatus | Draft | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-VERIFICATION-STATUS | VerificationStatus | Pending | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |
+| WF-CIS-MODULES-REPOSITORY-TESTS-VERIFICATION-STATUS | VerificationStatus | Verified | Declared state; evidence: tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft |

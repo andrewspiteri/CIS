@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cis.Abstractions;
 
 namespace Cis.Modules.Change;
@@ -8,10 +9,21 @@ public sealed partial class ChangeDossierStore
     IReadOnlyList<CisDocumentationChangeCandidate> ICisDocumentationChangeScopeReader.ListGitChanges(string authorityRepository)
     {
         var reader = (ICisDocumentationChangeScopeReader)this;
-        return List(authorityRepository).Changes
-            .Where(item => item.BaselineKind == "git")
-            .Select(item => new CisDocumentationChangeCandidate(item.Id, reader.Read(authorityRepository, item.Id)))
-            .Where(item => item.Scope.Valid).ToArray();
+        var context = _resolver.Resolve(authorityRepository).Context;
+        if (context is null) return [];
+        var directory = Path.Combine(context.DocumentationPath, "changes");
+        if (!Directory.Exists(directory)) return [];
+        var candidates = new List<CisDocumentationChangeCandidate>();
+        foreach (var dossier in Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal))
+        {
+            var id = Path.GetFileName(dossier);
+            if (!ChangeIdPattern().IsMatch(id)) continue;
+            var proposal = Path.Combine(dossier, "proposal.md");
+            if (File.Exists(proposal) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, proposal)
+                && ReadFrontMatter(proposal).GetValueOrDefault("baseline_kind") == "graph") continue;
+            candidates.Add(new(id, reader.Read(authorityRepository, id)));
+        }
+        return candidates;
     }
 
     CisDocumentationChangeScope ICisDocumentationChangeScopeReader.Read(string authorityRepository, string changeId)
@@ -19,16 +31,24 @@ public sealed partial class ChangeDossierStore
         try
         {
             var change = Read(authorityRepository, changeId);
-            if (change is null || !change.Id.Equals(changeId, StringComparison.OrdinalIgnoreCase))
+            if (change is null || !change.Id.Equals(changeId, StringComparison.OrdinalIgnoreCase)
+                || change.BaselineKind is not ("git" or "graph"))
                 return Unavailable("The requested change dossier is missing or invalid.");
 
             var retained = change.RepositoryBaselines ?? [];
             if (retained.Any(basis => basis is null || string.IsNullOrWhiteSpace(basis.RepositoryId)
-                || string.IsNullOrWhiteSpace(basis.Baseline) || basis.BaselineKind is not ("git" or "graph")))
+                || string.IsNullOrWhiteSpace(basis.Baseline) || basis.BaselineKind is not ("git" or "graph"))
+                || retained.Select(basis => basis.RepositoryId).Distinct(StringComparer.Ordinal).Count() != retained.Count)
                 return Unavailable("The requested change contains an invalid repository baseline.");
             var baselines = retained
                 .Where(basis => basis.BaselineKind == "git")
                 .ToDictionary(basis => basis.RepositoryId, basis => basis.Baseline, StringComparer.Ordinal);
+            var graphBaselines = retained.Where(basis => basis.BaselineKind == "graph" && basis.CreationInputs is not null)
+                .ToDictionary(basis => basis.RepositoryId,
+                    basis => new CisDocumentationGraphBasis(basis.Baseline, basis.CreationInputs!), StringComparer.Ordinal);
+            if (graphBaselines.Values.Any(basis => !GraphBasisId().IsMatch(basis.BuildId)
+                || basis.Inputs.Any(input => input is null || string.IsNullOrWhiteSpace(input.Path) || string.IsNullOrWhiteSpace(input.Digest))))
+                return Unavailable("The requested change contains an invalid retained graph identity.");
             var context = _resolver.Resolve(change.RepositoryPath).Context;
             if (context is null) return Unavailable("The requested change authority could not be resolved.");
             var authorization = CisOutcomeAuthority.Read(context, change.Id);
@@ -41,6 +61,7 @@ public sealed partial class ChangeDossierStore
             {
                 RepositoryDeclaredPaths = repositoryPaths,
                 RetainedRepositoryIds = retained.Select(item => item.RepositoryId).Distinct(StringComparer.Ordinal).ToArray(),
+                RepositoryGraphBaselines = graphBaselines,
             };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
@@ -51,4 +72,7 @@ public sealed partial class ChangeDossierStore
 
     private static CisDocumentationChangeScope Unavailable(string error)
         => new(false, null, new Dictionary<string, string>(StringComparer.Ordinal), [], null, error);
+
+    [GeneratedRegex(@"\Asha256:[a-f0-9]{64}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex GraphBasisId();
 }

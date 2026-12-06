@@ -162,13 +162,31 @@ internal sealed class ProjectionReferenceProvider : TypeReferenceProvider
 internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
 {
     private static readonly Regex Stable = new("(?<![A-Za-z0-9_-])(?<key>(?:WF|STATE)-[A-Z0-9][A-Z0-9_-]*)(?![A-Za-z0-9_-])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Enum = new("\\benum\\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:State|Status))\\b", RegexOptions.Compiled);
+    private static readonly Regex Enum = new(@"\benum\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:State|Status))\s*(?::\s*[A-Za-z_][A-Za-z0-9_.]*\s*)?\{(?<body>[^}]+)\}",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Comments = new(@"/\*[\s\S]*?\*/|//[^\r\n]*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Identifier = new(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     public override string Kind => "workflow-state-dictionary";
     public override string Description => "Workflow and lifecycle state identities.";
     public override IReadOnlyList<CisReferenceObservation> Discover(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
-        => Match(source,
-            (Stable, m => (m.Groups["key"].Value, m.Groups["key"].Value, Aliases(m.Groups["key"].Value))),
-            (Enum, m => (m.Groups["name"].Value, m.Groups["name"].Value, Aliases(m.Groups["name"].Value))));
+    {
+        var observations = Match(source,
+            (Stable, match => (match.Groups["key"].Value, match.Groups["key"].Value, Aliases(match.Groups["key"].Value)))).ToList();
+        foreach (Match declaration in Enum.Matches(source.Content))
+        {
+            var workflow = declaration.Groups["name"].Value;
+            var members = Comments.Replace(declaration.Groups["body"].Value, "").Split(',')
+                .Select(member => member.Split('=', 2)[0].Trim()).Where(member => Identifier.IsMatch(member)).Distinct(StringComparer.Ordinal);
+            var line = 1 + source.Content.AsSpan(0, declaration.Index).Count('\n');
+            foreach (var state in members)
+            {
+                var identity = workflow + "." + state;
+                observations.Add(new(Kind, identity, workflow, source.RelativePath, line, Aliases(identity),
+                    new Dictionary<string, string>(StringComparer.Ordinal) { ["workflow"] = workflow, ["state"] = state }));
+            }
+        }
+        return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 }
 
 internal sealed class StableLiteralReferenceProvider : BuiltInReferenceProvider

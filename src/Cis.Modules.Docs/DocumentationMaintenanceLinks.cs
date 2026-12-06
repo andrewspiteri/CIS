@@ -69,6 +69,16 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
+    private static bool LinksToSource(CisRepositoryContext context, string documentPath, string document, HashSet<string> sourcePaths)
+    {
+        var absoluteDocument = SafePath(context, documentPath);
+        return LocalLinkCandidates(document).Any(target => !target.StartsWith("//", StringComparison.Ordinal)
+            && !ExternalScheme().IsMatch(target)
+            && ResolveLinkPath(context, absoluteDocument, target.Split('?', '#')[0]) is { } targetPath
+            && CisPathSafety.IsUnderRoot(context.RepositoryPath, targetPath)
+            && sourcePaths.Contains(Relative(context, targetPath)));
+    }
+
     private static IEnumerable<string> LocalLinkCandidates(string document)
     {
         var prose = InlineCode().Replace(MarkdownProse(document), "");

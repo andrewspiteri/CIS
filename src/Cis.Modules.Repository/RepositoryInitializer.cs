@@ -154,6 +154,14 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
         var report = apply && !request.MinimalImport
             ? _documentationMaintenance.PrepareInitializedRepository(result.RepositoryPath)
             : _documentationMaintenance.Check(result.RepositoryPath);
+        if (!request.MinimalImport && !report.DocumentationReady)
+        {
+            result = result with
+            {
+                Warnings = [.. result.Warnings,
+                    "From the repository root, preview documentation recovery with `cis docs refresh --dry-run` and apply the reviewed plan with `cis docs refresh --yes --plan-hash <hash>`."],
+            };
+        }
         return result with { DocumentationMaintenance = report };
     }
 

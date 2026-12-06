@@ -1,3 +1,5 @@
+using Cis.Abstractions;
+
 namespace Cis.Modules.Repository.Tests;
 
 public sealed class RepositoryInitializerTests
@@ -24,6 +26,26 @@ public sealed class RepositoryInitializerTests
         var exitCode = application.Invoke(["repo", "doctor", "--help"]);
 
         Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void RetryAfterFailedDocumentationPreparationProvidesTheRecoveryCommands()
+    {
+        using var workspace = TemporaryRepository.Create();
+        var maintenance = new FailedDocumentationMaintenance();
+        var initializer = new RepositoryInitializer(documentationMaintenance: maintenance);
+        var request = new RepositoryInitRequest(workspace.Path, "docs", DryRun: false, Confirmed: true, Examples: "off");
+
+        var initial = initializer.Initialize(request);
+        Assert.True(initial.Applied);
+        Assert.Equal("failed", initial.DocumentationMaintenance?.Operation);
+
+        var retry = initializer.Initialize(request);
+        Assert.Equal("unchanged", retry.Status);
+        Assert.Equal("checked", retry.DocumentationMaintenance?.Operation);
+        Assert.Equal(1, maintenance.Preparations);
+        Assert.Contains(retry.Warnings, warning => warning.Contains("cis docs refresh --dry-run", StringComparison.Ordinal)
+            && warning.Contains("cis docs refresh --yes --plan-hash <hash>", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -3346,6 +3368,23 @@ public sealed class RepositoryInitializerTests
                 Directory.Delete(fullPath, recursive: true);
             }
         }
+    }
+
+    private sealed class FailedDocumentationMaintenance : ICisDocumentationMaintenance
+    {
+        public int Preparations { get; private set; }
+
+        public CisDocumentationMaintenanceReport Check(string repositoryPath, string? baseRevision = null, string? changeId = null)
+            => new("check", "checked", "repository", true, false, 5, null, [], [], [], []);
+
+        public CisDocumentationMaintenanceReport PrepareInitializedRepository(string repositoryPath)
+        {
+            Preparations++;
+            return Check(repositoryPath) with { Mode = "apply", Operation = "failed" };
+        }
+
+        public CisDocumentationMaintenanceReport CheckWorkspace(string workspacePath, string? changeId = null,
+            IReadOnlyList<string>? repositoryIds = null) => throw new NotSupportedException();
     }
 
     private sealed class FixedOllamaProbe(OllamaProbeResult result) : IOllamaProbe

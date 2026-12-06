@@ -98,16 +98,11 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
         SourceEvidenceState state;
         try
         {
-            if (!TryPrepareCatalog(context, diagnostics, out var catalog))
-                return RegistrationError(diagnostics, context);
             state = BuildOne(context, entry, diagnostics, validatedWrapper);
             if (diagnostics.Any(item => item.StartsWith("ERROR:", StringComparison.Ordinal)))
                 return RegistrationError(diagnostics, context);
-            if (catalog is not null)
-            {
-                WriteAtomic(context.CatalogPath, catalog);
-                catalogUpdated = true;
-            }
+            if (!EnsureCatalog(context, diagnostics, out catalogUpdated))
+                return RegistrationError(diagnostics, context);
             WriteRegistry(context, entries);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -201,7 +196,7 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
         if (index < 0) diagnostics.Add($"ERROR: Source evidence '{sourceId}' is not registered.");
         if (diagnostics.Count > 0) return new SourceEvidenceResult("invalid", context.RepositoryPath,
             Relative(context, RegistryPath(context)), [], diagnostics, false);
-        var current = InspectOne(context, entries[index], diagnostics);
+        var current = InspectOne(context, entries[index], diagnostics, validateWrapper: true);
         if (current.DetectedDigest is null) return new SourceEvidenceResult("invalid", context.RepositoryPath,
             Relative(context, RegistryPath(context)), [current], diagnostics, false);
         if (!yes) return new SourceEvidenceResult("confirmation-required", context.RepositoryPath,
@@ -214,9 +209,20 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
             RegisteredAtUtc = UtcNow(),
             Rationale = reason.Trim(),
         };
-        if (!EnsureCatalog(context, diagnostics))
-            return new SourceEvidenceResult("collision", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
-        WriteRegistry(context, entries);
+        var catalogUpdated = false;
+        try
+        {
+            if (!EnsureCatalog(context, diagnostics, out catalogUpdated))
+                return new SourceEvidenceResult("collision", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
+            WriteRegistry(context, entries);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            diagnostics.Add($"ERROR: Could not accept source evidence {sourceId}: {exception.Message}");
+            if (catalogUpdated)
+                diagnostics.Add($"WARNING: The documentation catalog was updated at {Relative(context, context.CatalogPath)}.");
+            return new SourceEvidenceResult("invalid", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
+        }
         var accepted = current with { RegisteredDigest = current.DetectedDigest, Status = "current", MaterialToBrd = false };
         return new SourceEvidenceResult("accepted", context.RepositoryPath, Relative(context, RegistryPath(context)),
             [accepted], diagnostics, true);
@@ -327,7 +333,8 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
             material && currentDigest != entry.RegisteredDigest, Relative(context, projectionDirectory), limitations);
     }
 
-    private SourceEvidenceState InspectOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics)
+    private SourceEvidenceState InspectOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics,
+        bool validateWrapper = false)
     {
         string detected;
         if (entry.Format == "repository")
@@ -350,7 +357,17 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
                 diagnostics.Add($"ERROR: Registered source is missing or unsafe: {entry.Id} {entry.SourcePath}");
                 return State(entry, null, "missing", true, null, diagnostics);
             }
-            detected = ShaFile(source);
+            try
+            {
+                detected = validateWrapper && entry.Format == "html-wrapper"
+                    ? SuppliedHtmlDocumentReader.ReadWithDigest(source).Digest
+                    : ShaFile(source);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                diagnostics.Add($"ERROR: Could not inspect {entry.Id}: {exception.Message}");
+                return State(entry, null, "invalid", true, null, diagnostics);
+            }
         }
         var projection = ProjectionDirectory(context, entry.Id);
         if (!IsSafeProjection(context, projection))
@@ -788,16 +805,9 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
         WriteAtomic(RegistryPath(context), builder.ToString());
     }
 
-    private bool EnsureCatalog(CisRepositoryContext context, List<string> diagnostics)
+    private bool EnsureCatalog(CisRepositoryContext context, List<string> diagnostics, out bool updated)
     {
-        if (!TryPrepareCatalog(context, diagnostics, out var catalog)) return false;
-        if (catalog is not null) WriteAtomic(context.CatalogPath, catalog);
-        return true;
-    }
-
-    private bool TryPrepareCatalog(CisRepositoryContext context, List<string> diagnostics, out string? catalog)
-    {
-        catalog = null;
+        updated = false;
         if (!File.Exists(context.CatalogPath))
         {
             diagnostics.Add("ERROR: Documentation catalog is missing: " + Relative(context, context.CatalogPath));
@@ -814,7 +824,10 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
             return false;
         }
         if (!string.Equals(merge.Content, current, StringComparison.Ordinal))
-            catalog = merge.Content;
+        {
+            WriteAtomic(context.CatalogPath, merge.Content, expectedContent: current);
+            updated = true;
+        }
         return true;
     }
 
@@ -865,10 +878,17 @@ public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidence
     private string UtcNow() => _clock().ToUniversalTime().ToString("O");
     private static string? TryRepository(string path) { try { return Path.GetFullPath(path); } catch { return null; } }
     private static void WriteJson<T>(string path, T value) => WriteAtomic(path, JsonSerializer.Serialize(value, JsonOptions));
-    private static void WriteAtomic(string path, string content)
+    private static void WriteAtomic(string path, string content, string? expectedContent = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temporary, content.Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false)); File.Move(temporary, path, true);
+        try
+        {
+            File.WriteAllText(temporary, content.Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
+            if (expectedContent is not null && !string.Equals(File.ReadAllText(path), expectedContent, StringComparison.Ordinal))
+                throw new IOException("The documentation catalog changed during publication. Retry against the current catalog.");
+            File.Move(temporary, path, true);
+        }
+        finally { File.Delete(temporary); }
     }
     private sealed record Projection(string Markdown, IReadOnlyList<SourceEvidenceAnchor> Anchors,
         IReadOnlyList<string>? Limitations = null, ConceptualProjection? ConceptualModel = null);

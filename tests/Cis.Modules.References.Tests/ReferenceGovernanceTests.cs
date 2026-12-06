@@ -78,7 +78,7 @@ public sealed class ReferenceGovernanceTests
             const string descriptions = "State-changing state-dictionary state-machine-segment state-store state-transition state-write";
             const string identities = "WF-ORDER STATE-ORDER-OPEN";
             public enum OrderStatus { Open, Closed }
-            """, ["OrderStatus", "STATE-ORDER-OPEN", "WF-ORDER"]
+            """, ["OrderStatus.Closed", "OrderStatus.Open", "STATE-ORDER-OPEN", "WF-ORDER"]
         },
         {
             "screen-route-map", "web/links.js", """
@@ -456,6 +456,53 @@ public sealed class ReferenceGovernanceTests
     }
 
     [Fact]
+    public void ChangedFamilies_VerifiesExportBasisAgainstTheCommittedBlobWhenAnEditIsRestored()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string optionsPath = "db/migration-options.yml";
+        const string afterOptions = "z/after-options.txt";
+        const string options = "target: stock";
+        repository.Replace(optionsPath, options);
+        repository.Replace(afterOptions, "");
+        repository.Replace(".cis/schema-targets.json", """
+            {"schemaVersion":1,"targets":[{"id":"sample","sources":[
+                {"path":"db/schema.schema-export.json","format":"export"}
+            ]}]}
+            """);
+        repository.Replace("db/schema.schema-export.json", JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, target = "sample", generator = "fixture",
+            sourceDigests = new Dictionary<string, string> { [optionsPath] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(options))) },
+            sql = "CREATE TABLE stock.item (id int);",
+        }));
+        repository.Commit("export and basis");
+
+        using var services = ReferenceServices();
+        var restored = false;
+        var observer = new RecordingReferenceProvider("test-source-probe", path =>
+        {
+            // ReadSources visits files in path order, with this marker following the edit.
+            if (path == afterOptions && !restored)
+            {
+                repository.Replace(optionsPath, options);
+                restored = true;
+            }
+            return path == optionsPath;
+        });
+        var service = new ReferenceGovernanceService(services.GetRequiredService<ICisRepositoryContextResolver>(),
+            services.GetServices<ICisReferenceProvider>().Where(item => item.Kind is "erd" or "data-dictionary").Append(observer),
+            schema: services.GetRequiredService<ICisSchemaReferenceProvider>());
+
+        repository.Replace(optionsPath, "target: transient");
+        var affected = service.ChangedFamilies(repository.Path, "HEAD");
+
+        Assert.True(restored);
+        Assert.Equal(options, File.ReadAllText(Path.Combine(repository.Path, optionsPath)));
+        Assert.Contains("erd", affected!);
+        Assert.Contains("data-dictionary", affected!);
+    }
+
+    [Fact]
     public void Initialize_PreservesCaseSensitiveFieldsAndSeparatesSyntheticTableRows()
     {
         using var repository = ReferenceRepository.CreateEmpty();
@@ -473,6 +520,17 @@ public sealed class ReferenceGovernanceTests
         Assert.Contains("| column:column%3A%2528table%2529 | integer |", text, StringComparison.Ordinal);
         var family = Assert.Single(services.GetRequiredService<ReferenceGovernanceService>().Discover(repository.Path).Families,
             item => item.Kind == "data-dictionary");
+        var table = Assert.Single(family.Observations, item => item.Properties?.GetValueOrDefault("factKind") == "table");
+        Assert.EndsWith("/standalone/public/demo", table.Identity, StringComparison.Ordinal);
+        var identities = new[]
+        {
+            table.Identity,
+            table.Identity + "/column/%49%44",
+            table.Identity + "/column/%28table%29",
+            table.Identity + "/column/column%3A%2528table%2529",
+            table.Identity + "/column/id",
+        };
+        Assert.Equal(identities.Order(StringComparer.Ordinal), family.Observations.Select(item => item.Identity).Order(StringComparer.Ordinal));
         Assert.All(family.Observations, item => Assert.True(item.CanonicalDeclared, item.Identity));
     }
 
@@ -783,13 +841,13 @@ public sealed class ReferenceGovernanceTests
         Assert.All(removed.Families, family => Assert.Equal("after!", Assert.Single(family.Observations).Identity));
     }
 
-    private sealed class RecordingReferenceProvider(string kind) : ICisReferenceProvider
+    private sealed class RecordingReferenceProvider(string kind, Func<string, bool>? sourceFilter = null) : ICisReferenceProvider
     {
         public string Kind => kind;
         public string CanonicalFileName => kind + ".md";
         public string Description => "Record source snapshots for reference discovery tests.";
         public List<CisReferenceSourceFile> Sources { get; } = [];
-        public bool Supports(string path) => path.EndsWith(".ts", StringComparison.Ordinal);
+        public bool Supports(string path) => sourceFilter?.Invoke(path) ?? path.EndsWith(".ts", StringComparison.Ordinal);
         public IReadOnlyList<CisReferenceObservation> Discover(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
         {
             Sources.Add(source);

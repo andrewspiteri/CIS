@@ -93,7 +93,8 @@ public sealed partial class DeliveryWorkflowTests
         Assert.Equal(4_000, control.Task!.ConsumedMilliseconds); Assert.Equal(control.Task.ConsumedMilliseconds, control.Change.ConsumedMilliseconds);
         Assert.Equal(0, control.Task.ReservedMilliseconds); Assert.Equal(1, control.Task.UsedAttempts); Assert.Empty(control.Corrections);
         Assert.All(control.Executions, execution => Assert.Equal("WORK-001", execution.OwnerTaskId));
-        var completion = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new EngineeringAssessmentService(), new ClosingGraph(), [new ClosingAlignment()], plans);
+        var completion = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new EngineeringAssessmentService(), new ClosingGraph(),
+            [new ClosingAlignment()], plans, new DocumentationReadinessFixture { Ready = true });
         var prepared = completion.Assess(work, true);
         Assert.Equal(2, prepared.Count); Assert.All(prepared, context => Assert.Empty(context.Errors));
         foreach (var (context, repository) in prepared.Zip(repositories))

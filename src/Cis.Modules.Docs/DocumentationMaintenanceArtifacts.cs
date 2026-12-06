@@ -20,7 +20,7 @@ internal sealed partial class DocumentationMaintenanceService
         string path, string? before, bool selected, bool required, List<DocumentationCatalogEntry> entries)
     {
         var title = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(family.Kind.Replace('-', ' '));
-        var body = RenderFacts(context.RepositoryId, family);
+        var body = RenderFacts(context.RepositoryId, family, previous: before);
         string after;
         if (before is null)
         {
@@ -36,6 +36,7 @@ internal sealed partial class DocumentationMaintenanceService
                     "Reconcile the edit and restore the managed block before applying changes.", required);
                 return "review-required";
             }
+            plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
             after = before[..start] + MatchNewline(before, Marked(body)) + before[end..];
         }
         else if (AdoptionMarker().Matches(before) is { Count: 1 } markers)
@@ -67,7 +68,8 @@ internal sealed partial class DocumentationMaintenanceService
         return "stale";
     }
 
-    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, bool includeRepository = false)
+    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, bool includeRepository = false,
+        string? previous = null)
     {
         var heading = family.Kind == "conceptual-model" ? "Supplied conceptual relationships" : "Observed implementation";
         var result = new StringBuilder($"\n\n## {heading}\n\n");
@@ -109,9 +111,13 @@ internal sealed partial class DocumentationMaintenanceService
                         .Distinct(StringComparer.Ordinal))]));
             }
         }
+        else if (family.Kind is "event-dictionary" or "workflow-state-dictionary")
+        {
+            RenderLifecycleRows(result, family.Kind, facts, previous, Qualified);
+        }
         else if (family.Kind == "package-catalogue")
         {
-            string[] headers = ["Package", "Component", "Version declaration", "Dependency class", "Status", "Evidence"];
+            string[] headers = ["Package", "Component", "Purpose", "Version policy", "Dependency class", "Status", "Evidence"];
             TableHeader(result, includeRepository ? headers.Append("Repository").ToArray() : headers);
             foreach (var group in facts.GroupBy(fact => fact.Identity, StringComparer.Ordinal))
             {
@@ -121,7 +127,7 @@ internal sealed partial class DocumentationMaintenanceService
                 var versions = group.Select(item => Property(item, "version")).Where(item => item.Length > 0).Distinct(StringComparer.Ordinal);
                 var dependencyTypes = group.Select(item => Property(item, "dependencyClass")).Distinct(StringComparer.Ordinal);
                 var version = string.Join(", ", versions);
-                TableRow(result, Qualified([fact.DisplayName, component,
+                TableRow(result, Qualified([fact.DisplayName, component, "Declared package dependency",
                     version.Length > 0 ? version : "See dependency manifest",
                     string.Join(", ", dependencyTypes), "Draft", fact.SourcePath]));
             }

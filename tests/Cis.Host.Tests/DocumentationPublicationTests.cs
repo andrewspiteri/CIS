@@ -2,6 +2,7 @@ using System.Text.Json;
 using Cis.Abstractions;
 using Cis.Host;
 using Cis.Modules.Docs;
+using Cis.Modules.Graph;
 using Cis.Modules.References;
 using Cis.Modules.Repository;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,6 +105,43 @@ public sealed partial class CisHostBuilderTests
         Assert.True(retry.ExitCode == 0, retry.StandardOutput + retry.StandardError);
     }
 
+    [Fact]
+    public void DocumentationPublicationPreservesGovernedEventAndWorkflowIdentities()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        fixture.Write("src/Lifecycle.cs", "public record InvoiceIssuedEvent; public enum InvoiceStatus { Pending, Approved }");
+        fixture.Write("docs/references/event-dictionary.md", Reference("event-dictionary", """
+            | Event ID | Event name | Event type | Producer | Consumers | Triggering command | Payload summary | Ordering / idempotency | Sensitivity | Status | Evidence |
+            | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+            | EVT-GOVERNED-INVOICE | InvoiceIssuedEvent | domain | billing | ledger | issue invoice | Invoice number | unknown | internal | Draft | src/Lifecycle.cs |
+            """));
+        fixture.Write("docs/references/workflow-state-dictionary.md", Reference("workflow-state-dictionary", """
+            | Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status |
+            | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+            | WF-GOVERNED-INVOICE | InvoiceStatus | Pending | Waiting for approval | Approved | unknown | unknown | no | unknown | Draft |
+            """));
+
+        var result = fixture.ApplyPreview();
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        var events = ManagedBody("event-dictionary");
+        Assert.Contains("| EVT-GOVERNED-INVOICE | InvoiceIssuedEvent | domain | billing | ledger | issue invoice | Invoice number |",
+            events, StringComparison.Ordinal);
+        var workflow = ManagedBody("workflow-state-dictionary");
+        Assert.Contains("| WF-GOVERNED-INVOICE | InvoiceStatus | Pending | Waiting for approval | Approved |", workflow, StringComparison.Ordinal);
+        Assert.Contains("| WF-GOVERNED-INVOICE | InvoiceStatus | Approved |", workflow, StringComparison.Ordinal);
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+        Assert.DoesNotContain("CIS-REF-CANON-001", fixture.ReferenceDoctor().StandardOutput, StringComparison.Ordinal);
+
+        string ManagedBody(string name)
+        {
+            var content = fixture.Read($"docs/references/{name}.md");
+            return content[content.IndexOf("## Observed implementation", StringComparison.Ordinal)..];
+        }
+
+        static string Reference(string name, string table) =>
+            $"---\ntitle: Reference\ntype: reference\nstatus: Draft\ncis:\n  stable_id: example:reference:{name}\n---\n\n# Reference\n\n{table}\n\n<!-- cis:documentation-maintenance:adopt -->\n";
+    }
+
     private static string Guide(string id) =>
         $"---\ntitle: Guide\ntype: manual\nstatus: Active\ncis:\n  stable_id: {id}\n---\n\n# Guide\n";
 
@@ -113,7 +151,7 @@ public sealed partial class CisHostBuilderTests
         private readonly CaptureProbeModule _capture = new();
         private readonly CisApplication _application;
 
-        public DocumentationPublicationFixture(PublicationProbe? graph = null)
+        public DocumentationPublicationFixture(PublicationProbe? graph = null, bool buildGraph = false)
         {
             Write(".cis/repository.yml", "schema_version: 1\nrepository:\n  id: example\ndocumentation_root: docs\n");
             Write("docs/catalog.yml", "schema_version: 1\nrepository: example\ndocuments: []\n");
@@ -123,11 +161,15 @@ public sealed partial class CisHostBuilderTests
                 .AddModule(new ReferencesModule())
                 .AddModule(new DocsModule());
             if (graph is not null) builder.AddModule(graph);
+            if (buildGraph) builder.AddModule(new GraphModule());
             _application = builder.AddModule(_capture).Build();
         }
 
         public CisCommandCapture Run(params string[] args) =>
             _capture.Dispatcher!.Capture(["docs", "refresh", "--repo", _root, .. args, "--format", "json"]);
+
+        public CisCommandCapture ReferenceDoctor() =>
+            _capture.Dispatcher!.Capture(["references", "doctor", "--repo", _root, "--format", "json"]);
 
         public CisCommandCapture ApplyPreview()
         {

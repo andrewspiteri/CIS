@@ -149,7 +149,8 @@ internal static class PostgreSqlEmbeddedSource
         }
         catch (InvalidDataException)
         {
-            return commandContext && PostgreSqlTokens.ContainsSchemaDeclaration(value);
+            return PostgreSqlTokens.BeginsWithSchemaDeclaration(value)
+                || commandContext && PostgreSqlTokens.ContainsSchemaDeclaration(value);
         }
         return false;
     }

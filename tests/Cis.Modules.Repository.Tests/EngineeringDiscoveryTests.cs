@@ -100,6 +100,7 @@ public sealed class EngineeringDiscoveryTests
 
     [Theory]
     [InlineData("xunit.v3", "xunit")]
+    [InlineData("xunit.v3.mtp-off", "xunit")]
     [InlineData("NUnit", "nunit")]
     [InlineData("MSTest.TestFramework", "mstest")]
     [InlineData("TUnit", "tunit")]

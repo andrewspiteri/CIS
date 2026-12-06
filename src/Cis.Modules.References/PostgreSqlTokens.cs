@@ -82,6 +82,7 @@ internal static partial class PostgreSqlTokens
 
     public static int SchemaObjectIndex(IReadOnlyList<PostgreSqlToken> tokens, int command)
     {
+        if (command >= tokens.Count) return -1;
         var kind = command + 1;
         if (tokens[command].Is("create"))
         {
@@ -99,13 +100,23 @@ internal static partial class PostgreSqlTokens
         => token.Is("unique") || token.Is("unlogged") || token.Is("temporary") || token.Is("temp")
            || token.Is("local") || token.Is("global") || token.Is("foreign");
 
+    public static bool BeginsWithSchemaDeclaration(string sql)
+    {
+        try { return SchemaObjectIndex(Read(sql, 1, schemaPrefixOnly: true), 0) >= 0; }
+        catch (InvalidDataException) { return false; }
+    }
+
     public static IReadOnlyList<PostgreSqlToken> Read(string sql, int firstLine)
+        => Read(sql, firstLine, schemaPrefixOnly: false);
+
+    private static IReadOnlyList<PostgreSqlToken> Read(string sql, int firstLine, bool schemaPrefixOnly)
     {
         var tokens = new List<PostgreSqlToken>();
         var line = firstLine;
         var index = 0;
         while (index < sql.Length)
         {
+            if (schemaPrefixOnly && tokens.Count >= 2 && (!tokens[0].Is("create") || !IsSchemaModifier(tokens[^1]))) break;
             var c = sql[index];
             var startLine = line;
             if (char.IsWhiteSpace(c))

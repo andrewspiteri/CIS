@@ -73,12 +73,16 @@ public sealed partial class SourceEvidenceProjectionService
         var relationIndex = FindColumn(header, "Relationship");
         var targetIndex = FindColumn(header, "Target");
         var cardinalityIndex = FindColumn(header, "Cardinality");
-        var supportedColumns = rows[0].Header && rows.Count > 1 && entityIndex >= 0 && relationIndex >= 0 && targetIndex >= 0;
+        var additionalHeader = rows.Skip(1).Any(row => row.Header);
+        var supportedColumns = rows[0].Header && !additionalHeader && rows.Count > 1
+            && entityIndex >= 0 && relationIndex >= 0 && targetIndex >= 0;
         if (table.Conceptual)
         {
             conceptualModel.HasDeclarations = true;
             if (table.UnsupportedLayout)
                 AddConceptualIssue(limitations, conceptualModel, tableAnchor, "The conceptual table has an unsupported layout.");
+            else if (rows[0].Header && additionalHeader)
+                AddConceptualIssue(limitations, conceptualModel, tableAnchor, "The conceptual table has more than one header row.");
             else if (!supportedColumns)
                 AddConceptualIssue(limitations, conceptualModel, tableAnchor, "The conceptual table has no supported entity, relationship and target rows.");
             output.AppendLine("> Draft conceptual source evidence. Review the source and its precedence before adoption.").AppendLine();

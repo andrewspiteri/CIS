@@ -9,6 +9,8 @@ internal sealed partial class DocumentationMaintenanceService
     private const string RecoveryRoot = ".cis/local/documentation-maintenance";
     private const string Pending = RecoveryRoot + "/pending";
     private const string PendingGraph = RecoveryRoot + "/graph-pending.json";
+    private const string StagedSuffix = ".new";
+    private const string RollbackSuffix = ".rollback";
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
     private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash);
@@ -39,7 +41,7 @@ internal sealed partial class DocumentationMaintenanceService
 
         if (verified.Writes.Count == 0)
         {
-            var retry = FinishGraphPublication(verified, []);
+            var retry = FinishGraphPublication(verified);
             if (retry.Ready) PersistReusableAssessments(retry);
             return retry.Report("unchanged", retry.Ready ? 0 : 5) with { PlanHash = plan.Hash };
         }
@@ -77,7 +79,9 @@ internal sealed partial class DocumentationMaintenanceService
                 item.Write.Path,
                 Original = item.Original is null ? null : $"{index}.original",
                 Displaced = Relative(item.Write.Context, item.Displaced),
-                RollbackDisplaced = Relative(item.Write.Context, item.Displaced + ".rollback"),
+                Staged = Relative(item.Write.Context, item.Displaced + StagedSuffix),
+                RollbackDisplaced = Relative(item.Write.Context, item.Displaced + RollbackSuffix),
+                RollbackStaged = Relative(item.Write.Context, item.Displaced + RollbackSuffix + StagedSuffix),
                 ProposedDigest = Digest(item.Write.After),
             }), ResolutionJson));
             for (var index = 0; index < originals.Count; index++)
@@ -97,7 +101,7 @@ internal sealed partial class DocumentationMaintenanceService
             }
 
             // Other processes still see the recovery marker while the final canonical state is inspected.
-            final = new Plan(plan.Request) { AppliedScopeOutputs = verified.Writes };
+            final = new Plan(plan.Request);
             Inspect(final);
             final.Diagnostics.RemoveAll(item => item.Artifact == Pending && item.Code == "CIS-DOC-MAINT-010");
             if (final.Invalid || final.MalformedResolutionPaths.Except(verified.MalformedResolutionPaths).Any()
@@ -124,7 +128,7 @@ internal sealed partial class DocumentationMaintenanceService
                 applied.Where(item => pendingRestore.Contains(PublicationIdentity(item.Write))).Select(item => item.Write.Describe()).ToArray());
         }
 
-        final = FinishGraphPublication(final, verified.Writes);
+        final = FinishGraphPublication(final);
         if (final.Ready) PersistReusableAssessments(final);
         var finalReport = final.Report("applied", final.Ready ? 0 : 5, applied.Select(item => item.Write.Describe()).ToArray());
         return finalReport with { PlanHash = plan.Hash, PlannedFiles = verified.Writes.Select(item => item.Describe()).ToArray() };
@@ -144,8 +148,8 @@ internal sealed partial class DocumentationMaintenanceService
                 {
                     var proposed = Encoding.UTF8.GetBytes(item.Write.After);
                     // The claim-and-compare also protects an editor racing with restoration.
-                    ReplaceIfCurrent(path, proposed, original, item.Displaced + ".rollback");
-                    File.Delete(item.Displaced + ".rollback");
+                    ReplaceIfCurrent(path, proposed, original, item.Displaced + RollbackSuffix);
+                    File.Delete(item.Displaced + RollbackSuffix);
                 }
                 File.Delete(item.Displaced);
             }
@@ -155,7 +159,8 @@ internal sealed partial class DocumentationMaintenanceService
             }
         }
         foreach (var item in originals)
-            if (File.Exists(item.Displaced) || File.Exists(item.Displaced + ".rollback"))
+            if (File.Exists(item.Displaced) || File.Exists(item.Displaced + RollbackSuffix)
+                || File.Exists(item.Displaced + StagedSuffix) || File.Exists(item.Displaced + RollbackSuffix + StagedSuffix))
                 pendingRestore.Add(PublicationIdentity(item.Write));
         return pendingRestore;
     }
@@ -185,7 +190,8 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static void InspectGraphPublication(Plan plan, CisRepositoryContext authority)
     {
-        if (Read(authority, PendingGraph) is not { } pending) return;
+        // The canonical journal owns recovery until the file set is settled.
+        if (Interrupted(authority) || Read(authority, PendingGraph) is not { } pending) return;
         plan.Basis.Add("graph-publication:" + Digest(pending));
         Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
             "The graph refresh for a settled documentation publication is pending.",
@@ -216,7 +222,7 @@ internal sealed partial class DocumentationMaintenanceService
         return publication;
     }
 
-    private Plan FinishGraphPublication(Plan final, IReadOnlyList<Write> appliedScopeOutputs)
+    private Plan FinishGraphPublication(Plan final)
     {
         var authority = final.Authority!;
         var marker = SafePath(authority, PendingGraph);
@@ -243,7 +249,7 @@ internal sealed partial class DocumentationMaintenanceService
         // Reinspection can fail after commit. Keep the retry marker and keep reporting applied files.
         try
         {
-            var reinspected = new Plan(final.Request with { ResolutionsPath = null }) { AppliedScopeOutputs = appliedScopeOutputs };
+            var reinspected = new Plan(final.Request with { ResolutionsPath = null });
             Inspect(reinspected);
             if (reinspected.Invalid || reinspected.MalformedResolutionPaths.Except(final.MalformedResolutionPaths).Any())
                 throw new InvalidDataException("The settled publication could not be verified against the refreshed graph.");
@@ -284,7 +290,7 @@ internal sealed partial class DocumentationMaintenanceService
     private static void ReplaceIfCurrent(string path, byte[]? expected, byte[]? replacement, string displaced)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var staged = displaced + ".new";
+        var staged = displaced + StagedSuffix;
         var claimed = false;
         var ownsStaged = false;
         try
@@ -354,7 +360,7 @@ internal sealed partial class DocumentationMaintenanceService
             var priorContributors = participants.Where(member => HasProjectionContributor(previousBody, member.Id))
                 .Select(member => member.Id).ToHashSet(StringComparer.Ordinal);
             var missing = participants.Any(member => !workingBases.ContainsKey(member.Id)
-                && (plan.Comprehensive || previousBody is null || priorContributors.Contains(member.Id)
+                && (plan.Comprehensive || plan.WorkspaceMembershipChanged || previousBody is null || priorContributors.Contains(member.Id)
                     || plan.Request.RepositoryIds?.Contains(member.Id, StringComparer.Ordinal) == true));
             var required = plan.Comprehensive || plan.WorkspaceMembershipChanged
                 || group.Any(item => plan.SelectedFamilies.GetValueOrDefault(item.RepositoryId)?.Contains(kind) == true)
@@ -374,7 +380,14 @@ internal sealed partial class DocumentationMaintenanceService
                 body.Append("Source basis for ").Append(Cell(item.RepositoryId)).Append(": ")
                     .Append(revision is null ? "effective working tree (provisional for publication)" : "Git revision " + revision)
                     .Append(".\n\n");
-                body.Append(RenderFacts(item.RepositoryId, item.Family, includeRepository: true));
+                string? previous = null;
+                if (kind is "event-dictionary" or "workflow-state-dictionary" && basis.Context is { } contributor)
+                {
+                    var artifact = Path.IsPathRooted(item.Family.CanonicalPath)
+                        ? Relative(contributor, item.Family.CanonicalPath) : item.Family.CanonicalPath;
+                    previous = Read(contributor, artifact);
+                }
+                body.Append(RenderFacts(item.RepositoryId, item.Family, includeRepository: true, previous: previous));
                 if (required && plan.Request.Publication && !HasCommittedReference(basis, item.Family, revision))
                     Add(plan, item.RepositoryId, "CIS-DOC-MAINT-002", path,
                         "A selected participant source or reference has no verified committed basis.",

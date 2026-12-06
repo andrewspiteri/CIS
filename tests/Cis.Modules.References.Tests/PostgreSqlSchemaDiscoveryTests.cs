@@ -218,6 +218,23 @@ public sealed class PostgreSqlSchemaDiscoveryTests
         Assert.Empty(result.Observations);
     }
 
+    [Theory]
+    [InlineData("CREATE TABLE records (id text DEFAULT 'unterminated);")]
+    [InlineData("CREATE /* inventory */ UNLOGGED TABLE records (id text DEFAULT 'unterminated);")]
+    public void MalformedUnboundEmbeddedDdlRequiresSchemaCoverage(string sql)
+    {
+        var result = Discover(new CisReferenceSourceFile("src/Store.cs", $"const string Ddl = \"{sql}\";"));
+
+        Assert.Equal("required", result.Applicability);
+        Assert.Equal("unsupported", result.Coverage);
+        Assert.Equal("src/Store.cs", Assert.Single(result.SourcePaths));
+        Assert.Contains(result.Findings, finding => finding.Code == "CIS-DOC-MAINT-001");
+
+        var prose = Discover(new CisReferenceSourceFile("src/Error.cs",
+            $"const string Guide = \"Example: {sql}\"; throw new Exception(\"{sql}\");"));
+        Assert.Equal("not-applicable", prose.Applicability);
+    }
+
     [Fact]
     public void IndexOnlyFilesArePartOfTheSchemaBasisAndAffectRelationshipFacts()
     {

@@ -123,6 +123,19 @@ public sealed partial class CisHostBuilderTests
             Assert.DoesNotContain("retired-dependency", File.ReadAllText(packagePath), StringComparison.Ordinal);
             Assert.Equal(current, File.ReadAllText(projection));
 
+            var workspacePath = Path.Combine(authority, ".cis/workspace.yml");
+            var registry = File.ReadAllText(workspacePath);
+            File.AppendAllText(workspacePath, "\n  - id: newly-owned\n    path: ../unavailable\n    documentation_root: docs\n"
+                + "    role: participant\n    participation: owned\n    relationship: none\n");
+            var newMember = Run("--change", "CIS-0001", "--check");
+            Assert.Equal(5, newMember.ExitCode);
+            using var newMemberReport = JsonDocument.Parse(newMember.StandardOutput);
+            Assert.Contains(newMemberReport.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
+                diagnostic.GetProperty("blocking").GetBoolean()
+                && diagnostic.GetProperty("code").GetString() == "CIS-DOC-MAINT-002"
+                && diagnostic.GetProperty("artifact").GetString() == "docs/references/workspace-observed-erd.md");
+            File.WriteAllText(workspacePath, registry);
+
             File.Delete(Path.Combine(owned, ".cis/repository.yml"));
             var unavailable = Run("--check");
             Assert.Equal(5, unavailable.ExitCode);

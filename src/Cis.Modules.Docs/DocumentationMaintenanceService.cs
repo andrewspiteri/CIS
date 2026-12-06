@@ -34,12 +34,12 @@ internal sealed partial class DocumentationMaintenanceService(
         public List<CisDocumentationMaintenanceDiagnostic> Diagnostics { get; } = [];
         public List<CisDocumentationMaintenanceObligation> Obligations { get; } = [];
         public List<Write> Writes { get; } = [];
-        public IReadOnlyList<Write> AppliedScopeOutputs { get; init; } = [];
         public HashSet<(string Repository, string Path)> VerifiedManagedOutputs { get; } = [];
         public HashSet<(string Repository, string Path)> MalformedResolutionPaths { get; } = [];
         public List<Action> ScopeChecks { get; } = [];
         public List<CisDocumentationLegacyDebt> LegacyDebt { get; } = [];
         public Dictionary<string, CisRepositoryContext> RepositoryContexts { get; } = new(StringComparer.Ordinal);
+        public IReadOnlyList<string> WorkspaceRoots { get; set; } = [];
         public List<string> Basis { get; } = [];
         public Dictionary<string, string> SelectedGitBases { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HashSet<string>> SelectedFamilies { get; } = new(StringComparer.Ordinal);
@@ -155,6 +155,7 @@ internal sealed partial class DocumentationMaintenanceService(
         }
 
         var participants = workspace?.Workspace?.DeliveryRepositories ?? [];
+        plan.WorkspaceRoots = workspace?.Workspace?.Repositories.Select(member => member.RepositoryPath).ToArray() ?? [];
         if (request.RepositoryIds?.Any(id => id != context.RepositoryId && participants.All(member => member.Id != id)) == true)
         {
             Invalid(plan, "The selected scope includes an unregistered owned repository.");
@@ -180,10 +181,10 @@ internal sealed partial class DocumentationMaintenanceService(
             var participant = repositories.Resolve(member.RepositoryPath);
             if (participant.Context is not { } owned || !participant.IsSuccess || owned.RepositoryId != member.Id)
             {
-                var requiredMember = (request.RepositoryIds is { Count: > 0 } ids && !request.Publication)
+                var requiredMember = plan.WorkspaceMembershipChanged || ((request.RepositoryIds is { Count: > 0 } ids && !request.Publication)
                     ? ids.Contains(member.Id, StringComparer.Ordinal)
                     : change is null || change.RetainedRepositoryIds.Contains(member.Id, StringComparer.Ordinal)
-                        || change.RepositoryBaselines.ContainsKey(member.Id);
+                        || change.RepositoryBaselines.ContainsKey(member.Id));
                 Add(plan, member.Id, "CIS-DOC-MAINT-002", "", "The registered owned repository is unavailable.",
                     "Restore the checkout and verify its registered repository identity.", requiredMember);
                 continue;
@@ -214,7 +215,9 @@ internal sealed partial class DocumentationMaintenanceService(
         plan.RepositoryContexts[context.RepositoryId] = context;
         var isAuthority = context == plan.Authority;
         var commit = revision is null ? null : ResolveCommit(context, revision);
-        var delta = commit is null ? null : ReadDelta(context, commit);
+        var authoredDelta = new Dictionary<string, string>(StringComparer.Ordinal);
+        var delta = commit is null ? null : ReadDelta(context, commit, authoredDelta);
+        var bases = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         if (revision is not null && delta is null)
         {
             if (plan.Request.Workspace && context != plan.Authority)
@@ -227,6 +230,7 @@ internal sealed partial class DocumentationMaintenanceService(
 
         if (commit is not null)
         {
+            bases[commit] = delta!.Keys.ToHashSet(StringComparer.Ordinal);
             plan.SelectedGitBases[context.RepositoryId] = commit;
             plan.Basis.Add($"base:{context.RepositoryId}:{commit}");
         }
@@ -235,14 +239,30 @@ internal sealed partial class DocumentationMaintenanceService(
         if (isAuthority && change?.BaseRevision is { } declaredRevision && revision != declaredRevision)
         {
             declaredCommit = ResolveCommit(context, declaredRevision);
-            var declaredDelta = declaredCommit is null ? null : ReadDelta(context, declaredCommit);
+            var authoredDeclaredDelta = new Dictionary<string, string>(StringComparer.Ordinal);
+            var declaredDelta = declaredCommit is null ? null : ReadDelta(context, declaredCommit, authoredDeclaredDelta);
             if (declaredDelta is null)
             {
                 Invalid(plan, $"The declared change baseline for {context.RepositoryId} cannot be compared.");
                 return;
             }
             plan.Basis.Add($"change-base:{context.RepositoryId}:{declaredCommit}");
-            foreach (var item in declaredDelta) delta![item.Key] = item.Value;
+            bases[declaredCommit!] = declaredDelta.Keys.ToHashSet(StringComparer.Ordinal);
+            foreach (var item in declaredDelta)
+                if (delta!.TryAdd(item.Key, item.Value)) authoredDelta[item.Key] = authoredDeclaredDelta[item.Key];
+        }
+
+        var graphBasis = revision is null ? change?.RepositoryGraphBaselines.GetValueOrDefault(context.RepositoryId) : null;
+        IReadOnlySet<string>? graphInputs = null;
+        if (graphBasis is not null)
+        {
+            var nested = plan.WorkspaceRoots.Where(path => CisPathSafety.IsUnderRoot(context.RepositoryPath, path)).ToArray();
+            var current = CisExecutionIdentity.CaptureInputs(context, includeDossiers: true, excludedRepositoryRoots: nested)
+                .ToDictionary(item => item.Path, item => item.Digest, StringComparer.Ordinal);
+            graphInputs = current.Keys.ToHashSet(StringComparer.Ordinal);
+            delta = ReadGraphDelta(graphBasis, current);
+            authoredDelta = delta;
+            plan.Basis.Add($"graph-base:{context.RepositoryId}:{graphBasis.BuildId}");
         }
 
         var declared = change?.RepositoryDeclaredPaths.GetValueOrDefault(context.RepositoryId)
@@ -317,21 +337,32 @@ internal sealed partial class DocumentationMaintenanceService(
         if (delta is not null)
         {
             plan.Basis.AddRange(delta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
-            if (declared.Count > 0) plan.ScopeChecks.Add(() => CheckDeclaredScope(plan, context, change!, declared, commit!, delta, catalog));
-            if (!plan.Invalid) InspectAuthoredResolutions(plan, context, change, commit!, declaredCommit ?? commit!, delta, catalog);
+            if (declared.Count > 0) plan.ScopeChecks.Add(() => CheckDeclaredScope(plan, context, change!, declared, bases, delta, catalog));
+            var comparisonBase = commit ?? graphBasis!.BuildId;
+            if (!plan.Invalid)
+                InspectAuthoredResolutions(plan, context, change, comparisonBase, declaredCommit ?? comparisonBase, authoredDelta, catalog, graphInputs);
         }
         else if (change is null && ResolveCommit(context, "HEAD") is { } head)
         {
-            if (ReadDelta(context, head) is { } workingDelta)
-                InspectAuthoredResolutions(plan, context, null, head, head, workingDelta, catalog);
+            if (ReadDelta(context, head, authoredDelta) is { } workingDelta)
+            {
+                plan.Basis.Add($"base:{context.RepositoryId}:{head}");
+                plan.Basis.AddRange(workingDelta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
+                InspectAuthoredResolutions(plan, context, null, head, head, authoredDelta, catalog);
+            }
             else
                 Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The working-tree delta could not be inspected.",
                     "Restore access to the repository and retry documentation verification.");
         }
         else if (change is not null && (isAuthority || change.RetainedRepositoryIds.Contains(context.RepositoryId, StringComparer.Ordinal)))
         {
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The recorded change has no Git basis for assessing authored impact.",
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The recorded change has no retained Git or graph basis for assessing authored impact.",
                 "Record a comparable implementation basis before completing the change.");
+        }
+        else if (HasUnavailableGitHead(context))
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The Git working-tree basis for authored impact is unavailable.",
+                "Restore access to the repository and retry documentation verification.");
         }
         InspectLegacyDebt(plan, context);
     }
@@ -387,7 +418,6 @@ internal sealed partial class DocumentationMaintenanceService(
             else if (selected || HasManagedRegion(before))
             {
                 currency = InspectFamilyOutput(plan, context, family, path, before, selected, required, entries);
-                if (currency == "current") plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
             }
         }
 

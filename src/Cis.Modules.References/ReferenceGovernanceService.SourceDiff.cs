@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Cis.Abstractions;
 
 namespace Cis.Modules.References;
@@ -53,56 +55,83 @@ public sealed partial class ReferenceGovernanceService
         var findings = new List<ReferenceDiagnostic>();
         var documentationPath = Relative(context.RepositoryPath, context.DocumentationPath).TrimEnd('/') + "/";
         long length = 0;
-        var regularTreeFiles = new List<string>();
+        var regularTreeFiles = new List<(string Path, string BlobId)>();
         foreach (var record in SplitGitPaths(tree.Output))
         {
             var tab = record.IndexOf('\t');
             if (tab < 0 || !record.StartsWith("100", StringComparison.Ordinal)) continue;
-            regularTreeFiles.Add(record[(tab + 1)..]);
+            var space = record.LastIndexOf(' ', tab - 1);
+            if (space >= 0) regularTreeFiles.Add((record[(tab + 1)..], record[(space + 1)..tab]));
         }
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in regularTreeFiles)
+        foreach (var (path, blobId) in regularTreeFiles)
         {
             if (!SourceSelected(path, providers, includeSchema) || path.StartsWith(documentationPath, StringComparison.OrdinalIgnoreCase)
                 || !IncludedTreePath(path)) continue;
-            if (!ReadSource(path)) return (paths, new(previous, findings), current);
+            if (!ReadSource(path, blobId)) return (paths, new(previous, findings), current);
         }
 
         if (includeSchema)
         {
             var declared = PostgreSqlSchemaDiscovery.DeclaredBasisPaths(previous);
-            foreach (var path in regularTreeFiles.Where(declared.Contains))
-                if (!ReadSource(path)) break;
+            foreach (var (path, blobId) in regularTreeFiles.Where(file => declared.Contains(file.Path)))
+                if (!ReadSource(path, blobId)) break;
         }
         return (paths, new(previous, findings), current);
 
-        bool ReadSource(string path)
+        bool ReadSource(string path, string blobId)
         {
             if (!seen.Add(path)) return true;
-            var source = !paths.Contains(path) ? snapshot.GetValueOrDefault(path) : null;
-            if (source is null)
+            // The diff's path list cannot prove that the earlier working-tree read captured this blob.
+            var content = snapshot.TryGetValue(path, out var source) ? VerifiedGitBlob(source.Content, blobId) : null;
+            if (content is null)
             {
-                var blob = GitRaw(context.RepositoryPath, "show", $"{revision}:{path}");
+                var blob = GitRaw(context.RepositoryPath, "cat-file", "blob", blobId);
                 if (blob.ExitCode != 0)
                 {
-                    findings.Add(SourceUnavailable(path, "Selected Git source could not be read."));
+                    findings.Add(SourceUnavailable(path, blob.ExitCode == TruncatedGitOutput
+                        ? "Selected Git source exceeds the assessment limit." : "Selected Git source could not be read."));
                     return true;
                 }
-                source = new(path, blob.Output);
+                content = blob.Output;
             }
-            if (source.Content.Length > MaximumSourceFileBytes)
+            if (content.Length > MaximumSourceFileBytes)
             {
                 findings.Add(SourceUnavailable(path, "Selected Git source exceeds the assessment limit."));
                 return true;
             }
-            if (length + source.Content.Length > MaximumSourceScopeBytes)
+            if (length + content.Length > MaximumSourceScopeBytes)
             {
                 findings.Add(SourceUnavailable(path, "Selected Git source scope exceeds the assessment size limit."));
                 return false;
             }
-            length += source.Content.Length;
-            previous.Add(source);
+            length += content.Length;
+            previous.Add(new(path, content));
             return true;
+        }
+    }
+
+    private static string? VerifiedGitBlob(string content, string blobId)
+    {
+        var algorithm = blobId.Length switch
+        {
+            40 => HashAlgorithmName.SHA1,
+            64 => HashAlgorithmName.SHA256,
+            _ => default,
+        };
+        if (algorithm == default) return null;
+        using var hash = IncrementalHash.CreateHash(algorithm);
+        if (Matches(content)) return content;
+        // A checkout with CRLF conversion can still prove the exact stored UTF-8 bytes.
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+        return normalized != content && Matches(normalized) ? normalized : null;
+
+        bool Matches(string candidate)
+        {
+            var bytes = Encoding.UTF8.GetBytes(candidate);
+            hash.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {bytes.Length}\0")));
+            hash.AppendData(bytes);
+            return blobId.Equals(Convert.ToHexString(hash.GetHashAndReset()), StringComparison.OrdinalIgnoreCase);
         }
     }
 

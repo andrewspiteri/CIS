@@ -26,11 +26,13 @@ cis docs refresh --workspace <path> [--change <id>] [--format human|json|agent]
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 
-A comprehensive Git check revisits the retained authored-comparison bases as well as working-tree changes. Committing an implementation edit keeps any affected authored disposition subject to review. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
+A comprehensive Git check revisits the retained change baselines, including closed changes, as well as working-tree changes. Committing an implementation edit or removing a saved disposition leaves its affected documentation subject to review. A disposition validated against a later comparison on the current Git branch can also cover an earlier comparison with the same current implementation and authored-document digests. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
 
 ## Repairing documentation
 
 Review the reported coverage and affected artifacts. Resolve unavailable or ambiguous inputs before relying on the result. A pristine generated Draft can migrate to a managed block. To adopt a block in an existing reference, place `<!-- cis:documentation-maintenance:adopt -->` on its own line where the current facts belong. Review the surrounding prose and label any retained inventory as historical. Preview the conversion before applying it. Register new Markdown with stable IDs and front matter so it can be cataloged.
+
+When different files declare workflows with the same name, put the repository-relative declaration path in the authored row's `Evidence` column to bind its existing workflow ID. CIS asks for clarification when file evidence leaves ownership ambiguous. The package catalogue retains reviewed entries in its history when a complete inventory shows that their dependencies were removed, including when the current inventory becomes empty.
 
 For PostgreSQL targets with multiple source files, add `.cis/schema-targets.json`. Declare each target ID and default schema, map schema identifier placeholders where needed, and list the baseline and migrations in their actual order. A `csharp` source selects a method and can declare its identifier helper and schema argument for supported static SQL strings. An `export` source is a versioned JSON schema export with its source digests. See the [maintenance specification](../specs/documentation-maintenance-and-completeness-spec.md#7-persistence-and-design-source-interpretation) for the source contract and coverage limits.
 

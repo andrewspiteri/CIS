@@ -533,7 +533,15 @@ internal sealed partial class DocumentationMaintenanceService
                         ? Relative(contributor, item.Family.CanonicalPath) : item.Family.CanonicalPath;
                     previous = Read(contributor, artifact);
                 }
-                body.Append(RenderFacts(item.RepositoryId, item.Family, includeRepository: true, previous: previous));
+                var facts = RenderFacts(item.RepositoryId, item.Family, out var ambiguity, includeRepository: true, previous: previous);
+                if (ambiguity is not null)
+                {
+                    Add(plan, item.RepositoryId, "CIS-DOC-MAINT-007", path, ambiguity,
+                        "Resolve the workflow declaration source in the participant's authored reference.", required);
+                    complete = false;
+                    continue;
+                }
+                body.Append(facts);
                 if (required && plan.Request.Publication && !HasCommittedReference(basis, item.Family, revision))
                     Add(plan, item.RepositoryId, "CIS-DOC-MAINT-002", path,
                         "A selected participant source or reference has no verified committed basis.",

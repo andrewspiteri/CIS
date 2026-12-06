@@ -238,6 +238,7 @@ internal sealed partial class DocumentationMaintenanceService
         IReadOnlyList<ResolutionEvidence>? Evidence, string Actor, string? AuthorityRef);
     private sealed record ResolutionFile(int SchemaVersion, string ChangeId, IReadOnlyList<Resolution>? Resolutions,
         IReadOnlyList<Resolution>? History = null, string? RepositoryId = null, string? ComparisonBase = null);
+    private sealed record AuthoredComparison(string Basis, CisDocumentationMaintenanceObligation Obligation);
 
     private static bool ReadSubmittedResolution(Plan plan, string inputPath)
     {
@@ -263,11 +264,15 @@ internal sealed partial class DocumentationMaintenanceService
         var comparisons = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
+            // The dossier establishes the comparison, including for closed changes whose receipt is missing.
+            var candidateBaseline = CandidateGitBaseline(candidate, owner, context);
+            if (candidate.Scope.Valid && candidateBaseline is not null && CommitId().IsMatch(candidateBaseline))
+                comparisons.Add(candidateBaseline);
             if (candidate.Scope.EvidenceRoot is not { } root) continue;
             var relative = $"{root.TrimEnd('/')}/{filename}";
             if (ReadOptionalReceipt(owner, relative) is { } content)
             {
-                var basis = ReadRetainedResolution(content)?.ComparisonBase ?? CandidateGitBaseline(candidate, owner, context);
+                var basis = ReadRetainedResolution(content)?.ComparisonBase ?? candidateBaseline;
                 if (basis is not null && CommitId().IsMatch(basis)) comparisons.Add(basis);
             }
             if (!CisPathSafety.TryResolveUnderRoot(owner.RepositoryPath, relative[..^5], out var directory)
@@ -279,14 +284,8 @@ internal sealed partial class DocumentationMaintenanceService
             }
         }
 
-        // A repository can have an open change that has not recorded its first
-        // disposition. Use its retained Git basis when no receipt anchors exist.
-        if (comparisons.Count == 0)
-            foreach (var candidate in candidates.Where(item => item.Scope.Valid && item.Status is not null
-                         && !item.Status.Equals("Closed", StringComparison.OrdinalIgnoreCase)))
-                if (CandidateGitBaseline(candidate, owner, context) is { } basis && CommitId().IsMatch(basis)) comparisons.Add(basis);
-
         var assessed = new HashSet<string>(StringComparer.Ordinal);
+        var authored = new List<AuthoredComparison>();
         foreach (var basis in comparisons)
         {
             var portable = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -302,7 +301,21 @@ internal sealed partial class DocumentationMaintenanceService
             plan.Basis.Add($"retained-base:{context.RepositoryId}:{basis}");
             plan.Basis.AddRange(delta.Select(pair => $"retained-delta:{context.RepositoryId}:{basis}:{pair.Key}:{pair.Value}"));
             assessed.UnionWith(delta.Keys);
-            InspectAuthoredResolutions(plan, context, null, basis, basis, portable, catalog, candidates: candidates);
+            InspectAuthoredResolutions(plan, context, null, basis, basis, portable, catalog, candidates: candidates, comprehensive: authored);
+        }
+
+        // Validate every receipt against its own comparison before allowing a successor on this branch to cover
+        // the same current implementation and documents. This leaves both retained comparisons in the plan basis.
+        var current = authored.Where(item => item.Obligation.Currency == "current")
+            .ToLookup(item => (item.Obligation.SemanticDigest, item.Obligation.SourceDigest));
+        foreach (var item in authored)
+        {
+            var obligation = item.Obligation;
+            if (obligation.Currency != "current" && current[(obligation.SemanticDigest, obligation.SourceDigest)].Any(successor =>
+                Git(context.RepositoryPath, "merge-base", "--is-ancestor", item.Basis, successor.Basis) is ""
+                && Git(context.RepositoryPath, "merge-base", "--is-ancestor", successor.Basis, head) is ""))
+                continue;
+            RecordAuthoredImpact(plan, obligation, selectedChange: false);
         }
 
         plan.Basis.Add($"base:{context.RepositoryId}:{head}");
@@ -314,7 +327,8 @@ internal sealed partial class DocumentationMaintenanceService
 
     private void InspectAuthoredResolutions(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope? change,
         string comparisonBase, string historicalBasis, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog,
-        GraphAuthoredInputs? graphInputs = null, IReadOnlyList<CisDocumentationChangeCandidate>? candidates = null)
+        GraphAuthoredInputs? graphInputs = null, IReadOnlyList<CisDocumentationChangeCandidate>? candidates = null,
+        List<AuthoredComparison>? comprehensive = null)
     {
         var authority = plan.Authority!;
         var docs = context.DocumentationRoot.TrimEnd('/') + "/";
@@ -412,17 +426,17 @@ internal sealed partial class DocumentationMaintenanceService
                     "Commit the assessed participant files before closing the coordinated change.");
         }
 
-        plan.Obligations.Add(new(context.RepositoryId, "authored-impact", path, "required", "complete",
+        var obligation = new CisDocumentationMaintenanceObligation(context.RepositoryId, "authored-impact", path, "required", "complete",
             current ? "current" : "review-required", "unassessed", 0, sources.Select(item => item.Key).ToArray(), sourceBasis, docBasis)
         {
             ArtifactIds = ids,
-        });
-        if (!current)
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-009", path,
-                "The effective implementation delta needs a current authored-document or no-impact disposition.",
-                change is null
-                    ? "Record a change disposition for this Git comparison and the reported digests."
-                    : "Inspect the affected source and documents, then submit a version-1 resolution with the reported digests.");
+        };
+        if (comprehensive is not null)
+        {
+            comprehensive.Add(new(comparisonBase, obligation));
+            return;
+        }
+        RecordAuthoredImpact(plan, obligation, selectedChange: change is not null);
 
         if (plan.SubmittedResolution is not { } candidate || change?.EvidenceRoot is null
             || (candidate.RepositoryId ?? authority.RepositoryId) != context.RepositoryId) return;
@@ -457,6 +471,17 @@ internal sealed partial class DocumentationMaintenanceService
                 plan.MalformedResolutionPaths.Add((owner.RepositoryId, receiptPath));
             return (content, record);
         }
+    }
+
+    private static void RecordAuthoredImpact(Plan plan, CisDocumentationMaintenanceObligation obligation, bool selectedChange)
+    {
+        plan.Obligations.Add(obligation);
+        if (obligation.Currency != "current")
+            Add(plan, obligation.RepositoryId, "CIS-DOC-MAINT-009", obligation.Artifact,
+                "The effective implementation delta needs a current authored-document or no-impact disposition.",
+                selectedChange
+                    ? "Inspect the affected source and documents, then submit a version-1 resolution with the reported digests."
+                    : "Record a change disposition for this Git comparison and the reported digests.");
     }
 
     private static string? CandidateGitBaseline(CisDocumentationChangeCandidate candidate, CisRepositoryContext authority,

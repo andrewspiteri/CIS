@@ -20,7 +20,13 @@ internal sealed partial class DocumentationMaintenanceService
         string path, string? before, bool selected, bool required, List<DocumentationCatalogEntry> entries)
     {
         var title = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(family.Kind.Replace('-', ' '));
-        var body = RenderFacts(context.RepositoryId, family, previous: before);
+        var body = RenderFacts(context.RepositoryId, family, out var ambiguity, previous: before);
+        if (ambiguity is not null)
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-007", path, ambiguity,
+                "Record the exact workflow declaration source in the authored Evidence column and retry.", required);
+            return "review-required";
+        }
         string after;
         if (before is null)
         {
@@ -68,9 +74,10 @@ internal sealed partial class DocumentationMaintenanceService
         return "stale";
     }
 
-    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, bool includeRepository = false,
+    private static string RenderFacts(string repoId, CisReferenceFamilyAssessment family, out string? workflowAmbiguity, bool includeRepository = false,
         string? previous = null)
     {
+        workflowAmbiguity = null;
         var heading = family.Kind == "conceptual-model" ? "Supplied conceptual relationships" : "Observed implementation";
         var result = new StringBuilder($"\n\n## {heading}\n\n");
         result.Append("Repository `").Append(Cell(repoId)).Append("`. Semantic basis `").Append(family.SemanticDigest).Append("`.\n\n");
@@ -113,7 +120,7 @@ internal sealed partial class DocumentationMaintenanceService
         }
         else if (family.Kind is "event-dictionary" or "workflow-state-dictionary")
         {
-            RenderLifecycleRows(result, family.Kind, facts, previous, Qualified);
+            workflowAmbiguity = RenderLifecycleRows(result, family.Kind, facts, previous, Qualified);
         }
         else if (family.Kind == "package-catalogue")
         {

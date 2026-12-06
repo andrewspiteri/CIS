@@ -99,8 +99,12 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
             var canonical = available
                 ? ParseCanonical(provider.Kind, canonicalPath, context, diagnostics)
                 : [];
+            // A complete scan of package sources can establish that no dependencies remain.
+            var observedPackageInventory = provider is PackageReferenceProvider
+                && facts.Sources.Count > 0 && facts.Coverage == "complete";
             if (provider is BuiltInReferenceProvider && facts.Applicability == "optional"
-                && IsSourceBackedFamily(provider.Kind) && canonical.Any(entry => !entry.Historical && IsLocal(entry, context.RepositoryId)
+                && IsSourceBackedFamily(provider.Kind) && !observedPackageInventory
+                && canonical.Any(entry => !entry.Historical && IsLocal(entry, context.RepositoryId)
                     && (entry.Status.Equals("Active", StringComparison.OrdinalIgnoreCase) || entry.Status.Equals("Verified", StringComparison.OrdinalIgnoreCase))
                     && entry.Evidence.Any(LooksLikePath)))
             {

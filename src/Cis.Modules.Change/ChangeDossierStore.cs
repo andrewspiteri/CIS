@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cis.Abstractions;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 
 namespace Cis.Modules.Change;
 
@@ -561,7 +563,7 @@ public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeRea
             baselines.Add(new ChangeRepositoryBaseline(repository.Id,
                 isAuthority ? authorityBaselineKind : "graph", isAuthority ? authorityBaseline : graph!.BuildId,
                 CreationInputs: CisExecutionIdentity.CaptureInputs(participantContext, includeDossiers: true, excludedRepositoryRoots: nestedRoots,
-                    retainDocumentation: true)));
+                    retainDocumentation: isAuthority)));
         }
 
         return baselines;
@@ -881,6 +883,7 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
 
     private static string CatalogWithChangeEntries(CisRepositoryContext context, ChangeDossier change, string catalog)
     {
+        var known = CatalogRegistrations(catalog);
         var additions = new StringBuilder();
         foreach (var (file, type, suffix) in new[]
         {
@@ -896,13 +899,19 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
         {
             if (!File.Exists(AbsoluteDossierFile(change, file))) continue;
             var stableId = $"{context.RepositoryId}:change:{change.Id.ToLowerInvariant()}:{suffix}";
-            if (catalog.Contains($"id: {stableId}", StringComparison.Ordinal))
+            var path = $"{change.RelativePath}/{file}";
+            var existing = known.Where(item => item.Id.Equals(stableId, StringComparison.OrdinalIgnoreCase)
+                || item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (existing.Length != 0)
             {
+                if (existing.Length != 1 || !existing[0].Id.Equals(stableId, StringComparison.OrdinalIgnoreCase)
+                    || !existing[0].Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"The catalog has a conflicting registration for {stableId}.");
                 continue;
             }
 
             additions.AppendLine($"  - id: {stableId}");
-            additions.AppendLine($"    path: {change.RelativePath}/{file}");
+            additions.AppendLine($"    path: {path}");
             additions.AppendLine($"    type: {type}");
             additions.AppendLine("    status: draft");
             additions.AppendLine("    authority: canonical");
@@ -919,6 +928,29 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
                 : catalog + (catalog.EndsWith('\n') ? string.Empty : newline) + rows;
         }
         return catalog;
+    }
+
+    private static IReadOnlyList<(string Id, string Path)> CatalogRegistrations(string catalog)
+    {
+        try
+        {
+            using var reader = new StringReader(catalog);
+            var yaml = new YamlStream();
+            yaml.Load(reader);
+            if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode root
+                || !root.Children.TryGetValue(new YamlScalarNode("documents"), out var documents))
+                throw new InvalidDataException("The documentation catalog has no documents list.");
+            if (documents is YamlScalarNode { Value: null or "" }) return [];
+            if (documents is not YamlSequenceNode entries)
+                throw new InvalidDataException("The documentation catalog documents value must be a sequence.");
+            return entries.Children.OfType<YamlMappingNode>()
+                .Select(entry => (Scalar(entry, "id"), Scalar(entry, "path").Replace('\\', '/'))).ToArray();
+        }
+        catch (YamlException exception) { throw new InvalidDataException("The documentation catalog is invalid YAML.", exception); }
+
+        static string Scalar(YamlMappingNode node, string key)
+            => node.Children.TryGetValue(new YamlScalarNode(key), out var field) && field is YamlScalarNode { Value: { } value }
+                ? value.Trim() : "";
     }
 
     [GeneratedRegex(@"(?m)^documents:[ \t]*\[[ \t]*\](?<comment>[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|\z)", RegexOptions.CultureInvariant)]

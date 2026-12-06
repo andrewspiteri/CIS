@@ -112,9 +112,10 @@ public sealed partial class ReferenceGovernanceService
     }
 
     private IReadOnlyList<CisReferenceObservation> DiscoverFile(ICisReferenceProvider provider,
-        CisReferenceDiscoveryContext context, CisReferenceSourceFile source, string fingerprint, out bool reused)
+        CisReferenceDiscoveryContext context, CisReferenceSourceFile source, string fingerprint, out bool reused, out string? limitation)
     {
         reused = false;
+        limitation = null;
         if (provider is not BuiltInReferenceProvider) return provider.Discover(context, source);
         var key = (context, provider.Kind, source.RelativePath);
         lock (_discoveryCacheLock)
@@ -125,8 +126,10 @@ public sealed partial class ReferenceGovernanceService
                 return cached.Facts;
             }
         }
-        var observations = provider.Discover(context, source);
-        if (observations.Count <= 64)
+        var observations = provider is WorkflowStateReferenceProvider workflow
+            ? workflow.Discover(source, out limitation)
+            : provider.Discover(context, source);
+        if (limitation is null && observations.Count <= 64)
         {
             lock (_discoveryCacheLock)
             {
@@ -155,13 +158,21 @@ public sealed partial class ReferenceGovernanceService
             var supported = snapshot.Files.Where(source => IsReferenceSource(source.RelativePath, provider)).ToArray();
             var facts = new Dictionary<string, CisReferenceObservation>(StringComparer.Ordinal);
             var failed = false;
+            var incomplete = false;
             var reused = 0;
             foreach (var source in supported)
             {
                 try
                 {
-                    var observations = DiscoverFile(provider, context, source, snapshot.Fingerprints[source.RelativePath], out var fileReused);
+                    var observations = DiscoverFile(provider, context, source, snapshot.Fingerprints[source.RelativePath],
+                        out var fileReused, out var limitation);
                     if (fileReused) reused++;
+                    if (limitation is not null)
+                    {
+                        incomplete = true;
+                        diagnostics.Add(Diagnostic("CIS-DOC-MAINT-003", "warning", provider.Kind, limitation,
+                            "Review the workflow state declarations before relying on the generated reference.", [source.RelativePath]));
+                    }
                     foreach (var item in observations)
                         facts.TryAdd(ObservationKey(item), item);
                 }
@@ -177,8 +188,8 @@ public sealed partial class ReferenceGovernanceService
 
             var paths = supported.Select(source => source.RelativePath);
             var examined = supported.Length - reused;
-            var applicability = facts.Count > 0 ? "required" : "optional";
-            var coverage = failed ? "failed" : snapshot.Findings.Count > 0 ? "unavailable" : "complete";
+            var applicability = facts.Count > 0 || incomplete ? "required" : "optional";
+            var coverage = failed ? "failed" : snapshot.Findings.Count > 0 ? "unavailable" : incomplete ? "partial" : "complete";
             if (provider is DeclaredApiReferenceProvider)
             {
                 var declared = supported.Where(DeclaredApiReferenceProvider.IsDeclaredContract).Select(source => source.RelativePath).ToArray();

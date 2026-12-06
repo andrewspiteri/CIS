@@ -66,12 +66,13 @@ public static class CisExecutionIdentity
         {
             var path = Path.Combine(root, relative);
             using var stream = File.OpenRead(path);
-            if (stream.Length > 128L * 1024 * 1024) throw new InvalidDataException($"Execution input exceeds 128 MiB: {relative}");
-            if (retainDocumentation && stream.Length <= Math.Min(MaximumRetainedDocumentationBytes, remainingDocumentation)
+            var length = stream.Length;
+            if (length > 128L * 1024 * 1024) throw new InvalidDataException($"Execution input exceeds 128 MiB: {relative}");
+            if (retainDocumentation && length <= Math.Min(MaximumRetainedDocumentationBytes, remainingDocumentation)
                 && (relative == catalogPath || relative.StartsWith(documentationPrefix + "references/", StringComparison.Ordinal)
                     && relative.EndsWith(".md", StringComparison.OrdinalIgnoreCase)))
             {
-                var bytes = new byte[checked((int)stream.Length)];
+                var bytes = new byte[checked((int)length)];
                 stream.ReadExactly(bytes);
                 if (stream.ReadByte() != -1) throw new InvalidDataException($"An execution input changed while being captured: {relative}");
                 remainingDocumentation -= bytes.Length;

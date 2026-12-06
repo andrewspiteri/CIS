@@ -66,7 +66,16 @@ internal sealed partial class PostgreSqlSchemaParser
         var column = table.Column(reader.Identifier());
         var set = reader.Try("set");
         var drop = !set && reader.Try("drop");
-        if (reader.Try("type") || set && reader.Try("data") && reader.Try("type"))
+        if (!set && !drop && reader.Try("add"))
+        {
+            reader.Require("generated");
+            var (definition, isIdentity) = Generated(reader);
+            if (!isIdentity || !column.NotNull || column.Default is not null || column.Generated is not null)
+                throw new InvalidDataException("ADD GENERATED requires an identity on a non-null column without an existing default or generation clause.");
+            column.Generated = definition;
+            column.IsIdentity = true;
+        }
+        else if (reader.Try("type") || set && reader.Try("data") && reader.Try("type"))
         {
             column.Type = ColumnType(reader.TakeExpression("using"));
             if (reader.Try("using")) _ = reader.TakeExpression();
@@ -74,12 +83,18 @@ internal sealed partial class PostgreSqlSchemaParser
         else if ((set || drop) && reader.Try("not"))
         {
             reader.Require("null");
+            if (drop && column.IsIdentity)
+                throw new InvalidDataException("DROP NOT NULL affects an identity column.");
             if (drop && table.HasPrimaryKeyColumn(column.Name))
                 throw new InvalidDataException("DROP NOT NULL affects a column in a primary key.");
             column.NotNull = set;
         }
         else if ((set || drop) && reader.Try("default"))
+        {
+            if (column.IsIdentity)
+                throw new InvalidDataException("An ordinary default cannot be changed on an identity column.");
             column.Default = set ? PostgreSqlTokens.Format(reader.TakeExpression()) : null;
+        }
         else throw new InvalidDataException("A SQL ALTER COLUMN action is unsupported.");
         column.Source = source;
     }

@@ -258,8 +258,8 @@ internal sealed partial class PostgreSqlSchemaParser(
             else if (reader.Try("generated"))
             {
                 if (constraintName is not null) throw new InvalidDataException("A named generated declaration is unsupported.");
-                column.Generated = Generated(reader);
-                if (column.Generated.Contains(" as identity", StringComparison.Ordinal)) column.NotNull = true;
+                (column.Generated, column.IsIdentity) = Generated(reader);
+                if (column.IsIdentity) column.NotNull = true;
             }
             else if (reader.Try("primary"))
             {
@@ -363,18 +363,18 @@ internal sealed partial class PostgreSqlSchemaParser(
         return true;
     }
 
-    private static string Generated(PostgreSqlReader reader)
+    private static (string Definition, bool IsIdentity) Generated(PostgreSqlReader reader)
     {
         var mode = reader.Try("always") ? "always" : DefaultAction(reader, "by") + " " + DefaultAction(reader, "default");
         reader.Require("as");
         if (reader.Try("identity"))
         {
             var options = reader.Has("(") ? $" ({PostgreSqlTokens.Format(reader.Group())})" : string.Empty;
-            return $"{mode} as identity{options}";
+            return ($"{mode} as identity{options}", true);
         }
         var expression = PostgreSqlTokens.Format(reader.Group());
         var storage = reader.Try("stored") ? "stored" : DefaultAction(reader, "virtual");
-        return $"{mode} as ({expression}) {storage}";
+        return ($"{mode} as ({expression}) {storage}", false);
     }
 
     private static string ReferentialAction(PostgreSqlReader reader)

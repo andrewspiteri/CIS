@@ -43,9 +43,11 @@ internal sealed partial class DocumentationMaintenanceService(
         public List<string> Basis { get; } = [];
         public Dictionary<string, string> SelectedGitBases { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HashSet<string>> SelectedFamilies { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> UnsettledParticipants { get; } = new(StringComparer.Ordinal);
         public bool WorkspaceMembershipChanged { get; set; }
         public ResolutionFile? SubmittedResolution { get; set; }
         public bool ResolutionMatched { get; set; }
+        public string? PublicationTransactionId { get; init; }
         public CisRepositoryContext? Authority { get; set; }
         public bool Invalid { get; set; }
         public bool Comprehensive => Request.BaseRevision is null && Request.ChangeId is null && Request.RepositoryIds is null;
@@ -137,6 +139,7 @@ internal sealed partial class DocumentationMaintenanceService(
         if (Interrupted(context))
             Add(plan, context.RepositoryId, "CIS-DOC-MAINT-010", ".cis/local/documentation-maintenance/pending",
                 "A documentation publication was interrupted.", "Inspect the recovery inventory and restore the listed files before retrying.");
+        InspectWorkspaceParticipantRecovery(plan, context);
         InspectGraphPublication(plan, context);
 
         CisDocumentationChangeScope? change = null;
@@ -333,7 +336,7 @@ internal sealed partial class DocumentationMaintenanceService(
         {
             RegisterDiscoveredDocuments(plan, context, catalog, scopedPaths, newEntries);
             PlanReferenceNavigation(plan, context, catalog, newEntries);
-            PlanCatalog(plan, context, catalog, newEntries);
+            PlanCatalog(plan, context, catalog, newEntries.OrderBy(entry => entry.Path, StringComparer.Ordinal).ToArray());
             CheckLinks(plan, context, catalog, scopedPaths);
         }
 
@@ -394,7 +397,8 @@ internal sealed partial class DocumentationMaintenanceService(
         var before = Read(context, path);
         var lifecycle = before is null ? "missing" : Metadata(before, "status") ?? "unassessed";
         var currency = "unassessed";
-        var required = selected && family.Applicability is "required" or "undetermined";
+        var required = selected && (family.Applicability is "required" or "undetermined"
+            || family.Kind == "package-catalogue" && HasManagedRegion(before));
         plan.Basis.Add($"{context.RepositoryId}:{family.Kind}:{family.SourceDigest}:{family.SemanticDigest}:{(before is null ? "missing" : Digest(before))}");
         if (family.Applicability == "undetermined")
         {

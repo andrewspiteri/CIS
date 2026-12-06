@@ -299,14 +299,31 @@ public sealed partial class CisHostBuilderTests
             using var host = CreateAuthoredFixtureHost(probe);
             var dispatch = probe.Dispatcher!;
             PrepareAuthoredChange(dispatch, root);
+            var catalogPath = Path.Combine(root, "docs/catalog.yml");
+            const string proposalId = "fixture:change:cis-0001:proposal";
+            File.WriteAllText(catalogPath, File.ReadAllText(catalogPath).Replace("id: " + proposalId, $"id: '{proposalId}'", StringComparison.Ordinal));
+            Assert.Equal(0, dispatch.Capture(["graph", "build", "--repo", root]).ExitCode);
+            var rebaseline = dispatch.Capture(["change", "rebaseline", "CIS-0001", "--repo", root, "--actor", "Fixture reviewer",
+                "--reason", "Retain the catalog with its quoted registration", "--format", "json"]);
+            Assert.True(rebaseline.ExitCode == 0, rebaseline.StandardOutput + rebaseline.StandardError);
             WriteAuthoredFixtureAuthority(root, "CIS-0001", root);
             var proposal = File.ReadAllText(Path.Combine(root, "docs/changes/CIS-0001/proposal.md"));
             var revision = CisFrontMatter.Read(proposal, "baseline")!.Trim('"');
 
             File.Delete(Path.Combine(root, obsolete));
-            WriteAuthoredFixture(root, "src/appsettings.json", """{"NewSetting":true}""");
+            WriteAuthoredFixture(root, "src/NewEvent.cs", "public record NewEvent;\n");
             CisCommandCapture Refresh(params string[] args) =>
                 dispatch.Capture(["docs", "refresh", "--repo", root, "--change", "CIS-0001", "--format", "json", .. args]);
+            var firstPreview = Refresh();
+            Assert.True(firstPreview.ExitCode == 0, firstPreview.StandardOutput + firstPreview.StandardError);
+            using (var first = JsonDocument.Parse(firstPreview.StandardOutput))
+            {
+                var firstApply = Refresh("--yes", "--plan-hash", first.RootElement.GetProperty("planHash").GetString()!);
+                Assert.Equal(5, firstApply.ExitCode);
+                Assert.True(File.Exists(Path.Combine(root, "docs/references/event-dictionary.md")), firstApply.StandardOutput);
+            }
+
+            WriteAuthoredFixture(root, "src/appsettings.json", """{"NewSetting":true}""");
             var obligation = ReadAuthoredObligation(Refresh("--check"), "fixture");
             var resolution = Path.Combine(root, ".cis/local/resolution-input.json");
             File.WriteAllText(resolution, AuthoredResolution(obligation, "fixture",
@@ -316,6 +333,10 @@ public sealed partial class CisHostBuilderTests
                 new { repository = "fixture", path = obsolete, revision, locator = "sha256:" + digest }));
             ApplyAuthoredResolution(Refresh, resolution);
             Assert.Equal(0, Refresh("--check").ExitCode);
+            var catalog = File.ReadAllText(catalogPath);
+            Assert.Contains($"id: '{proposalId}'", catalog, StringComparison.Ordinal);
+            Assert.True(catalog.IndexOf("docs/references/event-dictionary.md", StringComparison.Ordinal)
+                < catalog.IndexOf("docs/references/configuration-dictionary.md", StringComparison.Ordinal));
 
             var reference = Path.Combine(root, "docs/references/configuration-dictionary.md");
             Assert.Contains("NewSetting", File.ReadAllText(reference), StringComparison.Ordinal);

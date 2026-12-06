@@ -42,7 +42,7 @@ After an upgrade, run `cis references discover` to refresh a disposable inventor
 
 Use an export when an ordered installation or migration needs database settings or stored state to resolve a SQL guard. Run the exact selected sources in deployment order against an authorized disposable PostgreSQL instance. Apply the repository's declared schema and other deployment inputs. Record the source revision, target parameters, server version, encoding, and relevant settings used to produce the result.
 
-Collect the selected schema with `pg_dump --schema-only --no-owner --no-acl --no-comments --schema=<name> <database>`. Review the dump and retain the generated object definitions in order. Omit only the dump's transport and session scaffolding, such as the psql restriction markers, session setup, and default tablespace and access-method settings emitted for the dump. Preserve the table definitions, defaults, constraints, and indexes. [PostgreSQL pg_dump reference](https://www.postgresql.org/docs/18/app-pgdump.html)
+Collect the selected schema with `pg_dump --schema-only --no-owner --no-acl --no-comments --schema=<name> <database>`. Review the dump and retain the generated object definitions in order. Omit only the dump's transport and session scaffolding, such as the psql restriction markers, session setup, and default tablespace and access-method settings emitted for the dump. Preserve the table definitions, defaults, constraints, indexes, and `ALTER COLUMN ... ADD GENERATED ... AS IDENTITY` declarations with their sequence options. [PostgreSQL pg_dump reference](https://www.postgresql.org/docs/18/app-pgdump.html)
 
 Save the generated SQL in a `*.schema-export.json` file with `schemaVersion: 1`, the target ID in `target`, the generating tool and version in `generator`, and the SQL text in `sql`. The `sourceDigests` object maps repository-relative filenames of the original sources and recorded target inputs to their SHA-256 digests. Normalize line endings to LF before hashing the UTF-8 bytes of each input. Keep the original guarded source files as the digest inputs.
 
@@ -74,6 +74,16 @@ Submit each workspace participant's resolution with its top-level `repositoryId`
 To prepare evidence for a CI comparison, preview and apply with the same `--base <revision>` that CI uses, together with a Git-backed `--change <id>`. The dossier can keep separate dispositions for the CI comparison and the retained change baseline. A base-only check looks for a saved disposition bound to that comparison and the exact source and document digests. If the retained change baseline adds sources outside the CI delta, use a dossier with the CI baseline for that receipt. Commit the saved change evidence alongside the affected documentation.
 
 A standalone change created without Git can use its retained graph input snapshot. Submit evidence against current files in that repository's input inventory. For a deleted graph input, use the retained graph build ID as `revision` and `sha256:<digest>` as `locator`, using the exact hash recorded for that path in the dossier's `creation-inputs.json`. Historical line, heading, and text locators require a retained Git commit.
+
+## Recovering an interrupted publication
+
+If the command reports interrupted publication after the publishing process has stopped, use the journal in `.cis/local/documentation-maintenance/pending` in the repository or workspace authority that started the publication. Compare `inventory.json` and its saved originals with the current files before restoring the attempt's writes. Reconcile concurrent edits before retiring the journal.
+
+Before retiring the journal after rollback, compare `pending/publication.json` with `graph-pending.json` in the same recovery directory. Retire a graph marker created by the rolled-back attempt only when `ownsNewGraphMarker` is true and the `transactionId` values match. Preserve an inherited marker identified by `inheritedGraphMarkerDigest`. Keep the recovery records for inspection when ownership is unclear.
+
+An affected workspace participant has a local `workspace-pending.json` in its recovery directory. After the authority's file set has been restored or settled, use `publication.json` from the authority's journal or `settled-<transactionId>` archive to verify each marker. Clear only a marker whose `transactionId`, `authorityRepositoryId`, and `participantRepositoryId` match the recovered publication and its participant inventory. Preserve the journal and unmatched markers when the publication state remains uncertain.
+
+When only a settled graph publication remains, preview and apply again in its original repository or workspace scope to retry the graph refresh.
 
 ## Exit codes
 

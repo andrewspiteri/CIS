@@ -10,13 +10,16 @@ internal sealed partial class DocumentationMaintenanceService
     private const string Pending = RecoveryRoot + "/pending";
     private const string RecoveryMetadata = Pending + "/publication.json";
     private const string PendingGraph = RecoveryRoot + "/graph-pending.json";
+    private const string PendingWorkspace = RecoveryRoot + "/workspace-pending.json";
     private const string StagedSuffix = ".new";
     private const string RollbackSuffix = ".rollback";
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
     private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash,
         string? TransactionId = null);
-    private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest);
+    private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest,
+        IReadOnlyList<string> ParticipantRepositoryIds);
+    private sealed record WorkspaceParticipantRecovery(string TransactionId, string AuthorityRepositoryId, string ParticipantRepositoryId);
 
     private sealed class PublicationLocks : IDisposable
     {
@@ -93,9 +96,14 @@ internal sealed partial class DocumentationMaintenanceService
         Directory.CreateDirectory(SafePath(authority, Pending));
         var originals = new List<PublicationTarget>();
         var applied = new List<PublicationTarget>();
+        var marked = new List<CisRepositoryContext>();
+        var participants = verified.Writes.Select(write => write.Context)
+            .Where(context => context.RepositoryId != authority.RepositoryId)
+            .DistinctBy(context => context.RepositoryId, StringComparer.Ordinal).ToArray();
         var createdGraphMarker = false;
         var recovery = new PublicationRecovery(Guid.NewGuid().ToString("N"), graphRefresh is not null && existingGraph is null,
-            existingGraph is null ? null : Digest(existingGraph));
+            existingGraph is null ? null : Digest(existingGraph),
+            participants.Select(context => context.RepositoryId).Order(StringComparer.Ordinal).ToArray());
         Plan final;
         try
         {
@@ -122,6 +130,15 @@ internal sealed partial class DocumentationMaintenanceService
                 if (originals[index].Original is { } original)
                     File.WriteAllBytes(SafePath(authority, Pending + $"/{index}.original"), original);
 
+            // Write the participant markers before replacing any canonical file.
+            foreach (var participant in participants)
+            {
+                var path = SafePath(participant, PendingWorkspace);
+                ReplaceIfCurrent(path, expected: null, WorkspaceMarker(participant, recovery.TransactionId, authority.RepositoryId),
+                    path + "." + recovery.TransactionId + ".tmp", durable: true);
+                marked.Add(participant);
+            }
+
             foreach (var original in originals)
             {
                 ReplaceIfCurrent(original.Write.Absolute, original.Original, Encoding.UTF8.GetBytes(original.Write.After), original.Displaced);
@@ -135,7 +152,7 @@ internal sealed partial class DocumentationMaintenanceService
             }
 
             // Other processes still see the recovery marker while the final canonical state is inspected.
-            final = new Plan(plan.Request);
+            final = new Plan(plan.Request) { PublicationTransactionId = recovery.TransactionId };
             Inspect(final);
             final.Diagnostics.RemoveAll(item => item.Artifact == Pending && item.Code == "CIS-DOC-MAINT-010");
             if (final.Invalid || final.MalformedResolutionPaths.Except(verified.MalformedResolutionPaths).Any()
@@ -143,7 +160,7 @@ internal sealed partial class DocumentationMaintenanceService
                 throw new InvalidDataException("The selected source basis or scope changed during publication.");
             if (graphRefresh is not null)
                 createdGraphMarker = BeginGraphPublication(authority, verified, recovery.TransactionId);
-            ClearJournal(authority, originals.Count);
+            ClearJournal(final, authority, originals.Count, recovery, marked);
         }
         catch (Exception exception) when (IsPublicationFailure(exception))
         {
@@ -151,7 +168,7 @@ internal sealed partial class DocumentationMaintenanceService
             if (pendingRestore.Count == 0)
             {
                 if (createdGraphMarker) File.Delete(SafePath(authority, PendingGraph));
-                ClearJournal(authority, originals.Count);
+                ClearJournal(plan, authority, originals.Count, recovery, marked);
             }
             Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", Pending,
                 pendingRestore.Count == 0 ? $"Publication failed ({exception.GetType().Name}). All attempted writes were restored."
@@ -175,8 +192,33 @@ internal sealed partial class DocumentationMaintenanceService
         .Select(context => SafePath(context, RecoveryRoot + "/apply.lock"))
         .Distinct(PublicationPathComparer).Order(PublicationPathComparer).ToArray();
 
-    private static bool ParticipantHasRecovery(Plan plan) => plan.Request.Workspace && plan.RepositoryContexts.Values.Any(context =>
-        context.RepositoryId != plan.Authority?.RepositoryId && (Interrupted(context) || File.Exists(SafePath(context, PendingGraph))));
+    private static bool ParticipantHasRecovery(Plan plan)
+        => plan.Authority is { } authority && HasWorkspaceParticipantRecovery(authority)
+           || plan.Request.Workspace && plan.RepositoryContexts.Values.Any(context => context.RepositoryId != plan.Authority?.RepositoryId
+               && (Interrupted(context) || File.Exists(SafePath(context, PendingGraph)) || HasWorkspaceParticipantRecovery(context)));
+
+    private static byte[] WorkspaceMarker(CisRepositoryContext participant, string transactionId, string authorityId)
+        => JsonSerializer.SerializeToUtf8Bytes(new WorkspaceParticipantRecovery(transactionId, authorityId, participant.RepositoryId), ResolutionJson);
+
+    private static bool HasWorkspaceParticipantRecovery(CisRepositoryContext participant, byte[]? ownMarker = null)
+    {
+        var path = SafePath(participant, PendingWorkspace);
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            return ownMarker is null || attributes.HasFlag(FileAttributes.Directory) || !WorkspaceMarkerMatches(path, ownMarker);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    private static bool WorkspaceMarkerMatches(string path, byte[] expected)
+    {
+        using var content = File.OpenRead(path);
+        if (content.Length != expected.Length) return false;
+        var bytes = new byte[expected.Length];
+        content.ReadExactly(bytes);
+        return bytes.AsSpan().SequenceEqual(expected);
+    }
 
     private static HashSet<string> RollBackPublication(List<PublicationTarget> originals, List<PublicationTarget> applied)
     {
@@ -244,8 +286,10 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static void InspectParticipantPublication(Plan plan, CisRepositoryContext participant, bool blocking = true)
     {
+        if (InspectWorkspaceParticipantRecovery(plan, participant, blocking)) return;
         if (Interrupted(participant))
         {
+            plan.UnsettledParticipants.Add(participant.RepositoryId);
             plan.Basis.Add($"participant-publication:{participant.RepositoryId}:interrupted");
             Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", Pending,
                 "The participant has an interrupted documentation publication.",
@@ -253,11 +297,25 @@ internal sealed partial class DocumentationMaintenanceService
         }
         else if (Read(participant, PendingGraph) is { } pending)
         {
+            plan.UnsettledParticipants.Add(participant.RepositoryId);
             plan.Basis.Add($"participant-publication:{participant.RepositoryId}:{Digest(pending)}");
             Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
                 "The participant has a settled documentation publication awaiting its graph refresh.",
                 "Retry the participant's publication in its original scope before relying on its workspace projection.", blocking);
         }
+    }
+
+    private static bool InspectWorkspaceParticipantRecovery(Plan plan, CisRepositoryContext participant, bool blocking = true)
+    {
+        var ownMarker = plan.PublicationTransactionId is { } transactionId && plan.Authority is { } authority
+            ? WorkspaceMarker(participant, transactionId, authority.RepositoryId) : null;
+        if (!HasWorkspaceParticipantRecovery(participant, ownMarker)) return false;
+        plan.UnsettledParticipants.Add(participant.RepositoryId);
+        plan.Basis.Add($"workspace-participant-publication:{participant.RepositoryId}:interrupted");
+        Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", PendingWorkspace,
+            "The participant has a workspace publication awaiting authority recovery.",
+            "Resolve the matching publication in its workspace authority before refreshing this participant.", blocking);
+        return true;
     }
 
     private static bool BeginGraphPublication(CisRepositoryContext authority, Plan verified, string transactionId)
@@ -333,10 +391,32 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static bool Interrupted(CisRepositoryContext context) => Directory.Exists(SafePath(context, Pending));
 
-    private static void ClearJournal(CisRepositoryContext context, int count)
+    private static void ClearJournal(Plan plan, CisRepositoryContext context, int count, PublicationRecovery recovery,
+        IReadOnlyList<CisRepositoryContext> marked)
     {
-        var archive = RecoveryRoot + "/settled-" + Guid.NewGuid().ToString("N");
+        var archive = RecoveryRoot + "/settled-" + recovery.TransactionId;
         Directory.Move(SafePath(context, Pending), SafePath(context, archive));
+        var markersSettled = true;
+        foreach (var participant in marked)
+        {
+            try
+            {
+                var path = SafePath(participant, PendingWorkspace);
+                var expected = WorkspaceMarker(participant, recovery.TransactionId, context.RepositoryId);
+                if (!WorkspaceMarkerMatches(path, expected))
+                    throw new InvalidDataException("A workspace participant marker no longer matches this publication.");
+                File.Delete(path);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { }
+            catch (Exception exception) when (IsPublicationFailure(exception))
+            {
+                markersSettled = false;
+                Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", PendingWorkspace,
+                    "Canonical files are settled, but the participant's workspace publication marker could not be retired.",
+                    "Verify the matching settled journal in the workspace authority before removing this marker.");
+            }
+        }
+        if (!markersSettled) return;
         try
         {
             for (var index = 0; index < count; index++) File.Delete(SafePath(context, archive + $"/{index}.original"));
@@ -344,13 +424,13 @@ internal sealed partial class DocumentationMaintenanceService
             File.Delete(SafePath(context, archive + "/publication.json"));
             Directory.Delete(SafePath(context, archive), recursive: false);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (IsPublicationFailure(exception))
         {
             // The committed settlement is visible. The local retention process can clear the recovery copies.
         }
     }
 
-    private static void ReplaceIfCurrent(string path, byte[]? expected, byte[]? replacement, string displaced)
+    private static void ReplaceIfCurrent(string path, byte[]? expected, byte[]? replacement, string displaced, bool durable = false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var staged = displaced + StagedSuffix;
@@ -363,6 +443,7 @@ internal sealed partial class DocumentationMaintenanceService
                 using var output = new FileStream(staged, FileMode.CreateNew);
                 ownsStaged = true;
                 output.Write(replacement);
+                if (durable) output.Flush(flushToDisk: true);
             }
             if (expected is not null)
             {
@@ -429,7 +510,9 @@ internal sealed partial class DocumentationMaintenanceService
                 || group.Any(item => plan.SelectedFamilies.GetValueOrDefault(item.RepositoryId)?.Contains(kind) == true)
                 || priorContributors.Any(id => plan.SelectedFamilies.GetValueOrDefault(id)?.Contains(kind) == true)
                 || before is not null && previousBody is null && plan.SelectedFamilies.Values.Any(kinds => kinds.Contains(kind));
-            var complete = !missing && group.All(item => item.Family.Coverage == "complete" && item.Family.Facts.Count != 0);
+            var unsettled = group.Any(item => plan.UnsettledParticipants.Contains(item.RepositoryId))
+                || priorContributors.Overlaps(plan.UnsettledParticipants);
+            var complete = !missing && !unsettled && group.All(item => item.Family.Coverage == "complete" && item.Family.Facts.Count != 0);
             var members = group.SelectMany(item => item.Family.SourcePaths.Select(source => item.RepositoryId + ":" + source)).ToArray();
             var semantic = Digest(string.Join("\n", group.Select(item => item.RepositoryId + ":" + item.Family.SemanticDigest)));
             var sources = Digest(string.Join("\n", group.Select(item => item.RepositoryId + ":" + item.Family.SourceDigest)));
@@ -457,7 +540,13 @@ internal sealed partial class DocumentationMaintenanceService
                         "Commit the participant changes and refresh the authority projection before closing the change.");
             }
             var currency = "unassessed";
-            if (!complete)
+            if (unsettled)
+            {
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-010", path,
+                    "The workspace projection depends on an unsettled participant publication.",
+                    "Finish the participant publication before relying on or refreshing the projection.", required);
+            }
+            else if (!complete)
             {
                 Add(plan, context.RepositoryId, missing ? "CIS-DOC-MAINT-002" : "CIS-DOC-MAINT-003", path,
                     "The workspace projection does not have complete participant coverage.", "Restore required sources and reconcile their extraction findings.", required);
@@ -481,6 +570,7 @@ internal sealed partial class DocumentationMaintenanceService
                 }
                 else
                 {
+                    if (previousBody is not null) plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
                     currency = before == after ? "current" : "stale";
                     if (currency == "stale")
                     {
@@ -488,12 +578,10 @@ internal sealed partial class DocumentationMaintenanceService
                             "Preview and apply workspace documentation maintenance.", required);
                         if (required) plan.Writes.Add(new(context, path, before, after));
                     }
-                    else
-                        plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
                 }
             }
             plan.Obligations.Add(new(context.RepositoryId, "workspace-observed-" + kind, path, "required",
-                complete ? "complete" : missing ? "unavailable" : "partial", currency,
+                complete ? "complete" : missing || unsettled ? "unavailable" : "partial", currency,
                 before is null ? "missing" : Metadata(before, "status") ?? "unassessed", group.Sum(item => item.Family.Facts.Count),
                 members, semantic, sources));
         }
@@ -501,7 +589,7 @@ internal sealed partial class DocumentationMaintenanceService
         if (catalogs.Read(context.CatalogPath).Catalog is { } existingCatalog)
         {
             PlanReferenceNavigation(plan, context, existingCatalog, entries);
-            PlanCatalog(plan, context, existingCatalog, entries);
+            PlanCatalog(plan, context, existingCatalog, entries.OrderBy(entry => entry.Path, StringComparer.Ordinal).ToArray());
         }
     }
 

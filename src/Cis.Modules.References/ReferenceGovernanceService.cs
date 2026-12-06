@@ -100,7 +100,7 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                 ? ParseCanonical(provider.Kind, canonicalPath, context, diagnostics)
                 : [];
             if (provider is BuiltInReferenceProvider && facts.Applicability == "optional"
-                && IsSourceBackedFamily(provider.Kind) && canonical.Any(entry => IsLocal(entry, context.RepositoryId)
+                && IsSourceBackedFamily(provider.Kind) && canonical.Any(entry => !entry.Historical && IsLocal(entry, context.RepositoryId)
                     && (entry.Status.Equals("Active", StringComparison.OrdinalIgnoreCase) || entry.Status.Equals("Verified", StringComparison.OrdinalIgnoreCase))
                     && entry.Evidence.Any(LooksLikePath)))
             {
@@ -446,10 +446,10 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         string repositoryId)
     {
         var lookup = new Dictionary<string, CanonicalReferenceEntry>(StringComparer.Ordinal);
-        foreach (var entry in canonical)
+        foreach (var entry in canonical.Where(item => !item.Historical))
             foreach (var alias in entry.Aliases.Append(entry.Identity).Select(Normalize).Where(item => item.Length > 0))
                 lookup.TryAdd(alias, entry);
-        var exact = canonical.GroupBy(EntryKey, StringComparer.Ordinal)
+        var exact = canonical.Where(item => !item.Historical).GroupBy(EntryKey, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         return observations.Select(item =>
         {
@@ -506,16 +506,30 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         var lines = normalized.Split('\n');
         var managed = ManagedTableBounds(normalized);
         var lastLine = managed?.End ?? lines.Length;
+        var result = new List<CanonicalReferenceEntry>();
         if (FindCanonicalTable(kind, lines, managed) is { } table)
         {
-            var (index, headers, aliases, identityHeader, managedGeneric) = table;
+            ReadRows(table, historical: false);
+            if (kind == "package-catalogue" && managed is not null
+                && FindCanonicalTable(kind, lines, (table.Index + 2, lastLine)) is { } retained
+                && retained.Headers.Contains("Inventory", StringComparer.OrdinalIgnoreCase))
+                ReadRows(retained, historical: true);
+            return result;
+        }
+        if (managed is not null) return [];
+        diagnostics.Add(Diagnostic("CIS-REF-CANON-002", "error", kind,
+            $"Canonical reference has no recognized table: {relativePath}", "Restore the seeded table headers or migrate the document explicitly.", [relativePath]));
+        return [];
+
+        void ReadRows(CanonicalTable section, bool historical)
+        {
+            var (index, headers, aliases, identityHeader, managedGeneric) = section;
             if (headers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != headers.Count)
             {
                 diagnostics.Add(Diagnostic("CIS-REF-CANON-004", "error", kind, $"Canonical table has duplicate headers: {relativePath}",
                     "Use one column per header before reconciling the reference.", [relativePath]));
-                return [];
+                return;
             }
-            var result = new List<CanonicalReferenceEntry>();
             for (var row = index + 2; row < lastLine && lines[row].TrimStart().StartsWith('|'); row++)
             {
                 var cells = Cells(lines[row]);
@@ -550,14 +564,9 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                     .SelectMany(item => item.Value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToArray();
                 var status = values.FirstOrDefault(item => item.Key.Equals("Status", StringComparison.OrdinalIgnoreCase)).Value ?? "unknown";
                 result.Add(new(kind, identity, display, status, Hash(lines[row]), entryAliases.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                    evidence, relativePath, row + 1, scope, key, physical ? PhysicalDigest(kind, values) : null));
+                    evidence, relativePath, row + 1, scope, key, physical ? PhysicalDigest(kind, values) : null) { Historical = historical });
             }
-            return result;
         }
-        if (managed is not null) return [];
-        diagnostics.Add(Diagnostic("CIS-REF-CANON-002", "error", kind,
-            $"Canonical reference has no recognized table: {relativePath}", "Restore the seeded table headers or migrate the document explicitly.", [relativePath]));
-        return [];
     }
 
     private static (int Start, int End)? ManagedTableBounds(string content)
@@ -711,7 +720,8 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         catch (JsonException exception) { errors.Add($"Reference state is invalid JSON: {exception.Message}"); return null; }
     }
 
-    private static bool IsCurrent(CanonicalReferenceEntry entry) => entry.Status is not ("Planned" or "Draft" or "Deprecated" or "Withdrawn" or "Archived" or "Retired");
+    private static bool IsCurrent(CanonicalReferenceEntry entry) => !entry.Historical
+        && entry.Status is not ("Planned" or "Draft" or "Deprecated" or "Withdrawn" or "Archived" or "Retired");
     private static bool LooksLikePath(string value)
         // Repository classification also records package-detection labels in Evidence.
         => !Regex.IsMatch(value, @"^@[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+ package dependency$", RegexOptions.CultureInvariant)

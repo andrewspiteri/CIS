@@ -22,6 +22,10 @@ internal sealed partial class DocumentationMaintenanceService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var generated = new Dictionary<(string Source, string Name), string>();
         var emitted = new HashSet<(string Id, string State)>();
+        var ambiguousEventNames = events ? facts.Where(fact => !HasExplicitLifecycleId(events, fact.Identity))
+            .GroupBy(fact => fact.DisplayName, StringComparer.Ordinal)
+            .Where(group => group.Select(fact => fact.SourcePath).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal) : null;
         TableHeader(output, qualify(headers));
         foreach (var fact in facts.OrderBy(fact => HasExplicitLifecycleId(events, fact.Identity)))
         {
@@ -35,8 +39,10 @@ internal sealed partial class DocumentationMaintenanceService
                 : row.GetValueOrDefault(headers[1]) == name).ToArray();
             var states = matches.Where(row => events || row.GetValueOrDefault("State") == state).ToArray();
             var provenance = events ? "Evidence" : "Meaning";
-            var known = FindLifecycleRow(states, fact.SourcePath, headers[0], provenance);
-            var retained = known ?? FindLifecycleRow(matches, fact.SourcePath, headers[0], provenance);
+            var requireMatchingSource = events && !explicitId;
+            var permitUnlocated = ambiguousEventNames?.Contains(name) != true;
+            var known = FindLifecycleRow(states, fact.SourcePath, headers[0], provenance, requireMatchingSource, permitUnlocated);
+            var retained = known ?? FindLifecycleRow(matches, fact.SourcePath, headers[0], provenance, requireMatchingSource, permitUnlocated);
             if (explicitId && retained?.GetValueOrDefault(headers[1]) is { Length: > 0 } retainedName) name = retainedName;
             var id = retained?.GetValueOrDefault(headers[0])
                 ?? (explicitId ? fact.Identity : AllocateLifecycleId(events, fact, name, reserved, generated));
@@ -77,7 +83,7 @@ internal sealed partial class DocumentationMaintenanceService
 
             var version = string.Join(", ", group.Select(item => Property(item, "version")).Where(value => value.Length > 0)
                 .Distinct(StringComparer.Ordinal));
-            var dependencyClass = string.Join(", ", group.Select(item => Property(item, "dependencyClass"))
+            var dependencyClass = string.Join(", ", group.Select(item => Property(item, "dependencyClass")).Where(value => value.Length > 0)
                 .Distinct(StringComparer.Ordinal));
             var evidence = Keep("Evidence", "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             foreach (var source in group.Select(item => item.SourcePath).Distinct(StringComparer.Ordinal))
@@ -89,20 +95,46 @@ internal sealed partial class DocumentationMaintenanceService
             if (!emitted.Add(package + "@" + owner)) continue;
             TableRow(output, qualify([package, owner, Keep("Purpose", "Declared package dependency"),
                 version.Length > 0 ? version : Keep("Version policy", "See dependency manifest"),
-                Keep("Dependency class", dependencyClass), Keep("Status", "Draft"), string.Join("; ", evidence)]));
+                dependencyClass.Length > 0 ? dependencyClass : Keep("Dependency class", "unknown"),
+                PackageLifecycle(known?.GetValueOrDefault("Status")), string.Join("; ", evidence)]));
         }
-        foreach (var (identity, row) in historical)
-            if (emitted.Add(identity))
-                TableRow(output, qualify(headers.Select(header => row.GetValueOrDefault(header, "unknown"))));
+        var retained = historical.Where(item => !emitted.Contains(item.Key)).Select(item => item.Value).ToArray();
+        if (retained.Length == 0) return;
+        output.Append("\n### Retained package records\n\n");
+        TableHeader(output, qualify(headers.Append("Inventory")));
+        foreach (var row in retained)
+            TableRow(output, qualify(headers.Select(header => header == "Status" ? PackageLifecycle(row.GetValueOrDefault(header))
+                : row.GetValueOrDefault(header, "unknown")).Append("Historical")));
     }
 
-    private static IReadOnlyDictionary<string, string>? FindLifecycleRow(IReadOnlyList<IReadOnlyDictionary<string, string>> rows,
-        string source, string idHeader, string provenance)
+    private static string PackageLifecycle(string? status) => status?.ToLowerInvariant() switch
     {
-        var matches = rows.Where(row => row.GetValueOrDefault(provenance)?.Contains(source, StringComparison.Ordinal) == true).ToArray();
+        "planned" => "Planned",
+        "verified" => "Verified",
+        "deprecated" => "Deprecated",
+        "withdrawn" => "Withdrawn",
+        _ => "Draft",
+    };
+
+    private static IReadOnlyDictionary<string, string>? FindLifecycleRow(IReadOnlyList<IReadOnlyDictionary<string, string>> rows,
+        string source, string idHeader, string provenance, bool requireMatchingSource, bool permitUnlocated)
+    {
+        var matches = rows.Where(row => requireMatchingSource
+            ? EvidenceLocations(row).Any(location => location == source || location.StartsWith(source + ":", StringComparison.Ordinal)
+                || location.StartsWith(source + "#", StringComparison.Ordinal))
+            : row.GetValueOrDefault(provenance)?.Contains(source, StringComparison.Ordinal) == true).ToArray();
+        if (matches.Length == 0 && requireMatchingSource
+            && (!permitUnlocated || rows.Any(row => EvidenceLocations(row).Any(HasSourceLocator)))) return null;
         var candidates = matches.Length > 0 ? matches : rows;
         return candidates.Select(row => row[idHeader]).Distinct(StringComparer.Ordinal).Take(2).Count() == 1 ? candidates[0] : null;
+
+        IEnumerable<string> EvidenceLocations(IReadOnlyDictionary<string, string> row) =>
+            (row.GetValueOrDefault(provenance) ?? "").Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(location => location.Trim('`', ' ').Replace('\\', '/'));
     }
+
+    private static bool HasSourceLocator(string location)
+        => location.Contains('/') || location.Contains('\\') || LifecycleSourceFile().IsMatch(location);
 
     private static bool HasExplicitLifecycleId(bool events, string identity)
         => identity.StartsWith(events ? "EVT-" : "WF-", StringComparison.OrdinalIgnoreCase)
@@ -170,4 +202,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     [GeneratedRegex(@"[^A-Z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex LifecycleIdSeparators();
+
+    [GeneratedRegex(@"\.[A-Za-z0-9]{1,12}(?::[0-9]+(?:-[0-9]+)?|#.*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex LifecycleSourceFile();
 }

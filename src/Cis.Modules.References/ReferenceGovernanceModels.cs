@@ -20,7 +20,10 @@ public sealed record CanonicalReferenceEntry(
     int Line,
     string? RepositoryId = null,
     string? CanonicalKey = null,
-    string? PhysicalDigest = null);
+    string? PhysicalDigest = null)
+{
+    public bool Historical { get; init; }
+}
 
 public sealed record ReferenceObservationState(
     string Kind,

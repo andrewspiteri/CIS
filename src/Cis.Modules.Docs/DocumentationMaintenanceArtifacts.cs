@@ -278,7 +278,7 @@ internal sealed partial class DocumentationMaintenanceService
         var fieldIndent = entryIndent + "  ";
         var known = parsed.Documents.ToList();
         var after = new StringBuilder();
-        foreach (var entry in entries.OrderBy(item => item.Path, StringComparer.Ordinal))
+        foreach (var entry in entries)
         {
             var collisions = known.Where(prior =>
                 prior.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase)
@@ -379,11 +379,9 @@ internal sealed partial class DocumentationMaintenanceService
             return;
         }
 
-        if (after == planned)
-        {
-            if (current < 0 && HasManagedRegion(before)) plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
-            return;
-        }
+        if (before is not null && TryManagedRegion(before, out _, out _))
+            plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
+        if (after == planned) return;
         Add(plan, context.RepositoryId, "CIS-DOC-MAINT-008", path, "Reference navigation needs to reflect the observed documents.",
             "Apply the proposed managed navigation update.");
         var write = new Write(context, path, before, after);

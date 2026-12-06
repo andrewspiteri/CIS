@@ -81,6 +81,17 @@ public sealed class ReferenceGovernanceTests
             """, ["OrderStatus.Closed", "OrderStatus.Open", "STATE-ORDER-OPEN", "WF-ORDER"]
         },
         {
+            "workflow-state-dictionary", "src/workflow.ts", """
+            const example = "enum SampleStatus { Ghost }";
+            // enum CommentStatus { Ghost }
+            export enum /* states */ OrderStatus {
+                Open = "open,Paused,closed // literal }",
+                Pending /* ,CommentGhost, */ = 'it\'s,Interrupted,still',
+                Closed = "closed", // ,LineGhost,
+            }
+            """, ["OrderStatus.Closed", "OrderStatus.Open", "OrderStatus.Pending"]
+        },
+        {
             "screen-route-map", "web/links.js", """
             assert.doesNotMatch(html, /<img|<script|href=/u);
             const route = { path: "/features" };
@@ -112,6 +123,65 @@ public sealed class ReferenceGovernanceTests
         Assert.Equal(expected, family.Observations.Select(item => item.Identity).Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal));
         Assert.All(family.Observations, item => Assert.True(item.Line > 0));
+    }
+
+    [Theory]
+    [InlineData("src/Workflow.cs", """
+        public enum OrderStatus { Open }
+        #if FEATURE
+        public enum FeatureStatus { Hidden }
+        #endif
+        """, "unresolved C# preprocessor symbols", "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        public enum OrderStatus
+        {
+        #if FEATURE
+            Hidden,
+        #endif
+            Open
+        }
+        """, "unresolved C# preprocessor symbols", "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #if !FEATURE
+        public enum OrderStatus { Open }
+        #endif
+        """, "unresolved C# preprocessor symbols", "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #if FEATURE
+        public enum FeatureStatus { Hidden }
+        #endif
+        """, "unresolved C# preprocessor symbols", null)]
+    [InlineData("src/workflow.ts", """
+        enum OrderStatus { Open = 1 }
+        enum ComputedStatus { Some = classify(1, Ghost, 2), Closed = 2 }
+        """, "outside the supported member forms", "OrderStatus.Open")]
+    [InlineData("src/Workflow.cs", """
+        #if FEATURE
+        public enum Unrelated { One }
+        #endif
+        public enum OrderStatus { Open }
+        """, null, "OrderStatus.Open")]
+    public void Assess_DistinguishesKnownWorkflowStatesFromIncompleteEnumCoverage(string path, string source,
+        string? limitation, string? knownIdentity)
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace(path, source);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var assessment = service.Assess(repository.Path);
+            var workflow = Assert.Single(assessment.Families, family => family.Kind == "workflow-state-dictionary");
+            Assert.Equal("required", workflow.Applicability);
+            Assert.Equal(limitation is null ? "complete" : "partial", workflow.Coverage);
+            Assert.Equal(knownIdentity is null ? [] : new[] { knownIdentity }, workflow.Facts.Select(fact => fact.Identity));
+            if (limitation is null)
+                Assert.DoesNotContain(assessment.Findings, finding => finding.Kind == workflow.Kind && finding.Code == "CIS-DOC-MAINT-003");
+            else
+                Assert.Contains(assessment.Findings, finding => finding.Kind == workflow.Kind && finding.Code == "CIS-DOC-MAINT-003"
+                    && finding.Message.Contains(limitation, StringComparison.Ordinal) && finding.Evidence.Contains(path));
+        }
     }
 
     [Theory]

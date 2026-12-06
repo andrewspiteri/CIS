@@ -114,6 +114,136 @@ public sealed partial class CisHostBuilderTests
     }
 
     [Fact]
+    public void InterruptedWorkspacePublicationBlocksStandaloneParticipantUntilRecovery()
+    {
+        var root = Directory.CreateTempSubdirectory("cis-docs-recovery-").FullName;
+        try
+        {
+            const string workspaceMarker = ".cis/local/documentation-maintenance/workspace-pending.json";
+            const string pendingJournal = ".cis/local/documentation-maintenance/pending";
+            const string schema = "CREATE TABLE stock.original_item (id int PRIMARY KEY);";
+            var authority = Path.Combine(root, "authority");
+            var participant = Path.Combine(root, "participant");
+            Initialize(authority, "authority");
+            Initialize(participant, "participant");
+            Write(authority, ".cis/workspace.yml", """
+                schema_version: 2
+                ecosystem:
+                  id: sample
+                  name: Sample
+                product:
+                  id: sample
+                  name: Sample
+                repositories:
+                  - id: authority
+                    path: .
+                    documentation_root: docs
+                    role: authority
+                    participation: owned
+                    relationship: none
+                  - id: participant
+                    path: ../participant
+                    documentation_root: docs
+                    role: participant
+                    participation: owned
+                    relationship: none
+                """);
+            Write(participant, "schema.sql", schema);
+            var graph = new PublicationProbe();
+            var capture = new CaptureProbeModule();
+            using var application = new CisHostBuilder().AddModule(new RepositoryModule()).AddModule(new ReferencesModule())
+                .AddModule(new DocsModule()).AddModule(graph).AddModule(capture).Build();
+
+            var marker = Path.Combine(participant, workspaceMarker);
+            var journal = Path.Combine(authority, pendingJournal);
+            var diagram = Path.Combine(participant, "docs/references/erd.md");
+            var workspaceDiagram = Path.Combine(authority, "docs/references/workspace-observed-erd.md");
+            var initial = Apply("--workspace", authority);
+            Assert.True(initial.ExitCode == 0, initial.StandardOutput + initial.StandardError);
+            Assert.False(File.Exists(marker));
+            Assert.False(Directory.Exists(journal));
+            var originalWorkspaceDiagram = File.ReadAllText(workspaceDiagram);
+            var originalParticipantDiagram = File.ReadAllText(diagram);
+
+            Write(participant, "schema.sql", "CREATE TABLE stock.changed_item (id int PRIMARY KEY);");
+            var concurrentEdit = false;
+            graph.BeforeDiscover = context =>
+            {
+                if (context.RepositoryId != "participant" || !File.Exists(diagram)
+                    || !File.ReadAllText(diagram).Contains("changed_item", StringComparison.Ordinal)) return;
+                Assert.True(File.Exists(marker));
+                if (concurrentEdit) File.AppendAllText(workspaceDiagram, "\nConcurrent workspace edit.\n");
+                throw new JsonException("Fixture interrupted publication.");
+            };
+            var restored = Apply("--workspace", authority);
+            Assert.Equal(5, restored.ExitCode);
+            using (var report = JsonDocument.Parse(restored.StandardOutput))
+                Assert.Equal("restored", report.RootElement.GetProperty("operation").GetString());
+            Assert.Equal(originalParticipantDiagram, File.ReadAllText(diagram));
+            Assert.False(File.Exists(marker));
+            Assert.False(Directory.Exists(journal));
+
+            concurrentEdit = true;
+            var failed = Apply("--workspace", authority);
+            graph.BeforeDiscover = null;
+            Assert.Equal(5, failed.ExitCode);
+            using (var report = JsonDocument.Parse(failed.StandardOutput))
+                Assert.Equal("recovery-required", report.RootElement.GetProperty("operation").GetString());
+            Assert.Equal(originalParticipantDiagram, File.ReadAllText(diagram));
+            using var reverse = JsonDocument.Parse(File.ReadAllText(marker));
+            using var recovery = JsonDocument.Parse(File.ReadAllText(Path.Combine(journal, "publication.json")));
+            var transaction = recovery.RootElement.GetProperty("transactionId").GetString();
+            Assert.Equal(transaction, reverse.RootElement.GetProperty("transactionId").GetString());
+            Assert.Equal("authority", reverse.RootElement.GetProperty("authorityRepositoryId").GetString());
+            Assert.Equal("participant", reverse.RootElement.GetProperty("participantRepositoryId").GetString());
+            Assert.Equal("participant", Assert.Single(recovery.RootElement.GetProperty("participantRepositoryIds").EnumerateArray()).GetString());
+
+            Write(participant, "schema.sql", schema);
+            var blocked = Run("--repo", participant, "--check");
+            Assert.Equal(5, blocked.ExitCode);
+            Assert.Contains(workspaceMarker, blocked.StandardOutput, StringComparison.Ordinal);
+            Assert.Contains("awaiting authority recovery", blocked.StandardOutput, StringComparison.Ordinal);
+            var blockedApply = Apply("--repo", participant);
+            Assert.Equal(5, blockedApply.ExitCode);
+            using (var report = JsonDocument.Parse(blockedApply.StandardOutput))
+                Assert.Equal("conflict", report.RootElement.GetProperty("operation").GetString());
+            Assert.Equal(originalParticipantDiagram, File.ReadAllText(diagram));
+
+            File.WriteAllText(workspaceDiagram, originalWorkspaceDiagram);
+            Directory.Move(journal, Path.Combine(Path.GetDirectoryName(journal)!, $"settled-{transaction}"));
+            Assert.Equal(5, Run("--repo", participant, "--check").ExitCode);
+            File.Delete(marker);
+            var recovered = Run("--repo", participant, "--check");
+            Assert.True(recovered.ExitCode == 0, recovered.StandardOutput + recovered.StandardError);
+
+            CisCommandCapture Run(string mode, string path, params string[] args)
+                => capture.Dispatcher!.Capture(["docs", "refresh", mode, path, .. args, "--format", "json"]);
+
+            CisCommandCapture Apply(string mode, string path)
+            {
+                var preview = Run(mode, path, "--dry-run");
+                Assert.True(preview.ExitCode == 0, preview.StandardOutput + preview.StandardError);
+                using var report = JsonDocument.Parse(preview.StandardOutput);
+                return Run(mode, path, "--yes", "--plan-hash", report.RootElement.GetProperty("planHash").GetString()!);
+            }
+        }
+        finally { DeleteTemporaryRepository(root); }
+
+        static void Initialize(string path, string id)
+        {
+            Write(path, ".cis/repository.yml", $"schema_version: 1\nrepository:\n  id: {id}\ndocumentation_root: docs\n");
+            Write(path, "docs/catalog.yml", $"schema_version: 1\nrepository: {id}\ndocuments: []\n");
+        }
+
+        static void Write(string root, string relative, string body)
+        {
+            var path = Path.Combine(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, body);
+        }
+    }
+
+    [Fact]
     public void DocumentationPublicationRollbackPreservesAnInheritedGraphMarker()
     {
         const string markerPath = ".cis/local/documentation-maintenance/graph-pending.json";
@@ -216,45 +346,86 @@ public sealed partial class CisHostBuilderTests
     }
 
     [Fact]
+    public void DocumentationPublicationKeepsSameNamedEventsWithTheirOwnSources()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        fixture.Write("src/Orders/CreatedEvent.cs", "namespace Orders; public record CreatedEvent; public record PendingEvent;");
+        fixture.Write("src/Billing/CreatedEvent.cs", "namespace Billing; public record CreatedEvent; public record PendingEvent;");
+        const string reference = "docs/references/event-dictionary.md";
+        fixture.Write(reference, ReferenceForAdoption("event-dictionary", """
+            | Event ID | Event name | Event type | Producer | Consumers | Triggering command | Payload summary | Ordering / idempotency | Sensitivity | Status | Evidence |
+            | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+            | EVT-ORDERS-CREATED | CreatedEvent | domain | orders | accounting | create order | Order number | unknown | internal | Verified | src/Orders/CreatedEvent.cs:1 |
+            | EVT-PREVIOUS-PENDING | PendingEvent | unknown | unknown | unknown | unknown | unknown | unknown | unknown | Draft | unknown |
+            """));
+
+        var result = fixture.ApplyPreview();
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        var rows = ManagedPublicationTable(fixture.Read(reference)).Split('\n')
+            .Where(line => line.StartsWith("| EVT-", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(4, rows.Length);
+        Assert.Contains(rows, row => row.StartsWith("| EVT-ORDERS-CREATED | CreatedEvent | domain | orders |", StringComparison.Ordinal)
+            && row.Contains("| Verified | src/Orders/CreatedEvent.cs |", StringComparison.Ordinal));
+        Assert.Contains(rows, row => row.StartsWith("| EVT-BILLING-CREATED-EVENT | CreatedEvent | unknown | unknown |", StringComparison.Ordinal)
+            && row.Contains("| Draft | src/Billing/CreatedEvent.cs |", StringComparison.Ordinal));
+        Assert.Contains(rows, row => row.StartsWith("| EVT-ORDERS-PENDING-EVENT | PendingEvent |", StringComparison.Ordinal));
+        Assert.Contains(rows, row => row.StartsWith("| EVT-BILLING-PENDING-EVENT | PendingEvent |", StringComparison.Ordinal));
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+    }
+
+    [Fact]
     public void DocumentationPublicationKeepsPackageStatusesInCanonicalInventory()
     {
         using var fixture = new DocumentationPublicationFixture(buildGraph: true);
         const string project = "src/Example/Example.csproj";
+        const string package = "src/Web/package.json";
         const string reference = "docs/references/package-catalogue.md";
         fixture.Write(project, """
-            <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.2.3" /></ItemGroup></Project>
+            <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.2.3" /><PackageReference Include="Example.Removed" Version="1.0.0" /></ItemGroup></Project>
             """);
+        fixture.Write(package, """{"name":"web","dependencies":{"widget-kit":"1.0.0"}}""");
         fixture.Write(reference, ReferenceForAdoption("package-catalogue", """
             | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
             | --- | --- | --- | --- | --- | --- | --- |
             | Example.Client | example | Approved API client | Pin compatible release | package-reference | Active | src/Example/Example.csproj:1 |
-            | Example.Old | example | Replaced by Example.Client | Previously pinned | package-reference | Deprecated | src/Example/Example.csproj:1 |
+            | Example.Old | example | Replaced by Example.Client | Previously pinned | package-reference | Deprecated | https://example.invalid/repository/blob/029a27ef770a4f6ffd7247e813d8724c69cfb027/src/Example/Example.csproj#L3 |
+            | Example.Removed | example | Reviewed previous dependency | Pin 1.0.0 | package-reference | Verified | src/Example/Example.csproj:1 |
+            | widget-kit | web | Reviewed toolbox | Pin compatible release | dependencies | Verified | src/Web/package.json |
             """));
 
         var result = fixture.ApplyPreview();
         Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
         Assert.Contains("| Example.Client | example | Approved API client | 1.2.3 |", ManagedPublicationTable(fixture.Read(reference)), StringComparison.Ordinal);
-        AssertStatuses();
+        AssertStatuses(removedPackageIsHistorical: false);
 
         fixture.Write(project, """
             <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.4.0" /></ItemGroup></Project>
             """);
+        fixture.Write(package, """{"name":"web","devDependencies":{"widget-kit":"1.0.0"}}""");
         var changed = fixture.ApplyPreview();
         Assert.True(changed.ExitCode == 0, changed.StandardOutput + changed.StandardError);
-        Assert.Contains("| Example.Client | example | Approved API client | 1.4.0 |", ManagedPublicationTable(fixture.Read(reference)), StringComparison.Ordinal);
-        AssertStatuses();
+        var managed = ManagedPublicationTable(fixture.Read(reference));
+        var history = managed.IndexOf("### Retained package records", StringComparison.Ordinal);
+        Assert.Contains("| Example.Client | example | Approved API client | 1.4.0 |", managed[..history], StringComparison.Ordinal);
+        Assert.Contains("| widget-kit | web | Reviewed toolbox | 1.0.0 | devDependencies | Verified |", managed[..history], StringComparison.Ordinal);
+        Assert.DoesNotContain("Example.Removed", managed[..history], StringComparison.Ordinal);
+        Assert.Contains("Example.Removed", managed[history..], StringComparison.Ordinal);
+        AssertStatuses(removedPackageIsHistorical: true);
         Assert.Equal(0, fixture.Run("--check").ExitCode);
 
-        void AssertStatuses()
+        void AssertStatuses(bool removedPackageIsHistorical)
         {
             var discovery = fixture.ReferenceDiscovery();
             using var report = JsonDocument.Parse(discovery.StandardOutput);
             var entries = report.RootElement.GetProperty("families").EnumerateArray()
                 .Single(family => family.GetProperty("kind").GetString() == "package-catalogue")
                 .GetProperty("canonicalEntries").EnumerateArray()
-                .ToDictionary(entry => entry.GetProperty("identity").GetString()!, entry => entry.GetProperty("status").GetString());
-            Assert.Equal("Active", entries["Example.Client@example"]);
-            Assert.Equal("Deprecated", entries["Example.Old@example"]);
+                .ToDictionary(entry => entry.GetProperty("identity").GetString()!);
+            Assert.Equal("Draft", entries["Example.Client@example"].GetProperty("status").GetString());
+            Assert.Equal("Deprecated", entries["Example.Old@example"].GetProperty("status").GetString());
+            Assert.True(entries["Example.Old@example"].GetProperty("historical").GetBoolean());
+            Assert.Equal("Verified", entries["Example.Removed@example"].GetProperty("status").GetString());
+            Assert.Equal(removedPackageIsHistorical, entries["Example.Removed@example"].GetProperty("historical").GetBoolean());
         }
     }
 
@@ -331,6 +502,7 @@ public sealed partial class CisHostBuilderTests
         public string? FailInspectionWhenPresent { get; set; }
         public int RefreshCount { get; private set; }
         public string? RecoveryMetadata { get; private set; }
+        public Action<CisRepositoryContext>? BeforeDiscover { get; set; }
 
         public void RegisterServices(IServiceCollection services)
         {
@@ -349,6 +521,7 @@ public sealed partial class CisHostBuilderTests
 
         public IReadOnlyList<CisBrdSourceEvidence> Discover(CisRepositoryContext context)
         {
+            BeforeDiscover?.Invoke(context);
             if (_failNextInspection || FailInspectionWhenPresent is { } path && File.Exists(Path.Combine(context.DocumentationPath, path)))
             {
                 var metadata = Path.Combine(context.RepositoryPath, ".cis/local/documentation-maintenance/pending/publication.json");

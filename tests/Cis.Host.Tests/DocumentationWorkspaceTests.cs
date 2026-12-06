@@ -56,11 +56,12 @@ public sealed partial class CisHostBuilderTests
             Write(owned, "package.json", """{"name":"owned-sample","dependencies":{"retired-dependency":"1.0.0"}}""");
 
             var probe = new CaptureProbeModule();
+            var scope = new ProjectionScopeFixture();
             using var application = new CisHostBuilder()
                 .AddModule(new RepositoryModule())
                 .AddModule(new ReferencesModule())
                 .AddModule(new DocsModule())
-                .AddModule(new ProjectionScopeFixture())
+                .AddModule(scope)
                 .AddModule(probe)
                 .Build();
             var dispatch = probe.Dispatcher!;
@@ -115,6 +116,13 @@ public sealed partial class CisHostBuilderTests
                 diagnostic.GetProperty("repositoryId").GetString() == "owned"
                 && diagnostic.GetProperty("artifact").GetString() == participantGraphMarker
                 && diagnostic.GetProperty("blocking").GetBoolean());
+            var authorityOnly = scope.Maintenance!.CheckWorkspace(authority, repositoryIds: ["authority"]);
+            var unsettledProjection = Assert.Single(authorityOnly.Obligations, item => item.Id == "workspace-observed-erd");
+            Assert.Equal("unavailable", unsettledProjection.Coverage);
+            Assert.Equal("unassessed", unsettledProjection.Currency);
+            Assert.Contains(authorityOnly.Diagnostics, item => item.Artifact == unsettledProjection.Artifact
+                && item.Message.Contains("unsettled participant publication", StringComparison.Ordinal));
+            Assert.DoesNotContain(authorityOnly.PlannedFiles, item => item.Path == unsettledProjection.Artifact);
             File.Delete(Path.Combine(owned, participantGraphMarker));
 
             const string packageProjection = "docs/references/workspace-observed-package-catalogue.md";
@@ -217,11 +225,13 @@ public sealed partial class CisHostBuilderTests
     {
         public string Name => "documentation-projection-fixture";
         public string Description => "Documentation projection fixture.";
+        public ICisDocumentationMaintenance? Maintenance { get; private set; }
 
         public void RegisterServices(IServiceCollection services)
             => services.AddSingleton<ICisDocumentationChangeScopeReader>(this);
 
-        public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services) { }
+        public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services)
+            => Maintenance = services.GetRequiredService<ICisDocumentationMaintenance>();
 
         public CisDocumentationChangeScope Read(string authorityRepository, string changeId) =>
             new(true, "HEAD", new Dictionary<string, string>(StringComparer.Ordinal) { ["owned"] = "HEAD" },

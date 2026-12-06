@@ -164,38 +164,54 @@ internal sealed class ProjectionReferenceProvider : TypeReferenceProvider
 internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
 {
     private static readonly Regex Stable = new("(?<![A-Za-z0-9_-])(?<key>(?:WF|STATE)-[A-Z0-9][A-Z0-9_-]*)(?![A-Za-z0-9_-])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex EnumName = new(@"\benum\s+@?[A-Za-z_][A-Za-z0-9_]*(?:State|Status)\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Enum = new(@"\benum\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:State|Status))\s*(?::\s*[A-Za-z_][A-Za-z0-9_.]*\s*)?\{(?<body>[^}]+)\}",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Comments = new(@"/\*[\s\S]*?\*/|//[^\r\n]*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Identifier = new(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     public override string Kind => "workflow-state-dictionary";
     public override string Description => "Workflow and lifecycle state identities.";
     public override IReadOnlyList<CisReferenceObservation> Discover(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
+        => Discover(source, out _);
+
+    internal IReadOnlyList<CisReferenceObservation> Discover(CisReferenceSourceFile source, out string? limitation)
     {
         var observations = Match(source,
             (Stable, match => (match.Groups["key"].Value, match.Groups["key"].Value, Aliases(match.Groups["key"].Value)))).ToList();
-        if (EnumName.IsMatch(source.Content))
+        limitation = null;
+        if (source.Content.Contains("enum", StringComparison.Ordinal))
         {
             if (source.RelativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             {
                 var tree = CSharpSyntaxTree.ParseText(source.Content);
-                foreach (var declaration in tree.GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>())
+                var root = tree.GetRoot();
+                var trivia = root.DescendantTrivia().ToArray();
+                var conditionals = trivia.Where(item => item.RawKind is (int)SyntaxKind.IfDirectiveTrivia
+                    or (int)SyntaxKind.EndIfDirectiveTrivia).ToArray();
+                var nextDirective = 0;
+                var conditionalDepth = 0;
+                foreach (var declaration in root.DescendantNodes().OfType<EnumDeclarationSyntax>()
+                    .Where(declaration => IsWorkflow(declaration.Identifier.ValueText)))
                 {
-                    var workflow = declaration.Identifier.ValueText;
-                    if (!workflow.EndsWith("State", StringComparison.Ordinal) && !workflow.EndsWith("Status", StringComparison.Ordinal)) continue;
-                    if (declaration.ContainsDiagnostics) throw new FormatException("A workflow enum declaration could not be interpreted.");
+                    while (nextDirective < conditionals.Length && conditionals[nextDirective].SpanStart < declaration.SpanStart)
+                        conditionalDepth += conditionals[nextDirective++].RawKind == (int)SyntaxKind.IfDirectiveTrivia ? 1 : -1;
+                    if (conditionalDepth > 0 || nextDirective < conditionals.Length && conditionals[nextDirective].SpanStart < declaration.Span.End)
+                        limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
+                    if (declaration.ContainsDiagnostics)
+                    {
+                        limitation ??= "A C# workflow enum declaration could not be interpreted.";
+                        continue;
+                    }
                     var line = 1 + tree.GetLineSpan(declaration.Identifier.Span).StartLinePosition.Line;
-                    Observe(workflow, declaration.Members.Select(member => member.Identifier.ValueText), line);
+                    Observe(declaration.Identifier.ValueText, declaration.Members.Select(member => member.Identifier.ValueText), line);
                 }
+                if (trivia.Where(item => item.RawKind == (int)SyntaxKind.DisabledTextTrivia).Any(ContainsWorkflowEnum))
+                    limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
             }
-            else foreach (Match declaration in Enum.Matches(source.Content))
+            else
             {
-                var members = Comments.Replace(declaration.Groups["body"].Value, "").Split(',')
-                    .Select(member => member.Split('=', 2)[0].Trim()).Where(member => Identifier.IsMatch(member));
-                var line = 1 + source.Content.AsSpan(0, declaration.Index).Count('\n');
-                Observe(declaration.Groups["name"].Value, members, line);
+                var declarations = WorkflowStateScriptEnums.Discover(source.Content, out var complete);
+                foreach (var declaration in declarations)
+                {
+                    var line = 1 + source.Content.AsSpan(0, declaration.Position).Count('\n');
+                    Observe(declaration.Name, declaration.Members, line);
+                }
+                if (!complete) limitation = "A workflow enum declaration uses syntax outside the supported member forms.";
             }
         }
         return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -210,6 +226,17 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
             }
         }
     }
+
+    private static bool ContainsWorkflowEnum(Microsoft.CodeAnalysis.SyntaxTrivia trivia)
+    {
+        var source = trivia.ToString();
+        return source.Contains("enum", StringComparison.Ordinal)
+            && CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>()
+                .Any(declaration => IsWorkflow(declaration.Identifier.ValueText));
+    }
+
+    private static bool IsWorkflow(string name)
+        => name.EndsWith("State", StringComparison.Ordinal) || name.EndsWith("Status", StringComparison.Ordinal);
 }
 
 internal sealed class StableLiteralReferenceProvider : BuiltInReferenceProvider

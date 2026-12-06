@@ -58,10 +58,27 @@ public sealed partial class DeliveryWorkflowTests
         var resolver = new CisRepositoryContextResolver();
         var changes = new ChangeDossierStore(resolver, workspaceRegistry: new WorkspaceRegistry(resolver),
             documentation: () => maintenance);
+        const string catalog = "docs/cis/catalog.yml";
+        var authorityCatalogBytes = File.ReadAllBytes(Path.Combine(fixture.Authority.Path, catalog));
         var created = changes.Create(new(fixture.Authority.Path, "Scoped change", "Verify retained participant scope.", []));
         Assert.True(created.Applied, string.Join("\n", created.Errors));
         var change = Assert.IsType<ChangeDossier>(created.Change);
-        Assert.Equal(3, change.RepositoryBaselines!.Count);
+        var saved = Assert.IsType<ChangeDossier>(changes.Read(fixture.Authority.Path, change.Id));
+        var baselines = saved.RepositoryBaselines;
+        Assert.NotNull(baselines);
+        Assert.Equal(3, baselines.Count);
+        var authority = Assert.Single(baselines, baseline => baseline.RepositoryId == "authority");
+        Assert.Equal("graph", authority.BaselineKind);
+        var authorityCatalog = Assert.Single(authority.CreationInputs!, input => input.Path == catalog);
+        Assert.Equal(Convert.ToBase64String(authorityCatalogBytes), authorityCatalog.RetainedDocumentationBase64);
+        foreach (var (id, repository) in new[] { ("first", fixture.First), ("second", fixture.Second) })
+        {
+            var participant = Assert.Single(baselines, baseline => baseline.RepositoryId == id);
+            Assert.Equal("graph", participant.BaselineKind);
+            var input = Assert.Single(participant.CreationInputs!, input => input.Path == catalog);
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(repository.Path, catalog)))), input.Digest);
+            Assert.All(participant.CreationInputs!, retained => Assert.Null(retained.RetainedDocumentationBase64));
+        }
         fixture.OptOut("authority");
         File.Delete(Path.Combine(fixture.Authority.Path, ".cis/workspace.yml"));
 

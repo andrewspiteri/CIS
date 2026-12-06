@@ -22,6 +22,7 @@ internal sealed class PostgreSqlColumn(string name, string type, PostgreSqlLocat
     public bool NotNull { get; set; }
     public string? Default { get; set; }
     public string? Generated { get; set; }
+    public bool IsIdentity { get; set; }
     public string? Collation { get; set; }
     public PostgreSqlLocation Source { get; set; } = source;
 

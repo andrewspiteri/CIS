@@ -186,7 +186,7 @@ internal sealed partial class DocumentationMaintenanceService
         var content = Read(context, path);
         if (content is null) return false;
         if (SamePortableText(before, content)) return true;
-        var additions = current.Documents.Except(prior.Documents).ToArray();
+        var additions = current.Documents.Where(entry => !prior.Documents.Contains(entry)).ToArray();
         if (additions.Length == 0 || prior.Documents.Except(current.Documents).Any()
             || additions.Any(entry => !verifiedEntry(entry.Path))) return false;
         var replay = new Plan(plan.Request);

@@ -32,11 +32,14 @@ internal sealed partial class DocumentationMaintenanceService
             || Git(context.RepositoryPath, "for-each-ref", "--format=%(refname)", "refs/heads") is not "";
     }
 
-    private static Dictionary<string, string> ReadGraphDelta(CisDocumentationGraphBasis baseline, IReadOnlyDictionary<string, string> current)
+    private sealed record GraphAuthoredInputs(IReadOnlyDictionary<string, CisRepositoryInput> Retained,
+        IReadOnlySet<string> Current);
+
+    private static Dictionary<string, string> ReadGraphDelta(IReadOnlyDictionary<string, CisRepositoryInput> previous,
+        IReadOnlyDictionary<string, string> current)
     {
-        var previous = baseline.Inputs.ToDictionary(item => item.Path, item => item.Digest, StringComparer.Ordinal);
         return previous.Keys.Concat(current.Keys).Distinct(StringComparer.Ordinal)
-            .Where(path => previous.GetValueOrDefault(path) != current.GetValueOrDefault(path))
+            .Where(path => previous.GetValueOrDefault(path)?.Digest != current.GetValueOrDefault(path))
             .ToDictionary(path => path, path => current.GetValueOrDefault(path) ?? "removed", StringComparer.Ordinal);
     }
 
@@ -91,7 +94,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     private void CheckDeclaredScope(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope change,
         IReadOnlyList<string> declared, IReadOnlyDictionary<string, HashSet<string>> bases,
-        IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog)
+        IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog, GraphAuthoredInputs? graphInputs)
     {
         var evidencePrefix = context == plan.Authority && change.EvidenceRoot is { } dossier ? dossier.TrimEnd('/') + "/" : null;
         var catalogPath = Relative(context, context.CatalogPath);
@@ -100,25 +103,62 @@ internal sealed partial class DocumentationMaintenanceService
             if (declared.Any(prefix => prefix == "." || path == prefix || path.StartsWith(prefix.TrimEnd('/') + "/", StringComparison.Ordinal))
                 || evidencePrefix is not null && path.StartsWith(evidencePrefix, StringComparison.Ordinal)) continue;
             var contributing = bases.Where(basis => basis.Value.Contains(path)).Select(basis => basis.Key).ToArray();
-            if (contributing.Length > 0 && contributing.All(commit =>
-                    path == catalogPath && catalog is not null && IsVerifiedCatalogUpdate(plan, context, path, commit, catalog)
-                    || IsVerifiedManagedUpdate(plan, context, path, commit))) continue;
+            if (graphInputs is not null)
+            {
+                var input = graphInputs.Retained.GetValueOrDefault(path);
+                if (Verified(ReadRetainedDocument(input), input is null, entry =>
+                    IsVerifiedManagedUpdate(plan, context, entry, ReadRetainedDocument(graphInputs.Retained.GetValueOrDefault(entry)),
+                        !graphInputs.Retained.ContainsKey(entry)))) continue;
+            }
+            else if (contributing.Length > 0 && contributing.All(commit =>
+            {
+                var existing = ReadGitFile(context, commit, path);
+                return Verified(existing, existing is null && IsAbsentFromGit(context, commit, path), entry =>
+                {
+                    var written = ReadGitFile(context, commit, entry);
+                    return IsVerifiedManagedUpdate(plan, context, entry, written, written is null && IsAbsentFromGit(context, commit, entry));
+                });
+            }))
+                continue;
             Add(plan, context.RepositoryId, "CIS-DOC-MAINT-001", path, "The actual change includes this path outside the declared scope.",
                 "Reconcile the change scope against the working tree.");
             plan.Invalid = true;
+
+            bool Verified(string? before, bool absent, Func<string, bool> verifiedEntry)
+            {
+                if (path != catalogPath || catalog is null)
+                    return IsVerifiedManagedUpdate(plan, context, path, before, absent);
+                if (before is not null && evidencePrefix is not null && plan.Request.ChangeId is { } changeId && changes is not null)
+                    before = changes.ReplayCatalogRegistration(context.RepositoryPath, changeId, before);
+                return IsVerifiedCatalogUpdate(plan, context, path, before, catalog, verifiedEntry);
+            }
         }
     }
 
-    private static bool IsVerifiedManagedUpdate(Plan plan, CisRepositoryContext context, string path, string commit)
+    private static bool IsAbsentFromGit(CisRepositoryContext context, string commit, string path)
+        => Git(context.RepositoryPath, "--literal-pathspecs", "ls-tree", "-z", commit, "--", path) is "";
+
+    private static string? ReadRetainedDocument(CisRepositoryInput? input)
+    {
+        const int maxEncodedLength = 4 * ((CisExecutionIdentity.MaximumRetainedDocumentationBytes + 2) / 3);
+        if (input?.RetainedDocumentationBase64 is not { Length: <= maxEncodedLength } encoded) return null;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(encoded); }
+        catch (FormatException) { return null; }
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != input.Digest) return null;
+        using var reader = new StreamReader(new MemoryStream(bytes));
+        return reader.ReadToEnd();
+    }
+
+    private static bool IsVerifiedManagedUpdate(Plan plan, CisRepositoryContext context, string path, string? prior, bool absent)
     {
         if (!plan.VerifiedManagedOutputs.Contains((context.RepositoryId, path))) return false;
         var document = Read(context, path);
         if (document is null || !TryManagedRegion(document, out var start, out var end)) return false;
         var preserved = document.Remove(start, end - start);
-        var prior = ReadGitFile(context, commit, path);
         if (prior is null)
         {
-            if (Git(context.RepositoryPath, "--literal-pathspecs", "ls-tree", "-z", commit, "--", path) is not "") return false;
+            if (!absent) return false;
             var title = Metadata(document, "title");
             var id = Metadata(document, "stable_id", nested: true);
             var type = Metadata(document, "type");
@@ -139,18 +179,20 @@ internal sealed partial class DocumentationMaintenanceService
         return NormalizeReceiptText(preserved).TrimEnd() == (cut < 0 ? normalized : normalized[..cut]).TrimEnd();
     }
 
-    private bool IsVerifiedCatalogUpdate(Plan plan, CisRepositoryContext context, string path, string commit, DocumentationCatalog current)
+    private bool IsVerifiedCatalogUpdate(Plan plan, CisRepositoryContext context, string path, string? before,
+        DocumentationCatalog current, Func<string, bool> verifiedEntry)
     {
-        var before = ReadGitFile(context, commit, path);
         if (before is null || catalogs.ReadContent(before).Catalog is not { SchemaVersion: 1 } prior) return false;
+        var content = Read(context, path);
+        if (content is null) return false;
+        if (SamePortableText(before, content)) return true;
         var additions = current.Documents.Except(prior.Documents).ToArray();
         if (additions.Length == 0 || prior.Documents.Except(current.Documents).Any()
-            || additions.Any(entry => !IsVerifiedManagedUpdate(plan, context, entry.Path, commit))) return false;
+            || additions.Any(entry => !verifiedEntry(entry.Path))) return false;
         var replay = new Plan(plan.Request);
         replay.Writes.Add(new(context, path, before, before));
         PlanCatalog(replay, context, prior, additions);
-        return replay.Diagnostics.Count == 0 && Read(context, path) is { } content
-            && SamePortableText(replay.Writes.Single().After, content);
+        return replay.Diagnostics.Count == 0 && SamePortableText(replay.Writes.Single().After, content);
     }
 
     private sealed record DebtEntry(string ObligationId, string Artifact, string SourceDigest, string Owner, string RemediationChange);
@@ -211,12 +253,94 @@ internal sealed partial class DocumentationMaintenanceService
         return false;
     }
 
+    private void InspectComprehensiveAuthoredResolutions(Plan plan, CisRepositoryContext context, string head,
+        IReadOnlyDictionary<string, string> workingDelta, IReadOnlyDictionary<string, string> workingAuthoredDelta,
+        DocumentationCatalog? catalog)
+    {
+        var owner = plan.Authority!;
+        var candidates = changes?.ListGitChanges(owner.RepositoryPath) ?? [];
+        var filename = ResolutionFilename(owner, context);
+        var comparisons = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
+        {
+            if (candidate.Scope.EvidenceRoot is not { } root) continue;
+            var relative = $"{root.TrimEnd('/')}/{filename}";
+            if (ReadOptionalReceipt(owner, relative) is { } content)
+            {
+                var basis = ReadRetainedResolution(content)?.ComparisonBase ?? CandidateGitBaseline(candidate, owner, context);
+                if (basis is not null && CommitId().IsMatch(basis)) comparisons.Add(basis);
+            }
+            if (!CisPathSafety.TryResolveUnderRoot(owner.RepositoryPath, relative[..^5], out var directory)
+                || !Directory.Exists(directory) || CisPathSafety.ContainsReparsePoint(owner.RepositoryPath, directory)) continue;
+            foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
+            {
+                var basis = Path.GetFileNameWithoutExtension(path);
+                if (CommitId().IsMatch(basis)) comparisons.Add(basis);
+            }
+        }
+
+        // A repository can have an open change that has not recorded its first
+        // disposition. Use its retained Git basis when no receipt anchors exist.
+        if (comparisons.Count == 0)
+            foreach (var candidate in candidates.Where(item => item.Scope.Valid && item.Status is not null
+                         && !item.Status.Equals("Closed", StringComparison.OrdinalIgnoreCase)))
+                if (CandidateGitBaseline(candidate, owner, context) is { } basis && CommitId().IsMatch(basis)) comparisons.Add(basis);
+
+        var assessed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var basis in comparisons)
+        {
+            var portable = new Dictionary<string, string>(StringComparer.Ordinal);
+            var revision = ResolveCommit(context, basis);
+            var delta = revision == basis ? ReadDelta(context, basis, portable) : null;
+            if (delta is null)
+            {
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", basis,
+                    "A retained comparison for authored documentation is unavailable.",
+                    "Restore its Git revision before relying on comprehensive readiness.");
+                continue;
+            }
+            plan.Basis.Add($"retained-base:{context.RepositoryId}:{basis}");
+            plan.Basis.AddRange(delta.Select(pair => $"retained-delta:{context.RepositoryId}:{basis}:{pair.Key}:{pair.Value}"));
+            assessed.UnionWith(delta.Keys);
+            InspectAuthoredResolutions(plan, context, null, basis, basis, portable, catalog, candidates: candidates);
+        }
+
+        plan.Basis.Add($"base:{context.RepositoryId}:{head}");
+        plan.Basis.AddRange(workingDelta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
+        var remaining = workingAuthoredDelta.Where(pair => !assessed.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        InspectAuthoredResolutions(plan, context, null, head, head, remaining, catalog, candidates: candidates);
+    }
+
     private void InspectAuthoredResolutions(Plan plan, CisRepositoryContext context, CisDocumentationChangeScope? change,
         string comparisonBase, string historicalBasis, IReadOnlyDictionary<string, string> delta, DocumentationCatalog? catalog,
-        IReadOnlySet<string>? graphInputs = null)
+        GraphAuthoredInputs? graphInputs = null, IReadOnlyList<CisDocumentationChangeCandidate>? candidates = null)
     {
         var authority = plan.Authority!;
         var docs = context.DocumentationRoot.TrimEnd('/') + "/";
+        var participants = authority.RepositoryId != context.RepositoryId;
+        var filename = ResolutionFilename(authority, context);
+        candidates ??= change is null ? changes?.ListGitChanges(authority.RepositoryPath) ?? []
+            : [new CisDocumentationChangeCandidate(plan.Request.ChangeId!, change)];
+        foreach (var invalid in candidates.Where(item => !item.Scope.Valid && item.Scope.EvidenceRoot is not null))
+        {
+            var invalidDossier = invalid.Scope.EvidenceRoot!;
+            var relative = $"{invalidDossier.TrimEnd('/')}/{filename}";
+            var blocking = CandidateGitBaseline(invalid, authority, context) == comparisonBase
+                || ReadOptionalReceipt(authority, $"{relative[..^5]}/{comparisonBase}.json") is not null
+                || ReadRetainedResolution(ReadOptionalReceipt(authority, relative))?.ComparisonBase == comparisonBase
+                || authority == context && delta.Keys.Any(candidatePath => candidatePath.StartsWith(invalidDossier.TrimEnd('/') + "/", StringComparison.Ordinal));
+            var prior = plan.Diagnostics.FindIndex(item => item.Code == "CIS-DOC-MAINT-002"
+                && item.RepositoryId == context.RepositoryId && item.Artifact == invalidDossier);
+            if (prior >= 0)
+            {
+                if (blocking) plan.Diagnostics[prior] = plan.Diagnostics[prior] with { Blocking = true };
+                continue;
+            }
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", invalidDossier,
+                "A recorded Git change could not be read for the authored-impact check.",
+                "Restore its dossier and retained repository basis before relying on that comparison.", blocking);
+        }
         var adoptedContracts = (catalog?.Documents ?? []).Where(item =>
                 item.Type is "feature-specification" or "specification" or "api-contract" or "technical-intent" or "standard"
                 && item.Status.ToLowerInvariant() is "active" or "adopted" or "approved")
@@ -244,24 +368,15 @@ internal sealed partial class DocumentationMaintenanceService
         })));
         var evidencePaths = impacted.Select(item => item.Path).Concat(sourcePaths).ToHashSet(StringComparer.Ordinal);
         plan.Basis.Add($"authored:{context.RepositoryId}:{comparisonBase}:{sourceBasis}:{docBasis}");
-        var owner = change is null ? context : authority;
-        var participants = change is not null && owner.RepositoryId != context.RepositoryId;
-        var filename = participants ? $"documentation-resolutions/{Uri.EscapeDataString(context.RepositoryId)}.json"
-            : "documentation-resolutions.json";
-        var candidates = change is null ? changes?.ListGitChanges(context.RepositoryPath) ?? []
-            : [new CisDocumentationChangeCandidate(plan.Request.ChangeId!, change)];
+        var owner = authority;
         var path = change?.EvidenceRoot is { } dossier ? $"{dossier.TrimEnd('/')}/{filename}" : docs + "changes";
         ResolutionFile? priorRecord = null;
         string? priorText = null;
         var current = false;
-        foreach (var invalid in candidates.Where(item => !item.Scope.Valid))
-            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", $"{docs}changes/{invalid.ChangeId}",
-                "A recorded Git change could not be read for the authored-impact check.",
-                "Restore its dossier and retained repository basis before relying on the comparison.");
         foreach (var item in candidates.Where(item => item.Scope.Valid))
         {
             if (item.Scope.EvidenceRoot is not { } root) continue;
-            var candidateBaseline = change is null ? item.Scope.BaseRevision : historicalBasis;
+            var candidateBaseline = change is null ? CandidateGitBaseline(item, owner, context) : historicalBasis;
             if (candidateBaseline is null || graphInputs is null && !CommitId().IsMatch(candidateBaseline)) continue;
             var legacyPath = $"{root.TrimEnd('/')}/{filename}";
             var scopedPath = $"{legacyPath[..^5]}/{comparisonBase.Replace(':', '-')}.json";
@@ -344,6 +459,19 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
+    private static string? CandidateGitBaseline(CisDocumentationChangeCandidate candidate, CisRepositoryContext authority,
+        CisRepositoryContext context) => authority == context ? candidate.Scope.BaseRevision
+            : candidate.Scope.RepositoryBaselines.GetValueOrDefault(context.RepositoryId);
+
+    private static string ResolutionFilename(CisRepositoryContext authority, CisRepositoryContext context)
+        => authority == context ? "documentation-resolutions.json"
+            : $"documentation-resolutions/{Uri.EscapeDataString(context.RepositoryId)}.json";
+
+    private static string? ReadOptionalReceipt(CisRepositoryContext authority, string relative)
+        => CisPathSafety.TryResolveUnderRoot(authority.RepositoryPath, relative, out var path)
+            && File.Exists(path) && !CisPathSafety.ContainsReparsePoint(authority.RepositoryPath, path)
+            ? ReadEvidenceFile(path) : null;
+
     private static ResolutionFile? ReadRetainedResolution(string? content)
     {
         if (content is null) return null;
@@ -365,7 +493,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static bool ValidResolutions(ResolutionFile? file, string? changeId, CisRepositoryContext context, bool participant,
         string[] ids, string sourceBasis, string docBasis, string comparisonBase, string historicalBasis,
-        HashSet<string> evidencePaths, IReadOnlySet<string>? graphInputs, bool permitDecision = false)
+        HashSet<string> evidencePaths, GraphAuthoredInputs? graphInputs, bool permitDecision = false)
     {
         if (file is not { SchemaVersion: 1, Resolutions.Count: > 0 }
             || !string.Equals(file.ChangeId, changeId, StringComparison.OrdinalIgnoreCase)
@@ -379,7 +507,7 @@ internal sealed partial class DocumentationMaintenanceService
 
     private static bool ValidResolution(Resolution entry, CisRepositoryContext context, bool noImpact,
         string sourceBasis, string docBasis, string historicalBasis, HashSet<string> evidencePaths,
-        IReadOnlySet<string>? graphInputs, bool permitDecision)
+        GraphAuthoredInputs? graphInputs, bool permitDecision)
         => entry.ObligationId == "authored-impact"
             && (entry.Disposition is "updated" or "unchanged" or "superseded" || permitDecision && entry.Disposition == "decision-required")
             && entry.ArtifactIds is not null && (noImpact ? entry.ArtifactIds.Count == 0 : entry.ArtifactIds.Count != 0)
@@ -389,7 +517,7 @@ internal sealed partial class DocumentationMaintenanceService
             && entry.Evidence is { Count: > 0 } && entry.Evidence.All(item => item is not null && ResolvesEvidence(context, item, historicalBasis, graphInputs))
             && entry.Evidence.Any(item => evidencePaths.Contains(item.Path));
 
-    private static bool ResolvesEvidence(CisRepositoryContext context, ResolutionEvidence item, string historicalBasis, IReadOnlySet<string>? graphInputs)
+    private static bool ResolvesEvidence(CisRepositoryContext context, ResolutionEvidence item, string historicalBasis, GraphAuthoredInputs? graphInputs)
     {
         if (item.Repository != context.RepositoryId || string.IsNullOrWhiteSpace(item.Locator)
             || !CisPathSafety.TryResolveUnderRoot(context.RepositoryPath, item.Path, out var absolute)
@@ -397,7 +525,10 @@ internal sealed partial class DocumentationMaintenanceService
         string? content;
         if (graphInputs is not null)
         {
-            if (item.Revision is not null || !graphInputs.Contains(item.Path)) return false;
+            if (item.Revision is not null)
+                return item.Revision == historicalBasis && !graphInputs.Current.Contains(item.Path) && !File.Exists(absolute)
+                    && graphInputs.Retained.TryGetValue(item.Path, out var retained) && item.Locator == "sha256:" + retained.Digest;
+            if (!graphInputs.Current.Contains(item.Path)) return false;
             content = ReadEvidenceFile(absolute);
         }
         else if (item.Revision is null)

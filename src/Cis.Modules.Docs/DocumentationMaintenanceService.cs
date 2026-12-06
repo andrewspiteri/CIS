@@ -190,7 +190,9 @@ internal sealed partial class DocumentationMaintenanceService(
                 continue;
             }
 
-            if (request.RepositoryIds is { Count: > 0 } selected && !selected.Contains(member.Id, StringComparer.Ordinal))
+            var selected = request.RepositoryIds is not { Count: > 0 } selectedIds || selectedIds.Contains(member.Id, StringComparer.Ordinal);
+            InspectParticipantPublication(plan, owned, selected || request.Publication || plan.WorkspaceMembershipChanged);
+            if (!selected)
             {
                 if (references?.Assess(owned.RepositoryPath) is { RepositoryConfigurationValid: true } assessment)
                     assessments.Add(assessment);
@@ -253,14 +255,15 @@ internal sealed partial class DocumentationMaintenanceService(
         }
 
         var graphBasis = revision is null ? change?.RepositoryGraphBaselines.GetValueOrDefault(context.RepositoryId) : null;
-        IReadOnlySet<string>? graphInputs = null;
+        GraphAuthoredInputs? graphInputs = null;
         if (graphBasis is not null)
         {
             var nested = plan.WorkspaceRoots.Where(path => CisPathSafety.IsUnderRoot(context.RepositoryPath, path)).ToArray();
             var current = CisExecutionIdentity.CaptureInputs(context, includeDossiers: true, excludedRepositoryRoots: nested)
                 .ToDictionary(item => item.Path, item => item.Digest, StringComparer.Ordinal);
-            graphInputs = current.Keys.ToHashSet(StringComparer.Ordinal);
-            delta = ReadGraphDelta(graphBasis, current);
+            var retained = graphBasis.Inputs.ToDictionary(item => item.Path, StringComparer.Ordinal);
+            graphInputs = new(retained, current.Keys.ToHashSet(StringComparer.Ordinal));
+            delta = ReadGraphDelta(retained, current);
             authoredDelta = delta;
             plan.Basis.Add($"graph-base:{context.RepositoryId}:{graphBasis.BuildId}");
         }
@@ -337,7 +340,7 @@ internal sealed partial class DocumentationMaintenanceService(
         if (delta is not null)
         {
             plan.Basis.AddRange(delta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
-            if (declared.Count > 0) plan.ScopeChecks.Add(() => CheckDeclaredScope(plan, context, change!, declared, bases, delta, catalog));
+            if (declared.Count > 0) plan.ScopeChecks.Add(() => CheckDeclaredScope(plan, context, change!, declared, bases, delta, catalog, graphInputs));
             var comparisonBase = commit ?? graphBasis!.BuildId;
             if (!plan.Invalid)
                 InspectAuthoredResolutions(plan, context, change, comparisonBase, declaredCommit ?? comparisonBase, authoredDelta, catalog, graphInputs);
@@ -345,11 +348,7 @@ internal sealed partial class DocumentationMaintenanceService(
         else if (change is null && ResolveCommit(context, "HEAD") is { } head)
         {
             if (ReadDelta(context, head, authoredDelta) is { } workingDelta)
-            {
-                plan.Basis.Add($"base:{context.RepositoryId}:{head}");
-                plan.Basis.AddRange(workingDelta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
-                InspectAuthoredResolutions(plan, context, null, head, head, authoredDelta, catalog);
-            }
+                InspectComprehensiveAuthoredResolutions(plan, context, head, workingDelta, authoredDelta, catalog);
             else
                 Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The working-tree delta could not be inspected.",
                     "Restore access to the repository and retry documentation verification.");

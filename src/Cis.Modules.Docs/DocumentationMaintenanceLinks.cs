@@ -83,11 +83,11 @@ internal sealed partial class DocumentationMaintenanceService
     {
         var prose = InlineCode().Replace(MarkdownProse(document), "");
         foreach (Match match in MarkdownLink().Matches(prose))
-            yield return match.Groups["target"].Value.Trim('<', '>');
+            yield return DecodeMarkdownDestination(match.Groups["target"].Value);
 
         var definitions = MarkdownLinkDefinition().Matches(prose).Cast<Match>()
             .GroupBy(match => match.Groups["label"].Value.Trim(), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().Groups["target"].Value.Trim('<', '>'),
+            .ToDictionary(group => group.Key, group => DecodeMarkdownDestination(group.First().Groups["target"].Value),
                 StringComparer.OrdinalIgnoreCase);
         foreach (Match match in MarkdownReference().Matches(MarkdownLinkDefinition().Replace(prose, "")))
         {
@@ -95,6 +95,12 @@ internal sealed partial class DocumentationMaintenanceService
             if (label.Length == 0) label = match.Groups["text"].Value.Trim();
             if (definitions.TryGetValue(label, out var target)) yield return target;
         }
+    }
+
+    private static string DecodeMarkdownDestination(string target)
+    {
+        var destination = target.StartsWith('<') && target.EndsWith('>') ? target[1..^1] : target;
+        return MarkdownPunctuationEscape().Replace(destination, "$1");
     }
 
     private static string MarkdownProse(string document)
@@ -142,6 +148,9 @@ internal sealed partial class DocumentationMaintenanceService
 
     [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9+.-]*:", RegexOptions.CultureInvariant)]
     private static partial Regex ExternalScheme();
+
+    [GeneratedRegex(@"\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownPunctuationEscape();
 
     [GeneratedRegex("""
         <[a-z][^<>\r\n]*?\s(?:id|name)\s*=\s*(?:"(?<id>[^"\r\n]+)"|'(?<id>[^'\r\n]+)'|(?<id>[^\s'"<>]+))[^<>\r\n]*>

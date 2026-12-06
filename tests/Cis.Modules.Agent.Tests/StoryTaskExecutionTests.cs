@@ -304,7 +304,8 @@ public sealed partial class AgentExecutionTests
         var result = service.Execute(work, service.SelectModels(work), true, () => true, TestContext.Current.CancellationToken, null);
         Assert.True(result.Applied, string.Join("; ", result.Errors));
         Assert.Equal(6, evidenceReads);
-        Assert.Equal("corrected", first.Read("app.txt")); Assert.Equal(payload, second.Read("inventory.txt"));
+        Assert.Equal("corrected", first.Read("app.txt"));
+        Assert.Equal(payload, second.Read("inventory.txt").ReplaceLineEndings("\n"));
         Assert.DoesNotContain(result.ChangedFiles, file => file.Contains("story-evidence"));
     }
 

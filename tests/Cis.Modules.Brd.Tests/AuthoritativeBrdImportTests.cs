@@ -535,7 +535,7 @@ public sealed partial class BrdWorkflowTests
     {
         using var environment = WorkspaceEnvironment.Create(1);
         SelectedImportSource(environment, "## Requirements\n\nREQ-01: Preserve complete observations.");
-        var document = File.ReadAllText(environment.CanonicalPath).Replace("## Open questions\nNone.", """
+        var document = File.ReadAllText(environment.CanonicalPath).ReplaceLineEndings("\n").Replace("## Open questions\nNone.", """
             ## Open questions
 
             ## Outstanding questions
@@ -543,7 +543,7 @@ public sealed partial class BrdWorkflowTests
             | ID | Question | Answer | Answered by | Answered at UTC |
             | --- | --- | --- | --- | --- |
             | BRD-Q-001 | Who owns operator support? | - | - | - |
-            """);
+            """.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         File.WriteAllText(environment.CanonicalPath, document);
         environment.Service.Reconcile(environment.Authority.Path);
         Assert.Single(environment.Service.Questions(environment.Authority.Path).Questions);

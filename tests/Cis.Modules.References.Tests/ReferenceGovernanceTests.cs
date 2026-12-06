@@ -77,7 +77,7 @@ public sealed class ReferenceGovernanceTests
             const string diagnostics = "CIS-API-STATE-001 CIS-REF-STATE-001 CIS-API-STATE-002";
             const string descriptions = "State-changing state-dictionary state-machine-segment state-store state-transition state-write";
             const string identities = "WF-ORDER STATE-ORDER-OPEN";
-            public enum OrderStatus { Open, Closed }
+            public enum OrderStatus { [Obsolete("Old state, kept for compatibility")] Open = 1, Closed }
             """, ["OrderStatus.Closed", "OrderStatus.Open", "STATE-ORDER-OPEN", "WF-ORDER"]
         },
         {
@@ -354,20 +354,22 @@ public sealed class ReferenceGovernanceTests
         Assert.Equal("true", Assert.Single(data.Facts).Properties!["mapping:nullable"]);
     }
 
-    [Fact]
-    public void Assess_TracksExplicitTrackedExportBasisAndDoesNotTreatFileMembershipAsOrmCoverage()
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void Assess_TracksExplicitTrackedExportBasisAndDoesNotTreatFileMembershipAsOrmCoverage(string lineEnding)
     {
         using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
         const string modelPath = "db/Schema.cs";
         const string optionsPath = "db/migration-options.yml";
         const string exportPath = "db/schema.schema-export.json";
-        const string model = """
+        var model = """
             namespace Demo;
             class Schema {
                 DbSet<Audit> Audits { get; set; }
                 string Install() => "CREATE TABLE stock.item (id int);";
             }
-            """;
+            """.ReplaceLineEndings(lineEnding);
         const string options = "target: stock";
         repository.Replace(modelPath, model);
         repository.Replace(optionsPath, options);
@@ -408,7 +410,8 @@ public sealed class ReferenceGovernanceTests
         Assert.Contains("erd", service.ChangedFamilies(repository.Path, "HEAD")!);
 
         CisReferenceFamilyAssessment AssessErd() => Assert.Single(service.Assess(repository.Path).Families, item => item.Kind == "erd");
-        static string Digest(string content) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+        static string Digest(string content)
+            => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.ReplaceLineEndings("\n"))));
     }
 
     [Fact]

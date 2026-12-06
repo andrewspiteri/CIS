@@ -189,6 +189,51 @@ public sealed class PostgreSqlSchemaDiscoveryTests
     }
 
     [Fact]
+    public void VerifiedExportCoversAnOrderedMigrationWithUnresolvedRuntimeGuards()
+    {
+        var install = new CisReferenceSourceFile("install.sql", """
+            DO $guard$ BEGIN
+                IF current_setting('server_version_num')::integer < 180000 THEN
+                    RAISE EXCEPTION 'Unsupported server version';
+                END IF;
+            END $guard$;
+            CREATE TABLE selected.item (id integer PRIMARY KEY);
+            """);
+        var migration = new CisReferenceSourceFile("migrate.sql", """
+            DO $migration$ BEGIN
+                IF (SELECT value FROM schema_version) <> 1 THEN
+                    RAISE EXCEPTION 'Unsupported schema version';
+                END IF;
+                ALTER TABLE selected.item ADD COLUMN label text NOT NULL;
+            END $migration$;
+            """);
+        var direct = Discover(Binding(new { path = install.RelativePath, format = "sql" },
+            new { path = migration.RelativePath, format = "sql" }), install, migration);
+        Assert.Equal("partial", direct.Coverage);
+        Assert.DoesNotContain(direct.Observations, item => Property(item, "column") == "label");
+
+        const string exportPath = "schema.schema-export.json";
+        var binding = Binding(new { path = exportPath, format = "export" });
+        var export = new CisReferenceSourceFile(exportPath, JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, target = "example", generator = "fixture pg_dump",
+            sourceDigests = new[] { install, migration }.ToDictionary(source => source.RelativePath,
+                source => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.Content.ReplaceLineEndings("\n"))))),
+            sql = "CREATE TABLE selected.item (id integer PRIMARY KEY, label text NOT NULL);",
+        }));
+        var verified = Discover(binding, install, migration, export);
+        Assert.Equal("complete", verified.Coverage);
+        Assert.Empty(verified.Findings);
+        Assert.Equal([install.RelativePath, migration.RelativePath], verified.VerifiedExportSources);
+        Assert.Contains(verified.Observations, item => Property(item, "column") == "label" && Property(item, "nullable") == "false");
+
+        var stale = Discover(binding, install, migration with { Content = migration.Content + "\n-- revised basis" }, export);
+        Assert.Equal("unsupported", stale.Coverage);
+        Assert.Empty(stale.Observations);
+        Assert.Contains(stale.Findings, item => item.Code == "CIS-DOC-MAINT-005" && item.Evidence.Contains(migration.RelativePath));
+    }
+
+    [Fact]
     public void NonSchemaSourceAndUnsafeBindingDoNotProduceFacts()
     {
         var absent = Discover(

@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Cis.Abstractions;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cis.Modules.References;
 
@@ -162,6 +164,8 @@ internal sealed class ProjectionReferenceProvider : TypeReferenceProvider
 internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
 {
     private static readonly Regex Stable = new("(?<![A-Za-z0-9_-])(?<key>(?:WF|STATE)-[A-Z0-9][A-Z0-9_-]*)(?![A-Za-z0-9_-])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex EnumName = new(@"\benum\s+@?[A-Za-z_][A-Za-z0-9_]*(?:State|Status)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex Enum = new(@"\benum\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:State|Status))\s*(?::\s*[A-Za-z_][A-Za-z0-9_.]*\s*)?\{(?<body>[^}]+)\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex Comments = new(@"/\*[\s\S]*?\*/|//[^\r\n]*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -172,20 +176,39 @@ internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
     {
         var observations = Match(source,
             (Stable, match => (match.Groups["key"].Value, match.Groups["key"].Value, Aliases(match.Groups["key"].Value)))).ToList();
-        foreach (Match declaration in Enum.Matches(source.Content))
+        if (EnumName.IsMatch(source.Content))
         {
-            var workflow = declaration.Groups["name"].Value;
-            var members = Comments.Replace(declaration.Groups["body"].Value, "").Split(',')
-                .Select(member => member.Split('=', 2)[0].Trim()).Where(member => Identifier.IsMatch(member)).Distinct(StringComparer.Ordinal);
-            var line = 1 + source.Content.AsSpan(0, declaration.Index).Count('\n');
-            foreach (var state in members)
+            if (source.RelativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                var tree = CSharpSyntaxTree.ParseText(source.Content);
+                foreach (var declaration in tree.GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>())
+                {
+                    var workflow = declaration.Identifier.ValueText;
+                    if (!workflow.EndsWith("State", StringComparison.Ordinal) && !workflow.EndsWith("Status", StringComparison.Ordinal)) continue;
+                    if (declaration.ContainsDiagnostics) throw new FormatException("A workflow enum declaration could not be interpreted.");
+                    var line = 1 + tree.GetLineSpan(declaration.Identifier.Span).StartLinePosition.Line;
+                    Observe(workflow, declaration.Members.Select(member => member.Identifier.ValueText), line);
+                }
+            }
+            else foreach (Match declaration in Enum.Matches(source.Content))
+            {
+                var members = Comments.Replace(declaration.Groups["body"].Value, "").Split(',')
+                    .Select(member => member.Split('=', 2)[0].Trim()).Where(member => Identifier.IsMatch(member));
+                var line = 1 + source.Content.AsSpan(0, declaration.Index).Count('\n');
+                Observe(declaration.Groups["name"].Value, members, line);
+            }
+        }
+        return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
+
+        void Observe(string workflow, IEnumerable<string> members, int line)
+        {
+            foreach (var state in members.Distinct(StringComparer.Ordinal))
             {
                 var identity = workflow + "." + state;
                 observations.Add(new(Kind, identity, workflow, source.RelativePath, line, Aliases(identity),
                     new Dictionary<string, string>(StringComparer.Ordinal) { ["workflow"] = workflow, ["state"] = state }));
             }
         }
-        return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 }
 

@@ -5,9 +5,14 @@ public interface ICisDocumentationChangeScopeReader
     CisDocumentationChangeScope Read(string authorityRepository, string changeId);
 
     IReadOnlyList<CisDocumentationChangeCandidate> ListGitChanges(string authorityRepository) => [];
+
+    string ReplayCatalogRegistration(string authorityRepository, string changeId, string catalog) => catalog;
 }
 
-public sealed record CisDocumentationChangeCandidate(string ChangeId, CisDocumentationChangeScope Scope);
+public sealed record CisDocumentationChangeCandidate(string ChangeId, CisDocumentationChangeScope Scope)
+{
+    public string? Status { get; init; }
+}
 
 public sealed record CisDocumentationGraphBasis(string BuildId, IReadOnlyList<CisRepositoryInput> Inputs);
 

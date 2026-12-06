@@ -560,7 +560,8 @@ public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeRea
                 ?? throw new InvalidDataException($"Repository context is unavailable: {repository.Id}");
             baselines.Add(new ChangeRepositoryBaseline(repository.Id,
                 isAuthority ? authorityBaselineKind : "graph", isAuthority ? authorityBaseline : graph!.BuildId,
-                CreationInputs: CisExecutionIdentity.CaptureInputs(participantContext, includeDossiers: true, excludedRepositoryRoots: nestedRoots)));
+                CreationInputs: CisExecutionIdentity.CaptureInputs(participantContext, includeDossiers: true, excludedRepositoryRoots: nestedRoots,
+                    retainDocumentation: true)));
         }
 
         return baselines;
@@ -874,6 +875,12 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
     private static void RegisterCatalogEntries(CisRepositoryContext context, ChangeDossier change)
     {
         var catalog = File.ReadAllText(context.CatalogPath);
+        var updated = CatalogWithChangeEntries(context, change, catalog);
+        if (updated != catalog) File.WriteAllText(context.CatalogPath, updated);
+    }
+
+    private static string CatalogWithChangeEntries(CisRepositoryContext context, ChangeDossier change, string catalog)
+    {
         var additions = new StringBuilder();
         foreach (var (file, type, suffix) in new[]
         {
@@ -906,12 +913,12 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
             var newline = catalog.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             var rows = additions.ToString().ReplaceLineEndings(newline);
             var emptyDocuments = EmptyCatalogDocuments().Match(catalog);
-            var updated = emptyDocuments.Success
+            return emptyDocuments.Success
                 ? catalog[..emptyDocuments.Index] + "documents:" + emptyDocuments.Groups["comment"].Value + newline
                     + rows + catalog[(emptyDocuments.Index + emptyDocuments.Length)..]
                 : catalog + (catalog.EndsWith('\n') ? string.Empty : newline) + rows;
-            File.WriteAllText(context.CatalogPath, updated);
         }
+        return catalog;
     }
 
     [GeneratedRegex(@"(?m)^documents:[ \t]*\[[ \t]*\](?<comment>[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|\z)", RegexOptions.CultureInvariant)]

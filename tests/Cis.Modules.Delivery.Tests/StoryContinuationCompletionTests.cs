@@ -21,6 +21,8 @@ public sealed partial class DeliveryWorkflowTests
             repository.Write(".cis/repository.yml", $"schema_version: 1\nrepository:\n  id: {id}\ndocumentation_root: docs/cis\n");
             repository.Write(CisEngineeringPolicy.RelativePath, """{"schemaVersion":1,"requireTaskCompletion":true,"additionalGates":[]}""");
             repository.Write(".gitignore", ".cis/local/\n");
+            // Native completion evidence binds the exact fixture bytes across the two Git working trees.
+            repository.Write(".gitattributes", "* -text\n");
             repository.Write("app.txt", "original");
         }
         first.Write("docs/cis/changes/CIS-0001/proposal.md", "---\nchange_id: CIS-0001\ntitle: Preserve the bounded contract\noutcome: Both participants retain the exact accepted behavior.\nstatus: Approved\nbaseline_kind: graph\nbaseline: synthetic\ngraph_build_id: synthetic\n---\n# Synthetic governed proposal\n");
@@ -33,7 +35,8 @@ public sealed partial class DeliveryWorkflowTests
             Git(repository.Path, "-c", "user.name=CIS Tests", "-c", "user.email=tests@example.test", "commit", "-m", "Synthetic governed baseline");
         }
         var plans = CreateServices().Plans;
-        var ticks = DateTimeOffset.UtcNow.UtcTicks;
+        // Each synthetic provider call advances the clock. All four completion times must precede validation.
+        var ticks = DateTimeOffset.UtcNow.AddMinutes(-1).UtcTicks;
         var provider = new StoryCompletionProvider(() => ticks += TimeSpan.TicksPerSecond);
         var agent = new AgentService(new CisRepositoryContextResolver(), [provider], clock: () => new(ticks, TimeSpan.Zero),
             textGeneration: new StoryCompletionModels(), taskContracts: plans);

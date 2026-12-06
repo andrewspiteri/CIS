@@ -711,7 +711,7 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         catch (JsonException exception) { errors.Add($"Reference state is invalid JSON: {exception.Message}"); return null; }
     }
 
-    private static bool IsCurrent(CanonicalReferenceEntry entry) => entry.Status is not ("Planned" or "Draft" or "Deprecated" or "Archived" or "Retired");
+    private static bool IsCurrent(CanonicalReferenceEntry entry) => entry.Status is not ("Planned" or "Draft" or "Deprecated" or "Withdrawn" or "Archived" or "Retired");
     private static bool LooksLikePath(string value)
         // Repository classification also records package-detection labels in Evidence.
         => !Regex.IsMatch(value, @"^@[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+ package dependency$", RegexOptions.CultureInvariant)

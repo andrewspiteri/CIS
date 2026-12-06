@@ -26,6 +26,8 @@ cis docs refresh --workspace <path> [--change <id>] [--format human|json|agent]
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 
+A comprehensive Git check revisits the retained authored-comparison bases as well as working-tree changes. Committing an implementation edit keeps any affected authored disposition subject to review. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
+
 ## Repairing documentation
 
 Review the reported coverage and affected artifacts. Resolve unavailable or ambiguous inputs before relying on the result. A pristine generated Draft can migrate to a managed block. To adopt a block in an existing reference, place `<!-- cis:documentation-maintenance:adopt -->` on its own line where the current facts belong. Review the surrounding prose and label any retained inventory as historical. Preview the conversion before applying it. Register new Markdown with stable IDs and front matter so it can be cataloged.
@@ -36,6 +38,33 @@ Existing repositories can record `documentationDebt` entries in `.cis/engineerin
 
 After an upgrade, run `cis references discover` to refresh a disposable inventory created under an earlier identity schema. `cis references reconcile` remains additive for legacy tables. Use `cis docs refresh` for sections with managed ownership.
 
+## Generate a source-bound PostgreSQL export
+
+Use an export when an ordered installation or migration needs database settings or stored state to resolve a SQL guard. Run the exact selected sources in deployment order against an authorized disposable PostgreSQL instance. Apply the repository's declared schema and other deployment inputs. Record the source revision, target parameters, server version, encoding, and relevant settings used to produce the result.
+
+Collect the selected schema with `pg_dump --schema-only --no-owner --no-acl --no-comments --schema=<name> <database>`. Review the dump and retain the generated object definitions in order. Omit only the dump's transport and session scaffolding, such as the psql restriction markers, session setup, and default tablespace and access-method settings emitted for the dump. Preserve the table definitions, defaults, constraints, and indexes. [PostgreSQL pg_dump reference](https://www.postgresql.org/docs/18/app-pgdump.html)
+
+Save the generated SQL in a `*.schema-export.json` file with `schemaVersion: 1`, the target ID in `target`, the generating tool and version in `generator`, and the SQL text in `sql`. The `sourceDigests` object maps repository-relative filenames of the original sources and recorded target inputs to their SHA-256 digests. Normalize line endings to LF before hashing the UTF-8 bytes of each input. Keep the original guarded source files as the digest inputs.
+
+Select the export as the target's ordered input in `.cis/schema-targets.json`. CIS checks the source digests each time it assesses the target. An edited source requires regeneration and another preview before documents can become current.
+
+```json
+{
+  "schemaVersion": 1,
+  "targets": [
+    {
+      "id": "operations",
+      "defaultSchema": "operations",
+      "sources": [
+        { "path": "db/operations.schema-export.json", "format": "export" }
+      ]
+    }
+  ]
+}
+```
+
+Run `cis docs refresh --repo <path> --dry-run --format json` and inspect coverage for the ERD and data dictionary. Apply the reviewed plan hash and run `--check` to verify the generated artifacts.
+
 ## Authored dispositions
 
 Preview with `--change <id> --format json` and inspect the `authored-impact` obligation. Use the reported `artifactIds` to cover the affected documents. Copy `semanticDigest` to each resolution's `sourceBasisDigest` and `sourceDigest` to `documentContentDigest`. Include the actual actor, a rationale tied to the changed behavior, and evidence with repository, path, and locator. Evidence must resolve to files in the current Git source scope or the retained baseline and cover at least one affected source or document. Locators can use a line range such as `L12-L16`, a Markdown anchor, or exact text in the file. For a deleted file, set `revision` to the repository's full retained change baseline and cite a locator in that revision.
@@ -44,7 +73,7 @@ Submit each workspace participant's resolution with its top-level `repositoryId`
 
 To prepare evidence for a CI comparison, preview and apply with the same `--base <revision>` that CI uses, together with a Git-backed `--change <id>`. The dossier can keep separate dispositions for the CI comparison and the retained change baseline. A base-only check looks for a saved disposition bound to that comparison and the exact source and document digests. If the retained change baseline adds sources outside the CI delta, use a dossier with the CI baseline for that receipt. Commit the saved change evidence alongside the affected documentation.
 
-A standalone change created without Git can use its retained graph input snapshot. Submit evidence against current files in that repository's input inventory. Historical locators require a retained Git commit.
+A standalone change created without Git can use its retained graph input snapshot. Submit evidence against current files in that repository's input inventory. For a deleted graph input, use the retained graph build ID as `revision` and `sha256:<digest>` as `locator`, using the exact hash recorded for that path in the dossier's `creation-inputs.json`. Historical line, heading, and text locators require a retained Git commit.
 
 ## Exit codes
 

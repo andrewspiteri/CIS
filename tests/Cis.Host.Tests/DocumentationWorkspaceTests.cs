@@ -80,6 +80,17 @@ public sealed partial class CisHostBuilderTests
             Assert.Contains("CIS-DOC-MAINT-005", stale.StandardOutput, StringComparison.Ordinal);
             Assert.Equal(prior, File.ReadAllText(projection));
 
+            var lockedPreview = Run("--dry-run");
+            using (var lockedPlan = JsonDocument.Parse(lockedPreview.StandardOutput))
+            using (new FileStream(Path.Combine(owned, ".cis/local/documentation-maintenance/apply.lock"), FileMode.Open,
+                FileAccess.ReadWrite, FileShare.None))
+            {
+                var blockedApply = Run("--yes", "--plan-hash", lockedPlan.RootElement.GetProperty("planHash").GetString()!);
+                Assert.Equal(5, blockedApply.ExitCode);
+                Assert.Contains("publication lock could not be acquired", blockedApply.StandardOutput, StringComparison.Ordinal);
+                Assert.Equal(prior, File.ReadAllText(projection));
+            }
+
             ApplyPreview();
             var repaired = Run("--check");
             Assert.True(repaired.ExitCode == 0, repaired.StandardOutput + repaired.StandardError);
@@ -94,6 +105,17 @@ public sealed partial class CisHostBuilderTests
                 obligation => obligation.GetProperty("id").GetString() == "workspace-observed-erd");
             Assert.Contains(erd.GetProperty("sources").EnumerateArray(), source => source.GetString() == "owned:sql/install.sql");
             Assert.Equal("effective-working-tree", report.RootElement.GetProperty("verificationStage").GetString());
+
+            const string participantGraphMarker = ".cis/local/documentation-maintenance/graph-pending.json";
+            Write(owned, participantGraphMarker, "{}");
+            var participantRecovery = Run("--check");
+            Assert.Equal(5, participantRecovery.ExitCode);
+            using var participantReport = JsonDocument.Parse(participantRecovery.StandardOutput);
+            Assert.Contains(participantReport.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
+                diagnostic.GetProperty("repositoryId").GetString() == "owned"
+                && diagnostic.GetProperty("artifact").GetString() == participantGraphMarker
+                && diagnostic.GetProperty("blocking").GetBoolean());
+            File.Delete(Path.Combine(owned, participantGraphMarker));
 
             const string packageProjection = "docs/references/workspace-observed-package-catalogue.md";
             var packagePath = Path.Combine(authority, packageProjection);

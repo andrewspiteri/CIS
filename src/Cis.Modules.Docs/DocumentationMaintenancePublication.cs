@@ -8,16 +8,35 @@ internal sealed partial class DocumentationMaintenanceService
 {
     private const string RecoveryRoot = ".cis/local/documentation-maintenance";
     private const string Pending = RecoveryRoot + "/pending";
+    private const string RecoveryMetadata = Pending + "/publication.json";
     private const string PendingGraph = RecoveryRoot + "/graph-pending.json";
     private const string StagedSuffix = ".new";
     private const string RollbackSuffix = ".rollback";
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
-    private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash);
+    private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash,
+        string? TransactionId = null);
+    private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest);
+
+    private sealed class PublicationLocks : IDisposable
+    {
+        private readonly List<FileStream> _locks = [];
+
+        public void Acquire(string lockPath)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+            _locks.Add(new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        }
+
+        public void Dispose()
+        {
+            foreach (var lease in _locks) lease.Dispose();
+        }
+    }
 
     private CisDocumentationMaintenanceReport Apply(Plan plan)
     {
-        if (plan.Authority is not { } authority || Interrupted(authority)
+        if (plan.Authority is not { } authority || Interrupted(authority) || ParticipantHasRecovery(plan)
             || plan.Diagnostics.Any(item => item.Blocking && item.Code == "CIS-DOC-MAINT-007"))
             return plan.Report("conflict", 5);
 
@@ -26,12 +45,24 @@ internal sealed partial class DocumentationMaintenanceService
             if (plan.Ready) PersistReusableAssessments(plan);
             return plan.Report("unchanged", plan.Ready ? 0 : 5);
         }
-        var lockPath = SafePath(authority, RecoveryRoot + "/apply.lock");
-        Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
-        using var operationLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var locks = PublicationLockPaths(plan);
+        using var operationLocks = new PublicationLocks();
+        try
+        {
+            foreach (var lockPath in locks) operationLocks.Acquire(lockPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", RecoveryRoot,
+                "A repository publication lock could not be acquired.",
+                "Allow active repository or workspace publication to finish and verify lock access before retrying.");
+            return plan.Report("conflict", 5);
+        }
         var verified = new Plan(plan.Request);
         Inspect(verified);
+        if (ParticipantHasRecovery(verified)) return verified.Report("conflict", 5);
         if (verified.Invalid || verified.Hash != plan.Hash || Interrupted(authority)
+            || !locks.SequenceEqual(PublicationLockPaths(verified), PublicationPathComparer)
             || verified.Diagnostics.Any(item => item.Blocking && item.Code == "CIS-DOC-MAINT-007"))
         {
             Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-007", "", "The plan inputs changed before publication.",
@@ -46,10 +77,10 @@ internal sealed partial class DocumentationMaintenanceService
             return retry.Report("unchanged", retry.Ready ? 0 : 5) with { PlanHash = plan.Hash };
         }
 
-        var graphMarker = SafePath(authority, PendingGraph);
-        if (File.Exists(graphMarker))
+        var existingGraph = Read(authority, PendingGraph);
+        if (existingGraph is not null)
         {
-            try { ReadGraphPublication(verified, graphMarker); }
+            try { ReadGraphPublication(verified, SafePath(authority, PendingGraph)); }
             catch (Exception exception) when (IsPublicationFailure(exception))
             {
                 Add(verified, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
@@ -63,9 +94,12 @@ internal sealed partial class DocumentationMaintenanceService
         var originals = new List<PublicationTarget>();
         var applied = new List<PublicationTarget>();
         var createdGraphMarker = false;
+        var recovery = new PublicationRecovery(Guid.NewGuid().ToString("N"), graphRefresh is not null && existingGraph is null,
+            existingGraph is null ? null : Digest(existingGraph));
         Plan final;
         try
         {
+            File.WriteAllText(SafePath(authority, RecoveryMetadata), JsonSerializer.Serialize(recovery, ResolutionJson));
             foreach (var write in verified.Writes)
             {
                 var current = File.Exists(write.Absolute) ? File.ReadAllBytes(write.Absolute) : null;
@@ -108,7 +142,7 @@ internal sealed partial class DocumentationMaintenanceService
                 || !SourceBasis(verified).SequenceEqual(SourceBasis(final), StringComparer.Ordinal))
                 throw new InvalidDataException("The selected source basis or scope changed during publication.");
             if (graphRefresh is not null)
-                createdGraphMarker = BeginGraphPublication(authority, verified);
+                createdGraphMarker = BeginGraphPublication(authority, verified, recovery.TransactionId);
             ClearJournal(authority, originals.Count);
         }
         catch (Exception exception) when (IsPublicationFailure(exception))
@@ -133,6 +167,16 @@ internal sealed partial class DocumentationMaintenanceService
         var finalReport = final.Report("applied", final.Ready ? 0 : 5, applied.Select(item => item.Write.Describe()).ToArray());
         return finalReport with { PlanHash = plan.Hash, PlannedFiles = verified.Writes.Select(item => item.Describe()).ToArray() };
     }
+
+    private static StringComparer PublicationPathComparer => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private static string[] PublicationLockPaths(Plan plan) => plan.RepositoryContexts.Values.Append(plan.Authority!)
+        .Select(context => SafePath(context, RecoveryRoot + "/apply.lock"))
+        .Distinct(PublicationPathComparer).Order(PublicationPathComparer).ToArray();
+
+    private static bool ParticipantHasRecovery(Plan plan) => plan.Request.Workspace && plan.RepositoryContexts.Values.Any(context =>
+        context.RepositoryId != plan.Authority?.RepositoryId && (Interrupted(context) || File.Exists(SafePath(context, PendingGraph))));
 
     private static HashSet<string> RollBackPublication(List<PublicationTarget> originals, List<PublicationTarget> applied)
     {
@@ -198,12 +242,30 @@ internal sealed partial class DocumentationMaintenanceService
             "Preview and apply documentation maintenance again in the publication's original repository or workspace scope.");
     }
 
-    private static bool BeginGraphPublication(CisRepositoryContext authority, Plan verified)
+    private static void InspectParticipantPublication(Plan plan, CisRepositoryContext participant, bool blocking = true)
+    {
+        if (Interrupted(participant))
+        {
+            plan.Basis.Add($"participant-publication:{participant.RepositoryId}:interrupted");
+            Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", Pending,
+                "The participant has an interrupted documentation publication.",
+                "Resolve the participant's canonical recovery journal before relying on its workspace projection.", blocking);
+        }
+        else if (Read(participant, PendingGraph) is { } pending)
+        {
+            plan.Basis.Add($"participant-publication:{participant.RepositoryId}:{Digest(pending)}");
+            Add(plan, participant.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+                "The participant has a settled documentation publication awaiting its graph refresh.",
+                "Retry the participant's publication in its original scope before relying on its workspace projection.", blocking);
+        }
+    }
+
+    private static bool BeginGraphPublication(CisRepositoryContext authority, Plan verified, string transactionId)
     {
         var path = SafePath(authority, PendingGraph);
         if (File.Exists(path)) return false;
         var marker = new GraphPublication(authority.RepositoryId, verified.Request.Workspace,
-            PublicationScopePath(verified), verified.Hash);
+            PublicationScopePath(verified), verified.Hash, transactionId);
         ReplaceIfCurrent(path, expected: null, JsonSerializer.SerializeToUtf8Bytes(marker, ResolutionJson),
             path + "." + Guid.NewGuid().ToString("N") + ".tmp");
         return true;
@@ -279,6 +341,7 @@ internal sealed partial class DocumentationMaintenanceService
         {
             for (var index = 0; index < count; index++) File.Delete(SafePath(context, archive + $"/{index}.original"));
             File.Delete(SafePath(context, archive + "/inventory.json"));
+            File.Delete(SafePath(context, archive + "/publication.json"));
             Directory.Delete(SafePath(context, archive), recursive: false);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -381,7 +444,7 @@ internal sealed partial class DocumentationMaintenanceService
                     .Append(revision is null ? "effective working tree (provisional for publication)" : "Git revision " + revision)
                     .Append(".\n\n");
                 string? previous = null;
-                if (kind is "event-dictionary" or "workflow-state-dictionary" && basis.Context is { } contributor)
+                if (kind is "event-dictionary" or "workflow-state-dictionary" or "package-catalogue" && basis.Context is { } contributor)
                 {
                     var artifact = Path.IsPathRooted(item.Family.CanonicalPath)
                         ? Relative(contributor, item.Family.CanonicalPath) : item.Family.CanonicalPath;

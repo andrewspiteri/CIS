@@ -42,4 +42,13 @@ The PR's readiness check evaluates its Git delta. CIS still has repository-wide 
 
 ## Pinned CISLIB source check
 
-At CISLIB revision `8196a7c110635008182d831efd24ccbe62adc168`, the bound Management, Configuration, and Rule Engine sources returned complete coverage with 21 tables, 137 columns, 28 foreign keys, and four indexes. The ordered Operations sources returned partial coverage with two tables and 21 columns. The Coordination installation returned unsupported coverage. The Operations and Coordination diagnostics identify runtime guards whose effects require a verified schema export.
+At CISLIB revision `8196a7c110635008182d831efd24ccbe62adc168`, the bound Management, Configuration, and Rule Engine sources returned complete coverage with 21 tables, 137 columns, 28 foreign keys, and four indexes.
+
+The exact pinned Operations installation and v2 migration were verified against their Git blobs, then applied in order to a disposable PostgreSQL 18.7 instance with UTF-8 encoding and 8,192-byte blocks. The migration recorded schema version 2. The exact pinned Coordination installation was verified and applied in the same instance under its own schema.
+
+| Selected target | Direct parsing of guarded SQL | Verified schema-only export |
+|---|---|---|
+| Operations installation and v2 migration | Partial coverage with two tables and 21 columns. The unresolved guards block readiness. | Complete coverage with four tables, 53 columns, two foreign keys, and four separately declared indexes. |
+| Coordination installation | Unsupported coverage. The unresolved guard prevents applying the installation block. | Complete coverage with two tables and 13 columns. |
+
+Both generated exports matched the PostgreSQL catalog counts. Each export retained the SHA-256 digests of the LF-normalized original sources and declared runtime inputs. The CLI previewed and applied each export, then verified complete, current ERD and data-dictionary output. Changing a bound input caused the readiness check to fail until the export basis matched again. These results establish coverage for the selected disposable targets. Whole-CISLIB readiness remains unassessed. [Source-bound PostgreSQL export procedure](../../manual/cis_docs_refresh.md#generate-a-source-bound-postgresql-export)

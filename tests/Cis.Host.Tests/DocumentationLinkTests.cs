@@ -41,17 +41,28 @@ public sealed partial class CisHostBuilderTests
                     type: manual
                     status: active
                     authority: canonical
+                  - id: example:manual:version
+                    path: docs/guide(v2).md
+                    type: manual
+                    status: active
+                    authority: canonical
                 """);
             Write("docs/guide.md", Document("example:manual:guide", """
                 [Recovery procedure](recovery.md#steps)
 
                 ![Process diagram][diagram]
 
+                [Version](guide\(v2\).md#steps)
+
+                [Version by reference][version]
+
                 [diagram]: <assets/process diagram.svg>
+                [version]: guide\(v2\).md
                 """));
             Write("docs/README.md", Document("example:docs:root", "[Guide](guide.md)\n\n[Missing page](missing-page.md)", "navigation"));
             Write("docs/recovery.md", Document("example:manual:recovery", "Recovery\n========\n\n## Steps\n\n[Broken manual link](missing-runbook.md)"));
             Write("docs/unrelated.md", Document("example:docs:unrelated", "[Reference site](https://example.invalid/guide)\n\n`[Example](not-a-link.md)`"));
+            Write("docs/guide(v2).md", Document("example:manual:version", "## Steps"));
             Write("docs/assets/process diagram.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
 
             var probe = new CaptureProbeModule();
@@ -67,6 +78,8 @@ public sealed partial class CisHostBuilderTests
             AssertLinkDiagnostic(full, "docs/recovery.md", "missing-runbook.md");
             AssertLinkDiagnostic(full, "docs/README.md", "missing-page.md");
             Assert.DoesNotContain("not-a-link.md", full.StandardOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("guide(v2).md", full.StandardOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain(@"guide\(v2\).md", full.StandardOutput, StringComparison.Ordinal);
 
             Git("init");
             Git("add", ".");
@@ -85,6 +98,9 @@ public sealed partial class CisHostBuilderTests
             var renamedHeading = Check("--base", "HEAD");
             Assert.Equal(5, renamedHeading.ExitCode);
             AssertLinkDiagnostic(renamedHeading, "docs/guide.md", "recovery.md#steps");
+
+            File.Delete(Path.Combine(root, "docs/guide(v2).md"));
+            AssertLinkDiagnostic(Check("--base", "HEAD"), "docs/guide.md", "guide(v2).md");
 
             CisCommandCapture Check(params string[] args) =>
                 probe.Dispatcher!.Capture(["docs", "refresh", "--repo", root, "--check", .. args, "--format", "json"]);

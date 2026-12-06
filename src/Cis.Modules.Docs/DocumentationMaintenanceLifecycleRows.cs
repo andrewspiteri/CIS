@@ -16,22 +16,31 @@ internal sealed partial class DocumentationMaintenanceService
                 "Ordering / idempotency", "Sensitivity", "Status", "Evidence" }
             : new[] { "Workflow ID", "Workflow", "State", "Meaning", "Allowed transitions", "Triggering commands", "Blocking rules",
                 "Terminal", "Visibility / search behavior", "Status" };
-        var historical = ReadLifecycleRows(previous, headers[0], headers[1]);
+        var historical = ReadReferenceRows(previous, headers[0], headers[1]);
+        var reserved = historical.Select(row => row[headers[0]])
+            .Concat(facts.Where(fact => HasExplicitLifecycleId(events, fact.Identity)).Select(fact => fact.Identity))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var generated = new Dictionary<(string Source, string Name), string>();
         var emitted = new HashSet<(string Id, string State)>();
         TableHeader(output, qualify(headers));
-        foreach (var fact in facts)
+        foreach (var fact in facts.OrderBy(fact => HasExplicitLifecycleId(events, fact.Identity)))
         {
+            var explicitId = HasExplicitLifecycleId(events, fact.Identity);
             var workflow = Property(fact, "workflow");
             var name = events || workflow.Length == 0 ? fact.DisplayName : workflow;
             var state = Property(fact, "state");
             if (!events && state.Length == 0) state = "unknown";
-            var matches = historical.Where(row => row.GetValueOrDefault(headers[1]) == name).ToArray();
+            var matches = historical.Where(row => explicitId
+                ? row[headers[0]].Equals(fact.Identity, StringComparison.OrdinalIgnoreCase)
+                : row.GetValueOrDefault(headers[1]) == name).ToArray();
             var states = matches.Where(row => events || row.GetValueOrDefault("State") == state).ToArray();
             var provenance = events ? "Evidence" : "Meaning";
             var known = FindLifecycleRow(states, fact.SourcePath, headers[0], provenance);
             var retained = known ?? FindLifecycleRow(matches, fact.SourcePath, headers[0], provenance);
-            var id = retained?.GetValueOrDefault(headers[0]) ?? ObservedLifecycleId(events, fact, name);
-            if (!emitted.Add((id, state))) continue;
+            if (explicitId && retained?.GetValueOrDefault(headers[1]) is { Length: > 0 } retainedName) name = retainedName;
+            var id = retained?.GetValueOrDefault(headers[0])
+                ?? (explicitId ? fact.Identity : AllocateLifecycleId(events, fact, name, reserved, generated));
+            if (!emitted.Add((id.ToUpperInvariant(), state))) continue;
 
             string Keep(string header, string fallback = "unknown") => known?.GetValueOrDefault(header) is { Length: > 0 } value ? value : fallback;
             string[] values = events
@@ -42,6 +51,49 @@ internal sealed partial class DocumentationMaintenanceService
                     Keep("Visibility / search behavior"), Keep("Status", "Draft")];
             TableRow(output, qualify(values));
         }
+        foreach (var row in historical.Where(row => IsRetiredStatus(row.GetValueOrDefault("Status"))))
+            if (emitted.Add((row[headers[0]].ToUpperInvariant(), events ? "" : row.GetValueOrDefault("State", "unknown"))))
+                TableRow(output, qualify(headers.Select(header => row.GetValueOrDefault(header, "unknown"))));
+    }
+
+    private static void RenderPackageRows(StringBuilder output, IReadOnlyList<CisReferenceObservation> facts,
+        string? previous, Func<IEnumerable<string>, IReadOnlyList<string>> qualify)
+    {
+        string[] headers = ["Package", "Component", "Purpose", "Version policy", "Dependency class", "Status", "Evidence"];
+        static string PackageIdentity(IReadOnlyDictionary<string, string> row) => row["Package"] + "@" + row["Component"];
+
+        var historical = ReadReferenceRows(previous, "Package", "Component")
+            .GroupBy(PackageIdentity, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        TableHeader(output, qualify(headers));
+        foreach (var group in facts.GroupBy(fact => fact.Identity, StringComparer.OrdinalIgnoreCase))
+        {
+            var fact = group.First();
+            var separator = group.Key.LastIndexOf('@');
+            var component = separator > 0 ? group.Key[(separator + 1)..] : "root";
+            var known = historical.GetValueOrDefault(fact.DisplayName + "@" + component);
+            string Keep(string header, string fallback) => known?.GetValueOrDefault(header) is { Length: > 0 } value ? value : fallback;
+
+            var version = string.Join(", ", group.Select(item => Property(item, "version")).Where(value => value.Length > 0)
+                .Distinct(StringComparer.Ordinal));
+            var dependencyClass = string.Join(", ", group.Select(item => Property(item, "dependencyClass"))
+                .Distinct(StringComparer.Ordinal));
+            var evidence = Keep("Evidence", "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            foreach (var source in group.Select(item => item.SourcePath).Distinct(StringComparer.Ordinal))
+                if (!evidence.Any(location => location == source || location.StartsWith(source + ":", StringComparison.Ordinal)))
+                    evidence.Add(source);
+
+            var package = Keep("Package", fact.DisplayName);
+            var owner = Keep("Component", component);
+            if (!emitted.Add(package + "@" + owner)) continue;
+            TableRow(output, qualify([package, owner, Keep("Purpose", "Declared package dependency"),
+                version.Length > 0 ? version : Keep("Version policy", "See dependency manifest"),
+                Keep("Dependency class", dependencyClass), Keep("Status", "Draft"), string.Join("; ", evidence)]));
+        }
+        foreach (var (identity, row) in historical)
+            if (emitted.Add(identity))
+                TableRow(output, qualify(headers.Select(header => row.GetValueOrDefault(header, "unknown"))));
     }
 
     private static IReadOnlyDictionary<string, string>? FindLifecycleRow(IReadOnlyList<IReadOnlyDictionary<string, string>> rows,
@@ -52,20 +104,42 @@ internal sealed partial class DocumentationMaintenanceService
         return candidates.Select(row => row[idHeader]).Distinct(StringComparer.Ordinal).Take(2).Count() == 1 ? candidates[0] : null;
     }
 
-    private static string ObservedLifecycleId(bool events, CisReferenceObservation fact, string name)
+    private static bool HasExplicitLifecycleId(bool events, string identity)
+        => identity.StartsWith(events ? "EVT-" : "WF-", StringComparison.OrdinalIgnoreCase)
+            || !events && identity.StartsWith("STATE-", StringComparison.OrdinalIgnoreCase);
+
+    private static string AllocateLifecycleId(bool events, CisReferenceObservation fact, string name, HashSet<string> reserved,
+        Dictionary<(string Source, string Name), string> generated)
     {
+        var key = (fact.SourcePath, name);
+        if (generated.TryGetValue(key, out var existing)) return existing;
         var prefix = events ? "EVT-" : "WF-";
-        if (fact.Identity.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            || !events && fact.Identity.StartsWith("STATE-", StringComparison.OrdinalIgnoreCase))
-            return fact.Identity;
         var directory = Path.GetDirectoryName(fact.SourcePath)?.Replace('\\', '/').Split('/').LastOrDefault();
         var stem = LifecycleWordBoundary().Replace(directory + "-" + name, "-").ToUpperInvariant();
-        return prefix + LifecycleIdSeparators().Replace(stem, "-").Trim('-');
+        var id = prefix + LifecycleIdSeparators().Replace(stem, "-").Trim('-');
+        if (!reserved.Add(id))
+        {
+            var qualified = id + "-" + Digest(fact.SourcePath + "\n" + name)[..12].ToUpperInvariant();
+            id = qualified;
+            for (var index = 2; !reserved.Add(id); index++) id = $"{qualified}-{index}";
+        }
+        generated.Add(key, id);
+        return id;
     }
 
-    private static IReadOnlyList<IReadOnlyDictionary<string, string>> ReadLifecycleRows(string? document, string idHeader, string nameHeader)
+    private static bool IsRetiredStatus(string? status)
+        => status is not null && new[] { "Deprecated", "Withdrawn", "Archived", "Retired" }.Contains(status, StringComparer.OrdinalIgnoreCase);
+
+    private static IReadOnlyList<IReadOnlyDictionary<string, string>> ReadReferenceRows(string? document, string idHeader, string nameHeader)
     {
         if (document is null) return [];
+        if (!TryManagedRegion(document, out var start, out var end)) return ReadReferenceTables(document, idHeader, nameHeader);
+        return ReadReferenceTables(document.Remove(start, end - start), idHeader, nameHeader)
+            .Concat(ReadReferenceTables(document[start..end], idHeader, nameHeader)).ToArray();
+    }
+
+    private static IReadOnlyList<IReadOnlyDictionary<string, string>> ReadReferenceTables(string document, string idHeader, string nameHeader)
+    {
         var rows = new List<IReadOnlyDictionary<string, string>>();
         var lines = document.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         for (var index = 0; index + 1 < lines.Length; index++)

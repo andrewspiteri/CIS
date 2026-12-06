@@ -117,20 +117,7 @@ internal sealed partial class DocumentationMaintenanceService
         }
         else if (family.Kind == "package-catalogue")
         {
-            string[] headers = ["Package", "Component", "Purpose", "Version policy", "Dependency class", "Status", "Evidence"];
-            TableHeader(result, includeRepository ? headers.Append("Repository").ToArray() : headers);
-            foreach (var group in facts.GroupBy(fact => fact.Identity, StringComparer.Ordinal))
-            {
-                var fact = group.First();
-                var separator = group.Key.LastIndexOf('@');
-                var component = separator > 0 ? group.Key[(separator + 1)..] : "root";
-                var versions = group.Select(item => Property(item, "version")).Where(item => item.Length > 0).Distinct(StringComparer.Ordinal);
-                var dependencyTypes = group.Select(item => Property(item, "dependencyClass")).Distinct(StringComparer.Ordinal);
-                var version = string.Join(", ", versions);
-                TableRow(result, Qualified([fact.DisplayName, component, "Declared package dependency",
-                    version.Length > 0 ? version : "See dependency manifest",
-                    string.Join(", ", dependencyTypes), "Draft", fact.SourcePath]));
-            }
+            RenderPackageRows(result, facts, previous, Qualified);
         }
         else
         {

@@ -67,6 +67,8 @@ public sealed partial class CisHostBuilderTests
             file => file.GetProperty("path").GetString() == "docs/references/erd.md");
         Assert.Contains(graphBuildFails ? "final graph did not build" : "final inspection failed",
             applied.StandardOutput, StringComparison.Ordinal);
+        using (var graphMarker = JsonDocument.Parse(fixture.Read(".cis/local/documentation-maintenance/graph-pending.json")))
+            Assert.True(Guid.TryParseExact(graphMarker.RootElement.GetProperty("transactionId").GetString(), "N", out _));
         var pendingCheck = fixture.Run("--check");
         Assert.Equal(5, pendingCheck.ExitCode);
         Assert.Contains("graph-pending.json", pendingCheck.StandardOutput, StringComparison.Ordinal);
@@ -87,7 +89,7 @@ public sealed partial class CisHostBuilderTests
     [Fact]
     public void DocumentationPublicationRestoresCanonicalWritesWhenFinalInspectionThrows()
     {
-        var graph = new PublicationProbe { FailInspectionAfterWrites = true };
+        var graph = new PublicationProbe { FailInspectionWhenPresent = "references/erd.md" };
         using var fixture = new DocumentationPublicationFixture(graph);
         var originalCatalog = fixture.Read("docs/catalog.yml");
 
@@ -99,23 +101,58 @@ public sealed partial class CisHostBuilderTests
         Assert.Equal(originalCatalog, fixture.Read("docs/catalog.yml"));
         Assert.False(fixture.Exists("docs/references/erd.md"));
         Assert.Equal(0, graph.RefreshCount);
+        using (var recovery = JsonDocument.Parse(graph.RecoveryMetadata!))
+        {
+            Assert.True(recovery.RootElement.GetProperty("ownsNewGraphMarker").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, recovery.RootElement.GetProperty("inheritedGraphMarkerDigest").ValueKind);
+            Assert.True(Guid.TryParseExact(recovery.RootElement.GetProperty("transactionId").GetString(), "N", out _));
+        }
 
-        graph.FailInspectionAfterWrites = false;
+        graph.FailInspectionWhenPresent = null;
         var retry = fixture.ApplyPreview();
         Assert.True(retry.ExitCode == 0, retry.StandardOutput + retry.StandardError);
+    }
+
+    [Fact]
+    public void DocumentationPublicationRollbackPreservesAnInheritedGraphMarker()
+    {
+        const string markerPath = ".cis/local/documentation-maintenance/graph-pending.json";
+        var graph = new PublicationProbe { BuildSucceeds = false };
+        using var fixture = new DocumentationPublicationFixture(graph);
+        Assert.Equal(5, fixture.ApplyPreview().ExitCode);
+        var inherited = fixture.Read(markerPath);
+
+        fixture.Write("src/NewEvent.cs", "public record InvoicePostedEvent;");
+        graph.FailInspectionWhenPresent = "references/event-dictionary.md";
+        var rolledBack = fixture.ApplyPreview();
+        Assert.Equal(5, rolledBack.ExitCode);
+        using var report = JsonDocument.Parse(rolledBack.StandardOutput);
+        Assert.Equal("restored", report.RootElement.GetProperty("operation").GetString());
+        Assert.Equal(inherited, fixture.Read(markerPath));
+        Assert.False(fixture.Exists("docs/references/event-dictionary.md"));
+
+        using var metadata = JsonDocument.Parse(graph.RecoveryMetadata!);
+        using var previous = JsonDocument.Parse(inherited);
+        Assert.False(metadata.RootElement.GetProperty("ownsNewGraphMarker").GetBoolean());
+        Assert.Matches("^[0-9a-f]{64}$", metadata.RootElement.GetProperty("inheritedGraphMarkerDigest").GetString()!);
+        Assert.NotEqual(previous.RootElement.GetProperty("transactionId").GetString(),
+            metadata.RootElement.GetProperty("transactionId").GetString());
     }
 
     [Fact]
     public void DocumentationPublicationPreservesGovernedEventAndWorkflowIdentities()
     {
         using var fixture = new DocumentationPublicationFixture(buildGraph: true);
-        fixture.Write("src/Lifecycle.cs", "public record InvoiceIssuedEvent; public enum InvoiceStatus { Pending, Approved }");
-        fixture.Write("docs/references/event-dictionary.md", Reference("event-dictionary", """
+        fixture.Write("src/Lifecycle.cs", """
+            public record InvoiceIssuedEvent { public const string Id = "EVT-GOVERNED-INVOICE"; }
+            public enum InvoiceStatus { [System.Obsolete("Old, kept for compatibility")] Pending, Approved }
+            """);
+        fixture.Write("docs/references/event-dictionary.md", ReferenceForAdoption("event-dictionary", """
             | Event ID | Event name | Event type | Producer | Consumers | Triggering command | Payload summary | Ordering / idempotency | Sensitivity | Status | Evidence |
             | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
             | EVT-GOVERNED-INVOICE | InvoiceIssuedEvent | domain | billing | ledger | issue invoice | Invoice number | unknown | internal | Draft | src/Lifecycle.cs |
             """));
-        fixture.Write("docs/references/workflow-state-dictionary.md", Reference("workflow-state-dictionary", """
+        fixture.Write("docs/references/workflow-state-dictionary.md", ReferenceForAdoption("workflow-state-dictionary", """
             | Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status |
             | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
             | WF-GOVERNED-INVOICE | InvoiceStatus | Pending | Waiting for approval | Approved | unknown | unknown | no | unknown | Draft |
@@ -123,24 +160,110 @@ public sealed partial class CisHostBuilderTests
 
         var result = fixture.ApplyPreview();
         Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
-        var events = ManagedBody("event-dictionary");
+        var events = ManagedPublicationTable(fixture.Read("docs/references/event-dictionary.md"));
         Assert.Contains("| EVT-GOVERNED-INVOICE | InvoiceIssuedEvent | domain | billing | ledger | issue invoice | Invoice number |",
             events, StringComparison.Ordinal);
-        var workflow = ManagedBody("workflow-state-dictionary");
+        var workflow = ManagedPublicationTable(fixture.Read("docs/references/workflow-state-dictionary.md"));
         Assert.Contains("| WF-GOVERNED-INVOICE | InvoiceStatus | Pending | Waiting for approval | Approved |", workflow, StringComparison.Ordinal);
         Assert.Contains("| WF-GOVERNED-INVOICE | InvoiceStatus | Approved |", workflow, StringComparison.Ordinal);
         Assert.Equal(0, fixture.Run("--check").ExitCode);
-        Assert.DoesNotContain("CIS-REF-CANON-001", fixture.ReferenceDoctor().StandardOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("CIS-REF-CANON-001", fixture.ReferenceDiscovery().StandardOutput, StringComparison.Ordinal);
 
-        string ManagedBody(string name)
-        {
-            var content = fixture.Read($"docs/references/{name}.md");
-            return content[content.IndexOf("## Observed implementation", StringComparison.Ordinal)..];
-        }
-
-        static string Reference(string name, string table) =>
-            $"---\ntitle: Reference\ntype: reference\nstatus: Draft\ncis:\n  stable_id: example:reference:{name}\n---\n\n# Reference\n\n{table}\n\n<!-- cis:documentation-maintenance:adopt -->\n";
+        fixture.Write("src/Lifecycle.cs", """
+            public static class InvoiceEvents { public const string Issued = "EVT-GOVERNED-INVOICE"; }
+            public enum InvoiceStatus { [System.Obsolete("Old, kept for compatibility")] Pending, Approved }
+            """);
+        var retained = fixture.ApplyPreview();
+        Assert.True(retained.ExitCode == 0, retained.StandardOutput + retained.StandardError);
+        Assert.Contains("| EVT-GOVERNED-INVOICE | InvoiceIssuedEvent | domain | billing | ledger | issue invoice | Invoice number |",
+            ManagedPublicationTable(fixture.Read("docs/references/event-dictionary.md")), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void DocumentationPublicationGivesCollidingLifecycleNamesDistinctStableIdentities()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        const string source = "src/Orders/Lifecycle.cs";
+        fixture.Write(source, """
+            public record OrderCreatedEvent;
+            public record Order_CreatedEvent;
+            public enum OrderStatus { Open, Closed }
+            public enum Order_Status { Open, Closed }
+            """);
+
+        var result = fixture.ApplyPreview();
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        var events = Rows("event-dictionary", "EVT-");
+        Assert.Equal(2, events.Length);
+        Assert.Equal(2, events.Select(cells => cells[1]).Distinct(StringComparer.Ordinal).Count());
+        var workflows = Rows("workflow-state-dictionary", "WF-");
+        Assert.Equal(4, workflows.Length);
+        Assert.All(workflows.GroupBy(cells => cells[1]), group => Assert.Equal(2, group.Count()));
+
+        fixture.Write(source, """
+            public record Order_CreatedEvent;
+            public enum Order_Status { Open, Closed }
+            """);
+        var changed = fixture.ApplyPreview();
+        Assert.True(changed.ExitCode == 0, changed.StandardOutput + changed.StandardError);
+        Assert.Equal(events.Single(cells => cells[2] == "Order_CreatedEvent")[1], Assert.Single(Rows("event-dictionary", "EVT-"))[1]);
+        Assert.All(Rows("workflow-state-dictionary", "WF-"), cells =>
+            Assert.Equal(workflows.First(prior => prior[2] == "Order_Status")[1], cells[1]));
+
+        string[][] Rows(string name, string prefix) => ManagedPublicationTable(fixture.Read($"docs/references/{name}.md"))
+            .Split('\n').Where(line => line.StartsWith("| " + prefix, StringComparison.Ordinal))
+            .Select(line => line.Split('|', StringSplitOptions.TrimEntries)).ToArray();
+    }
+
+    [Fact]
+    public void DocumentationPublicationKeepsPackageStatusesInCanonicalInventory()
+    {
+        using var fixture = new DocumentationPublicationFixture(buildGraph: true);
+        const string project = "src/Example/Example.csproj";
+        const string reference = "docs/references/package-catalogue.md";
+        fixture.Write(project, """
+            <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.2.3" /></ItemGroup></Project>
+            """);
+        fixture.Write(reference, ReferenceForAdoption("package-catalogue", """
+            | Package | Component | Purpose | Version policy | Dependency class | Status | Evidence |
+            | --- | --- | --- | --- | --- | --- | --- |
+            | Example.Client | example | Approved API client | Pin compatible release | package-reference | Active | src/Example/Example.csproj:1 |
+            | Example.Old | example | Replaced by Example.Client | Previously pinned | package-reference | Deprecated | src/Example/Example.csproj:1 |
+            """));
+
+        var result = fixture.ApplyPreview();
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        Assert.Contains("| Example.Client | example | Approved API client | 1.2.3 |", ManagedPublicationTable(fixture.Read(reference)), StringComparison.Ordinal);
+        AssertStatuses();
+
+        fixture.Write(project, """
+            <Project><ItemGroup><PackageReference Include="Example.Client" Version="1.4.0" /></ItemGroup></Project>
+            """);
+        var changed = fixture.ApplyPreview();
+        Assert.True(changed.ExitCode == 0, changed.StandardOutput + changed.StandardError);
+        Assert.Contains("| Example.Client | example | Approved API client | 1.4.0 |", ManagedPublicationTable(fixture.Read(reference)), StringComparison.Ordinal);
+        AssertStatuses();
+        Assert.Equal(0, fixture.Run("--check").ExitCode);
+
+        void AssertStatuses()
+        {
+            var discovery = fixture.ReferenceDiscovery();
+            using var report = JsonDocument.Parse(discovery.StandardOutput);
+            var entries = report.RootElement.GetProperty("families").EnumerateArray()
+                .Single(family => family.GetProperty("kind").GetString() == "package-catalogue")
+                .GetProperty("canonicalEntries").EnumerateArray()
+                .ToDictionary(entry => entry.GetProperty("identity").GetString()!, entry => entry.GetProperty("status").GetString());
+            Assert.Equal("Active", entries["Example.Client@example"]);
+            Assert.Equal("Deprecated", entries["Example.Old@example"]);
+        }
+    }
+
+    private static string ManagedPublicationTable(string content)
+        => content[content.IndexOf("## Observed implementation", StringComparison.Ordinal)..
+            content.IndexOf("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal)];
+
+    private static string ReferenceForAdoption(string name, string table) =>
+        $"---\ntitle: Reference\ntype: reference\nstatus: Draft\ncis:\n  stable_id: example:reference:{name}\n---\n\n# Reference\n\n{table}\n\n<!-- cis:documentation-maintenance:adopt -->\n";
 
     private static string Guide(string id) =>
         $"---\ntitle: Guide\ntype: manual\nstatus: Active\ncis:\n  stable_id: {id}\n---\n\n# Guide\n";
@@ -168,8 +291,8 @@ public sealed partial class CisHostBuilderTests
         public CisCommandCapture Run(params string[] args) =>
             _capture.Dispatcher!.Capture(["docs", "refresh", "--repo", _root, .. args, "--format", "json"]);
 
-        public CisCommandCapture ReferenceDoctor() =>
-            _capture.Dispatcher!.Capture(["references", "doctor", "--repo", _root, "--format", "json"]);
+        public CisCommandCapture ReferenceDiscovery() =>
+            _capture.Dispatcher!.Capture(["references", "discover", "--repo", _root, "--format", "json"]);
 
         public CisCommandCapture ApplyPreview()
         {
@@ -205,8 +328,9 @@ public sealed partial class CisHostBuilderTests
         public string Description => "Documentation publication fixture.";
         public bool BuildSucceeds { get; set; } = true;
         public bool FailInspectionAfterBuild { get; set; }
-        public bool FailInspectionAfterWrites { get; set; }
+        public string? FailInspectionWhenPresent { get; set; }
         public int RefreshCount { get; private set; }
+        public string? RecoveryMetadata { get; private set; }
 
         public void RegisterServices(IServiceCollection services)
         {
@@ -225,8 +349,10 @@ public sealed partial class CisHostBuilderTests
 
         public IReadOnlyList<CisBrdSourceEvidence> Discover(CisRepositoryContext context)
         {
-            if (_failNextInspection || FailInspectionAfterWrites && File.Exists(Path.Combine(context.DocumentationPath, "references/erd.md")))
+            if (_failNextInspection || FailInspectionWhenPresent is { } path && File.Exists(Path.Combine(context.DocumentationPath, path)))
             {
+                var metadata = Path.Combine(context.RepositoryPath, ".cis/local/documentation-maintenance/pending/publication.json");
+                if (File.Exists(metadata)) RecoveryMetadata = File.ReadAllText(metadata);
                 _failNextInspection = false;
                 throw new JsonException("Fixture inspection failed.");
             }

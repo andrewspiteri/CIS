@@ -38,9 +38,9 @@ the former wrapper-specific output and resource switches have been replaced by t
 profile fields. Preserve the adopted threshold when adapting the profile.
 The .NET profile selects the Microsoft Testing Platform build of
 `Cis.Abstractions.Tests` for Stryker. The regular test workflow uses VSTest.
-The profile disables background build-worker reuse so SDK workers do not outlive
-a completed native command. Other targets can declare their own environment in
-the same shared profile contract.
+The profile disables MSBuild worker reuse and Roslyn shared compilation so SDK
+workers and compiler servers exit with the native command. Other targets can
+declare their own environment in the same shared profile contract.
 
 Governed outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
 `latest-run.json` records every attempted run, including failures without a report.

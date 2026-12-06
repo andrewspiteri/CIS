@@ -6,6 +6,13 @@ using Cis.Abstractions;
 
 const string stdoutMarker = "process-capture-stdout";
 const string stderrMarker = "process-capture-stderr";
+if (args is ["finish-delayed"])
+{
+    // Exit independently even if the caller fails to enforce its deadline.
+    Thread.Sleep(1_000);
+    Console.WriteLine(stdoutMarker);
+    return 0;
+}
 if (args is ["emit"] or ["emit-large"])
 {
     // Give the parent time to begin both reads before either pipe becomes ready.

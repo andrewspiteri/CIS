@@ -288,7 +288,7 @@ internal static partial class RepositoryReferenceSeeder
         return ConsolidateApiRows(rows);
     }
 
-    private static bool IsExpressSource(string path)
+    internal static bool IsExpressSource(string path)
     {
         var extension = Path.GetExtension(path);
         if (!extension.Equals(".ts", StringComparison.OrdinalIgnoreCase)

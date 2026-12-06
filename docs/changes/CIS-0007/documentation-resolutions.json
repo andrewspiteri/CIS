@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "changeId": "CIS-0007",
+  "resolutions": [
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-docs-refresh"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "b70599513e93d7885a79759fe7dfa0d95dc732f6006e0b5bef379b478a23fc67",
+      "documentContentDigest": "cb6962832a92099d949680c64a75f67cf37694579425e4e442d937c9c0bf2029",
+      "rationale": "The command guide now describes resolvable locators, the retained baseline for historical evidence, participant receipts stored by the authority, and submitting the receipt against the exact CI comparison base.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_docs_refresh.md",
+          "locator": "#authored-dispositions",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:event-dictionary",
+        "change-impact-studio:reference:package-catalogue",
+        "change-impact-studio:reference:workflow-state-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "b70599513e93d7885a79759fe7dfa0d95dc732f6006e0b5bef379b478a23fc67",
+      "documentContentDigest": "cb6962832a92099d949680c64a75f67cf37694579425e4e442d937c9c0bf2029",
+      "rationale": "Refreshed the managed inventories from current source discovery, including the VSTest-compatible xUnit dependency. The event and workflow inventories now describe their observed implementation and retain Draft review status.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "xunit.v3.mtp-off",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-repo-init",
+        "change-impact-studio:reference:api-dictionary",
+        "change-impact-studio:reference:module-ownership-map",
+        "change-impact-studio:reference:projection-dictionary",
+        "change-impact-studio:reference:repository-profile",
+        "change-impact-studio:reference:traceability-matrix",
+        "change-impact-studio:spec:classification-driven-initialisation"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "b70599513e93d7885a79759fe7dfa0d95dc732f6006e0b5bef379b478a23fc67",
+      "documentContentDigest": "cb6962832a92099d949680c64a75f67cf37694579425e4e442d937c9c0bf2029",
+      "rationale": "Initialization still discovers and prepares reference artifacts in the existing command flow. The changes preserve declared ownership, tighten source coverage, and verify canonical API and projection inputs against the same documented repository and module boundaries.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Repository/RepositoryInitializer.ReferencePreparation.cs",
+          "locator": "PrepareReferenceArtifacts",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:code-quality-architecture",
+        "change-impact-studio:plan:engineering-defaults-implementation",
+        "change-impact-studio:plan:testing-harness-defaults",
+        "change-impact-studio:spec:delivery-and-assurance",
+        "change-impact-studio:standard:versioning-release",
+        "change-impact-studio:workflow:cis-0005-closeout-contracts",
+        "change-impact-studio:workflow:cis-0005-source-closeout",
+        "change-impact-studio:workflow:release-assurance",
+        "change-impact-studio:workflow:standard-delivery"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "b70599513e93d7885a79759fe7dfa0d95dc732f6006e0b5bef379b478a23fc67",
+      "documentContentDigest": "cb6962832a92099d949680c64a75f67cf37694579425e4e442d937c9c0bf2029",
+      "rationale": "The existing plans and workflows still use VSTest, the published delivery gates and the same release assurance steps. The CI documentation step uses its existing Git base, and the gate now requires current authored evidence when the comparison changes implementation.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": ".github/workflows/ci.yml",
+          "locator": "Check documentation readiness",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:command-dictionary",
+        "change-impact-studio:reference:human-readable-content-implementation",
+        "change-impact-studio:reference:standards-conformance-matrix"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "b70599513e93d7885a79759fe7dfa0d95dc732f6006e0b5bef379b478a23fc67",
+      "documentContentDigest": "cb6962832a92099d949680c64a75f67cf37694579425e4e442d937c9c0bf2029",
+      "rationale": "The command and conformance inventories retain their identities, scope, and evidence lifecycle. The maintenance service now validates links and exact source evidence across the selected scope and protects canonical writes without changing those published identities or their review status.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Docs/DocumentationMaintenanceService.cs",
+          "locator": "InspectAuthoredResolutions",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    }
+  ],
+  "history": [],
+  "repositoryId": "change-impact-studio",
+  "comparisonBase": "aad03d06be88662538743996d6e67b9f9480afc5"
+}

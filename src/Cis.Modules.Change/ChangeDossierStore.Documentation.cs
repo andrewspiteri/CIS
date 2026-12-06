@@ -5,6 +5,15 @@ namespace Cis.Modules.Change;
 
 public sealed partial class ChangeDossierStore
 {
+    IReadOnlyList<CisDocumentationChangeCandidate> ICisDocumentationChangeScopeReader.ListGitChanges(string authorityRepository)
+    {
+        var reader = (ICisDocumentationChangeScopeReader)this;
+        return List(authorityRepository).Changes
+            .Where(item => item.BaselineKind == "git")
+            .Select(item => new CisDocumentationChangeCandidate(item.Id, reader.Read(authorityRepository, item.Id)))
+            .Where(item => item.Scope.Valid).ToArray();
+    }
+
     CisDocumentationChangeScope ICisDocumentationChangeScopeReader.Read(string authorityRepository, string changeId)
     {
         try
@@ -31,6 +40,7 @@ public sealed partial class ChangeDossierStore
             return new(true, change.BaselineKind == "git" ? change.Baseline : null, baselines, paths, change.RelativePath, null)
             {
                 RepositoryDeclaredPaths = repositoryPaths,
+                RetainedRepositoryIds = retained.Select(item => item.RepositoryId).Distinct(StringComparer.Ordinal).ToArray(),
             };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)

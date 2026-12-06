@@ -133,7 +133,7 @@ internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver re
             }
             using (CisPerformanceTrace.Start("completion.final-fence"))
             {
-                errors.AddRange(CheckDocumentation(change, repositoryIds));
+                errors.AddRange(CheckDocumentation(change, repositoryIds, required: true));
                 foreach (var (context, digest) in identities)
                     if (CisExecutionIdentity.Capture(context) != digest)
                         errors.Add(context.RepositoryId + ": Participant inputs changed while other repositories were being reviewed.");
@@ -146,9 +146,9 @@ internal sealed class TaskEngineeringCompletion(ICisRepositoryContextResolver re
         return errors;
     }
 
-    private IReadOnlyList<string> CheckDocumentation(ChangeDossier change, IReadOnlyList<string>? repositoryIds)
+    private IReadOnlyList<string> CheckDocumentation(ChangeDossier change, IReadOnlyList<string>? repositoryIds, bool required = false)
     {
-        if (documentation is null) return [];
+        if (documentation is null) return required ? ["Documentation readiness verification is unavailable for the adopted completion gate."] : [];
         using var timing = CisPerformanceTrace.Start("completion.documentation");
         var workspaceScoped = change.RepositoryBaselines is { Count: > 1 }
             || File.Exists(Path.Combine(change.RepositoryPath, ".cis/workspace.yml"));

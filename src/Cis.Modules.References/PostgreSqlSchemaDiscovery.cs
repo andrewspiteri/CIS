@@ -16,6 +16,42 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
+    internal static IReadOnlySet<string> DeclaredBasisPaths(IReadOnlyList<CisReferenceSourceFile> sources)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        var bindingFile = sources.FirstOrDefault(source => source.RelativePath == BindingsPath);
+        if (bindingFile is null) return result;
+        TargetBindings bindings;
+        try { bindings = ReadJson<TargetBindings>(bindingFile.Content); }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        {
+            return result; // The provider reports binding diagnostics at assessment.
+        }
+        if (bindings.SchemaVersion != 1 || bindings.Targets is not { Length: > 0 and <= 128 }) return result;
+
+        var exports = sources.Where(source => source.RelativePath.EndsWith(".schema-export.json", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(source => source.RelativePath, StringComparer.Ordinal);
+        foreach (var target in bindings.Targets)
+        {
+            if (target?.Sources is not { Length: > 0 and <= 1000 }) continue;
+            foreach (var binding in target.Sources)
+            {
+                if (binding?.Format != "export" || !SafePath(binding.Path) || !exports.TryGetValue(binding.Path, out var file)) continue;
+                try
+                {
+                    var export = ReadJson<SchemaExport>(file.Content);
+                    if (export.SchemaVersion == 1 && export.Target == target.Id && export.SourceDigests is { Count: > 0 and <= 1000 })
+                        result.UnionWith(export.SourceDigests.Keys.Where(path => IsExportBasisPath(path, binding.Path)));
+                }
+                catch (Exception exception) when (exception is JsonException or InvalidDataException)
+                {
+                    // Invalid declarations are handled by the provider's assessment.
+                }
+            }
+        }
+        return result;
+    }
+
     public CisSchemaReferenceDiscovery Discover(CisReferenceDiscoveryContext context, IReadOnlyList<CisReferenceSourceFile> sources)
     {
         var files = new Dictionary<string, CisReferenceSourceFile>(StringComparer.Ordinal);
@@ -26,6 +62,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
         var membership = new HashSet<string>(candidates, StringComparer.Ordinal);
         var observations = new List<CisReferenceObservation>();
         var findings = new List<CisReferenceCoverageFinding>();
+        var verifiedExportSources = new HashSet<string>(StringComparer.Ordinal);
         if (files.TryGetValue(BindingsPath, out var bindings))
         {
             membership.Add(BindingsPath);
@@ -39,7 +76,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
 
                 var declared = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var target in targets.Targets.OrderBy(item => item.Id, StringComparer.Ordinal))
-                    DiscoverTarget(context.RepositoryId, target, files, membership, declared, observations, findings);
+                    DiscoverTarget(context.RepositoryId, target, files, membership, declared, observations, findings, verifiedExportSources);
                 foreach (var omitted in candidates.Where(path => !declared.Contains(path)))
                     findings.Add(Finding("CIS-DOC-MAINT-003", "A relevant schema source is outside the configured target bindings.", omitted));
             }
@@ -73,12 +110,15 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
             : observations.Count == 0 ? "unsupported"
             : "partial";
         return new CisSchemaReferenceDiscovery(observations, membership.Order(StringComparer.Ordinal).ToArray(),
-            "required", coverage, findings);
+            "required", coverage, findings)
+        {
+            VerifiedExportSources = verifiedExportSources.Order(StringComparer.Ordinal).ToArray(),
+        };
     }
 
     private static void DiscoverTarget(string repositoryId, TargetBinding target,
         IReadOnlyDictionary<string, CisReferenceSourceFile> files, HashSet<string> membership, HashSet<string> declared,
-        List<CisReferenceObservation> observations, List<CisReferenceCoverageFinding> findings)
+        List<CisReferenceObservation> observations, List<CisReferenceCoverageFinding> findings, HashSet<string> verifiedExportSources)
     {
         var schema = target.DefaultSchema ?? "public";
         if (!ValidIdentifier(schema) || target.Sources is not { Length: > 0 and <= 1000 }
@@ -130,8 +170,14 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
                     }
                     case "export" when path.EndsWith(".schema-export.json", StringComparison.OrdinalIgnoreCase):
                     {
-                        var sql = ReadExport(target.Id, file.Content, path, files, membership, declared, findings);
-                        if (sql is not null) parser.Apply(sql, path, 1, findings);
+                        var export = ReadExport(target.Id, file.Content, path, files, membership, declared, findings);
+                        if (export is not null)
+                        {
+                            var findingsBefore = findings.Count;
+                            parser.Apply(export.Sql, path, 1, findings);
+                            if (findings.Count == findingsBefore)
+                                verifiedExportSources.UnionWith(export.SourceDigests.Keys);
+                        }
                         break;
                     }
                     default:
@@ -147,7 +193,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
         Finish(model, BindingsPath, observations, findings);
     }
 
-    private static string? ReadExport(string target, string content, string exportPath,
+    private static SchemaExport? ReadExport(string target, string content, string exportPath,
         IReadOnlyDictionary<string, CisReferenceSourceFile> files, HashSet<string> membership, HashSet<string> declared,
         List<CisReferenceCoverageFinding> findings)
     {
@@ -156,8 +202,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
             || string.IsNullOrWhiteSpace(export.Generator) || string.IsNullOrWhiteSpace(export.Sql)
             || export.SourceDigests is not { Count: > 0 and <= 1000 })
             throw new InvalidDataException("The selected schema export lacks its version, target, generator, ordered SQL or source basis.");
-        if (export.SourceDigests.Keys.Any(path => !SafePath(path) || path == exportPath || path == BindingsPath
-            || path.EndsWith(".schema-export.json", StringComparison.OrdinalIgnoreCase)))
+        if (export.SourceDigests.Keys.Any(path => !IsExportBasisPath(path, exportPath)))
             throw new InvalidDataException("The schema export contains an unsafe or recursive input path.");
         var findingsBefore = findings.Count;
         foreach (var (path, expected) in export.SourceDigests.OrderBy(item => item.Key, StringComparer.Ordinal))
@@ -170,7 +215,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
                 || !string.Equals(expected, SourceDigest(file.Content), StringComparison.OrdinalIgnoreCase))
                 findings.Add(Finding("CIS-DOC-MAINT-005", "The schema export source basis is stale or exceeds the verification limit.", path, exportPath));
         }
-        return findings.Count == findingsBefore ? export.Sql : null;
+        return findings.Count == findingsBefore ? export : null;
     }
 
     private static void ApplySql(PostgreSqlSchemaModel model, PostgreSqlSchemaParser parser, string sql, string path, int line,
@@ -200,7 +245,11 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
     private static bool LooksLikeSupportedSource(string path, string content)
         => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
             ? PostgreSqlEmbeddedSource.HasDdlStrings(content)
-            : PostgreSqlEmbeddedSource.CouldContainDdl(content) && PostgreSqlTokens.ContainsSchemaDeclaration(content);
+            : PostgreSqlTokens.ContainsSchemaDeclaration(content);
+
+    private static bool IsExportBasisPath(string path, string exportPath)
+        => SafePath(path) && path != exportPath && path != BindingsPath
+           && !path.EndsWith(".schema-export.json", StringComparison.OrdinalIgnoreCase);
 
     private static bool SafePath(string path)
         => !string.IsNullOrWhiteSpace(path) && !path.Contains('\\') && !path.Contains(':')

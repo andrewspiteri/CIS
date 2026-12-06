@@ -64,7 +64,10 @@ public interface ICisSchemaReferenceProvider
 }
 
 public sealed record CisSchemaReferenceDiscovery(IReadOnlyList<CisReferenceObservation> Observations,
-    IReadOnlyList<string> SourcePaths, string Applicability, string Coverage, IReadOnlyList<CisReferenceCoverageFinding> Findings);
+    IReadOnlyList<string> SourcePaths, string Applicability, string Coverage, IReadOnlyList<CisReferenceCoverageFinding> Findings)
+{
+    public IReadOnlyList<string> VerifiedExportSources { get; init; } = [];
+}
 
 /// <summary>Uses the shared source discovery scope before the repository has a documentation catalog.</summary>
 public interface ICisSchemaReferenceDiscovery

@@ -93,9 +93,9 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         foreach (var provider in providers)
         {
             var facts = discovered[provider.Kind];
-            if (provider is DeclaredApiReferenceProvider && facts.Applicability == "optional") continue;
             var canonicalPath = Path.Combine(context.DocumentationPath, "references", provider.CanonicalFileName);
             var available = File.Exists(canonicalPath) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, canonicalPath);
+            if (provider is DeclaredApiReferenceProvider && facts.Applicability == "optional" && !available) continue;
             var canonical = available
                 ? ParseCanonical(provider.Kind, canonicalPath, context, diagnostics)
                 : [];
@@ -200,7 +200,8 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                     [$"{entry.Path}:{entry.Line}", Location(observation.SourcePath, observation.Line)]));
             }
 
-            foreach (var entry in family.CanonicalEntries.Where(entry => IsCurrent(entry) || entry.PhysicalDigest is not null && entry.Status == "Draft")
+            foreach (var entry in family.CanonicalEntries.Where(entry => family.Provider != typeof(DeclaredApiReferenceProvider).FullName
+                         && (IsCurrent(entry) || entry.PhysicalDigest is not null && entry.Status == "Draft"))
                          .Where(entry => IsLocal(entry, state.RepositoryId)).Where(entry =>
                          !family.Observations.Any(observation => observation.CanonicalKey == entry.CanonicalKey)))
                 diagnostics.Add(Diagnostic("CIS-REF-DRIFT-002", "warning", family.Kind,
@@ -262,48 +263,86 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                 .DistinctBy(item => item.Identity, IsSchemaFamily(family.Kind) ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)
                 .ToArray()))
             .Where(item => item.Missing.Length > 0).ToArray();
+        var repositoryId = _resolver.Resolve(discovery.RepositoryPath).Context!.RepositoryId;
+        var changes = new List<(string AbsolutePath, string RelativePath, string Original, int Header, string[] Rows)>();
         foreach (var plan in plans)
         {
             if (!plan.Family.CanonicalAvailable)
+            {
                 diagnostics.Add($"ERROR: {plan.Family.CanonicalPath} is absent. Prepare the required artifact with cis docs refresh.");
-            else if (IsSchemaFamily(plan.Family.Kind) && plan.Family.Coverage != "complete")
+                continue;
+            }
+            if (IsSchemaFamily(plan.Family.Kind) && plan.Family.Coverage != "complete")
+            {
                 diagnostics.Add($"ERROR: Source coverage for {plan.Family.Kind} is {plan.Family.Coverage}. Resolve the schema scope before preparing additive rows.");
-            else if (HasMaintenanceRegion(File.ReadAllText(Path.Combine(discovery.RepositoryPath, plan.Family.CanonicalPath))))
+                continue;
+            }
+            var absolute = Path.Combine(discovery.RepositoryPath, plan.Family.CanonicalPath);
+            var content = File.ReadAllText(absolute);
+            if (HasMaintenanceRegion(content))
+            {
                 diagnostics.Add($"ERROR: {plan.Family.CanonicalPath} has a generated maintenance block. Use cis docs refresh to preserve its ownership metadata.");
+                continue;
+            }
+            var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var table = FindCanonicalTable(plan.Family.Kind, lines, null);
+            if (table is null || table.Headers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != table.Headers.Count
+                || !CompatibleSchemaHeaders(plan.Family.Kind, table.Headers))
+            {
+                diagnostics.Add($"ERROR: {plan.Family.CanonicalPath} has an unsupported table layout for additive reconciliation.");
+                continue;
+            }
+            changes.Add((absolute, plan.Family.CanonicalPath, content, table.Index,
+                plan.Missing.Select(item => RenderRow(plan.Family.Kind, item, table.Headers, repositoryId)).ToArray()));
         }
         if (diagnostics.Count > 0) return new("invalid", discovery.RepositoryPath, kinds, 0, [], [], diagnostics, false, false);
-        var total = plans.Sum(item => item.Missing.Length);
-        var repositoryId = _resolver.Resolve(discovery.RepositoryPath).Context!.RepositoryId;
-        var scopeColumns = plans.ToDictionary(plan => plan.Family.Kind, plan =>
-            Cells(File.ReadLines(Path.Combine(discovery.RepositoryPath, plan.Family.CanonicalPath))
-                .First(line => line.TrimStart().StartsWith('|'))).FindIndex(header => header.Equals("Repository", StringComparison.OrdinalIgnoreCase)));
-        string RenderRow(ReferenceFamilyState family, ReferenceObservationState item)
-        {
-            var rendered = RenderReconcileRow(family.Kind, item);
-            var scopeColumn = scopeColumns[family.Kind];
-            if (scopeColumn < 0) return rendered;
-            var cells = Cells(rendered);
-            cells.Insert(scopeColumn, repositoryId);
-            return "| " + string.Join(" | ", cells) + " |";
-        }
-        var proposedRows = plans.SelectMany(plan => plan.Missing.Select(item => $"{plan.Family.CanonicalPath}: {RenderRow(plan.Family, item)}")).ToArray();
+        var proposedRows = changes.SelectMany(change => change.Rows.Select(row => $"{change.RelativePath}: {row}")).ToArray();
+        var total = proposedRows.Length;
         if (total == 0) return new("unchanged", discovery.RepositoryPath, kinds, 0, [], [], [], false, false);
         if (!yes) return new("confirmation-required", discovery.RepositoryPath, kinds, total,
-            plans.Select(item => item.Family.CanonicalPath).ToArray(), proposedRows, ["Review proposed additive rows and rerun with --yes."], false, true);
+            changes.Select(change => change.RelativePath).ToArray(), proposedRows, ["Review proposed additive rows and rerun with --yes."], false, true);
 
         var updated = new List<string>();
-        foreach (var plan in plans)
+        foreach (var change in changes)
         {
-            var absolute = Path.Combine(discovery.RepositoryPath, plan.Family.CanonicalPath.Replace('/', Path.DirectorySeparatorChar));
-            var content = File.ReadAllText(absolute); var rows = plan.Missing.Select(item => RenderRow(plan.Family, item)).ToArray();
-            var reconciled = AppendTableRows(content, rows, out var error);
-            if (error is not null) { diagnostics.Add($"ERROR: {plan.Family.CanonicalPath}: {error}"); continue; }
-            if (!string.Equals(content, reconciled, StringComparison.Ordinal)) { AtomicWrite(absolute, reconciled); updated.Add(plan.Family.CanonicalPath); }
+            if (File.ReadAllText(change.AbsolutePath) != change.Original)
+            {
+                diagnostics.Add($"ERROR: {change.RelativePath} changed during reconciliation. Review its current contents and retry.");
+                continue;
+            }
+            AtomicWrite(change.AbsolutePath, AppendTableRows(change.Original, change.Header, change.Rows));
+            updated.Add(change.RelativePath);
         }
         if (diagnostics.Count > 0) return new("partial", discovery.RepositoryPath, kinds, total, updated, proposedRows, diagnostics, updated.Count > 0, false);
         Discover(discovery.RepositoryPath);
         return new("reconciled", discovery.RepositoryPath, kinds, total, updated, proposedRows, [], updated.Count > 0, false);
     }
+
+    private static bool CompatibleSchemaHeaders(string kind, List<string> headers)
+        => !IsSchemaFamily(kind) || CisSchemaReferenceRows.Headers(kind).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            .SetEquals(headers.Where(header => !header.Equals("Repository", StringComparison.OrdinalIgnoreCase)));
+
+    private static string RenderRow(string kind, ReferenceObservationState item, List<string> headers, string repositoryId)
+    {
+        if (IsSchemaFamily(kind))
+        {
+            var values = CisSchemaReferenceRows.Headers(kind).Zip(CisSchemaReferenceRows.Render(AsObservation(item)))
+                .ToDictionary(item => item.First, item => item.Second, StringComparer.OrdinalIgnoreCase);
+            values["Repository"] = repositoryId;
+            return MarkdownRow(headers.Select(header => values[header]));
+        }
+
+        var rendered = RenderReconcileRow(kind, item);
+        var scopeColumn = headers.FindIndex(header => header.Equals("Repository", StringComparison.OrdinalIgnoreCase));
+        if (scopeColumn < 0) return rendered;
+        var cells = Cells(rendered);
+        cells.Insert(scopeColumn, repositoryId);
+        return MarkdownRow(cells);
+    }
+
+    private static string MarkdownRow(IEnumerable<string> cells)
+        => "| " + string.Join(" | ", cells.Select(cell => cell.Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace('\r', ' ').Replace('\n', ' '))) + " |";
 
     public ReferenceDiffResult Diff(string repositoryPath, string baseline)
     {
@@ -328,7 +367,6 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         {
             var formerFacts = comparison.Prior[provider.Kind];
             var latestFacts = comparison.Current[provider.Kind];
-            if (provider is DeclaredApiReferenceProvider && formerFacts.Applicability == "optional" && latestFacts.Applicability == "optional") continue;
             var canonicalAbsolute = Path.Combine(context.DocumentationPath, "references", provider.CanonicalFileName);
             var canonicalRelative = Relative(context.RepositoryPath, canonicalAbsolute);
             var current = File.Exists(canonicalAbsolute) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, canonicalAbsolute)
@@ -357,7 +395,7 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                 group.Select(item => item.GetType().FullName ?? item.GetType().Name).ToArray())).ToArray();
 
     private static IEnumerable<string> EnumerateSourceFiles(string repositoryPath, string documentationPath,
-        List<ReferenceDiagnostic> findings)
+        HashSet<string>? gitMembers, List<ReferenceDiagnostic> findings)
     {
         var pending = new Stack<string>();
         pending.Push(repositoryPath);
@@ -391,7 +429,10 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
 
                 if (CisPathSafety.IsReparsePoint(child))
                 {
-                    findings.Add(SourceUnavailable(Relative(repositoryPath, child), "Source directory is a symbolic link or reparse point."));
+                    var relative = Relative(repositoryPath, child);
+                    if (gitMembers is null || gitMembers.Contains(relative)
+                        || gitMembers.Any(path => path.StartsWith(relative + "/", StringComparison.Ordinal)))
+                        findings.Add(SourceUnavailable(relative, "Source directory is a symbolic link or reparse point."));
                     continue;
                 }
                 pending.Push(child);
@@ -433,12 +474,10 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         string kind, string path, CisRepositoryContext context, List<ReferenceDiagnostic> diagnostics)
         => ParseCanonicalContent(kind, Relative(context.RepositoryPath, path), File.ReadAllText(path), context.RepositoryId, diagnostics);
 
-    private static IReadOnlyList<CanonicalReferenceEntry> ParseCanonicalContent(
-        string kind, string relativePath, string content, string repositoryId, List<ReferenceDiagnostic> diagnostics)
+    private sealed record CanonicalTable(int Index, List<string> Headers, string[] Aliases, string IdentityHeader, bool ManagedGeneric);
+
+    private static CanonicalTable? FindCanonicalTable(string kind, string[] lines, (int Start, int End)? managed)
     {
-        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var lines = normalized.Split('\n');
-        var managed = ManagedTableBounds(normalized);
         var firstLine = managed?.Start ?? 0;
         var lastLine = managed?.End ?? lines.Length;
         for (var index = firstLine; index + 1 < lastLine; index++)
@@ -454,7 +493,22 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
                 aliases = ["ID", "Name"];
                 identityHeader = "ID";
             }
-            if (identityHeader is null) continue;
+            if (identityHeader is not null)
+                return new(index, headers, aliases, identityHeader, managedGeneric);
+        }
+        return null;
+    }
+
+    private static IReadOnlyList<CanonicalReferenceEntry> ParseCanonicalContent(
+        string kind, string relativePath, string content, string repositoryId, List<ReferenceDiagnostic> diagnostics)
+    {
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var lines = normalized.Split('\n');
+        var managed = ManagedTableBounds(normalized);
+        var lastLine = managed?.End ?? lines.Length;
+        if (FindCanonicalTable(kind, lines, managed) is { } table)
+        {
+            var (index, headers, aliases, identityHeader, managedGeneric) = table;
             if (headers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != headers.Count)
             {
                 diagnostics.Add(Diagnostic("CIS-REF-CANON-004", "error", kind, $"Canonical table has duplicate headers: {relativePath}",
@@ -584,8 +638,6 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
             "module-ownership-map" => $"| MOD-{Slug(item.Identity).ToUpperInvariant()} | {Cell(item.Identity)} | {Cell(Path.GetDirectoryName(item.SourcePath)?.Replace('\\', '/') ?? item.SourcePath)} | {(item.SourcePath.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) ? "test automation" : "module implementation")} | governed by module CLI or library surface | module-owned state | none detected | dependency direction follows project references | repository profile; module catalog | Active | {Cell(evidence)} |",
             "package-catalogue" => PackageRow(item, evidence),
             "screen-route-map" => ScreenRouteRow(item, evidence),
-            "data-dictionary" or "erd" => "| " + string.Join(" | ", CisSchemaReferenceRows.Render(AsObservation(item))
-                .Select(cell => cell.Replace("|", "\\|", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' '))) + " |",
             _ => throw new InvalidOperationException($"Unsupported reference kind: {kind}"),
         };
     }
@@ -607,11 +659,9 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         return $"| {route} | {component.Replace('|', '/')} | {platform} | application-defined | {route} | Active | {evidence.Replace('|', '/')} | Deterministically discovered route; access semantics require review. |";
     }
 
-    private static string AppendTableRows(string content, IReadOnlyList<string> rows, out string? error)
+    private static string AppendTableRows(string content, int header, IReadOnlyList<string> rows)
     {
-        error = null; var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal); var lines = normalized.Split('\n').ToList();
-        var header = lines.FindIndex(line => line.TrimStart().StartsWith('|'));
-        if (header < 0 || header + 1 >= lines.Count || !IsSeparator(lines[header + 1])) { error = "Canonical Markdown table was not found."; return content; }
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal); var lines = normalized.Split('\n').ToList();
         var insert = header + 2; while (insert < lines.Count && lines[insert].TrimStart().StartsWith('|')) insert++;
         lines.InsertRange(insert, rows); var rendered = string.Join("\n", lines);
         return content.Contains("\r\n", StringComparison.Ordinal) ? rendered.Replace("\n", "\r\n", StringComparison.Ordinal) : rendered;

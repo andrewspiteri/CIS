@@ -3,6 +3,10 @@ namespace Cis.Abstractions;
 /// <summary>Projects physical schema facts into the established CIS reference table columns.</summary>
 public static class CisSchemaReferenceRows
 {
+    private const string PhysicalTableRelationship = "physical table";
+    private const string PhysicalDataLifecycle = "Selected schema target";
+    private const string EncodedColumnPrefix = "column:";
+
     public static bool IsPhysical(CisReferenceObservation observation)
         => observation.Properties?.ContainsKey("tableIdentity") == true;
 
@@ -26,8 +30,9 @@ public static class CisSchemaReferenceRows
         var evidence = observation.Line is null ? observation.SourcePath : $"{observation.SourcePath}:{observation.Line}";
         if (observation.Kind == "erd")
         {
-            if (type == "table") return [entity, "entity", "—", "—", target, "Draft", evidence];
+            if (type == "table") return [entity, PhysicalTableRelationship, "—", "—", target, "Draft", evidence];
             var cardinality = $"{Get("minimum", "?")}..{Get("maximum", "?")} to {Get("inverseMinimum", "?")}..{Get("inverseMaximum", "?")}";
+            if (Get("validation") == "not valid") cardinality += " (not validated)";
             return [entity, $"foreign-key {Get("name")}", Get("referencedTableIdentity"), cardinality, target, "Draft", evidence];
         }
 
@@ -41,15 +46,25 @@ public static class CisSchemaReferenceRows
         var field = type switch
         {
             "table" => "(table)",
-            "column" => Get("column"),
+            "column" => ColumnField(Get("column")),
             _ => $"({type}) {Get("name")}",
         };
         var required = Get("nullable") switch { "true" => "no", "false" => "yes", _ => "—" };
-        return [entity, field, Get("type", type), required, detail, Get("sensitive", "unassessed"), target, "Selected schema target", "Draft", evidence];
+        return [entity, field, Get("type", type), required, detail, Get("sensitive", "unassessed"), target, PhysicalDataLifecycle, "Draft", evidence];
     }
 
     public static bool IsPhysicalRow(string kind, IReadOnlyDictionary<string, string> cells)
-        => kind == "erd" && (cells.GetValueOrDefault("Relationship") == "entity"
+        => kind == "erd" && (IsPhysicalTableRow(cells)
                             || cells.GetValueOrDefault("Relationship")?.StartsWith("foreign-key ", StringComparison.Ordinal) == true)
-           || kind == "data-dictionary" && cells.GetValueOrDefault("Lifecycle") == "Selected schema target";
+           || kind == "data-dictionary" && cells.GetValueOrDefault("Lifecycle") == PhysicalDataLifecycle;
+
+    public static bool IsPhysicalTableRow(IReadOnlyDictionary<string, string> cells)
+        => cells.GetValueOrDefault("Relationship") is PhysicalTableRelationship or "entity"
+           && cells.GetValueOrDefault("Entity")?.StartsWith("postgresql/", StringComparison.Ordinal) == true
+           && cells.GetValueOrDefault("Target") == "—";
+
+    private static string ColumnField(string name)
+        => name.StartsWith('(') || name.StartsWith(EncodedColumnPrefix, StringComparison.Ordinal)
+            || name.Trim() != name || name.Any(ch => char.IsControl(ch) || ch is '|' or '`' or '<' or '>' or '&')
+            ? EncodedColumnPrefix + Uri.EscapeDataString(name) : name;
 }

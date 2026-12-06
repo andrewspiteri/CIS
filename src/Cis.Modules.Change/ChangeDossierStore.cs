@@ -218,6 +218,7 @@ public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeRea
 
         var metadata = ReadFrontMatter(proposalPath);
         if (!metadata.TryGetValue("change_id", out var id)
+            || !string.Equals(id, changeId, StringComparison.OrdinalIgnoreCase)
             || !metadata.TryGetValue("title", out var title)
             || !metadata.TryGetValue("outcome", out var outcome)
             || !metadata.TryGetValue("status", out var status)
@@ -902,10 +903,19 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
 
         if (additions.Length > 0)
         {
-            var separator = catalog.EndsWith('\n') ? string.Empty : Environment.NewLine;
-            File.WriteAllText(context.CatalogPath, catalog + separator + additions);
+            var newline = catalog.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            var rows = additions.ToString().ReplaceLineEndings(newline);
+            var emptyDocuments = EmptyCatalogDocuments().Match(catalog);
+            var updated = emptyDocuments.Success
+                ? catalog[..emptyDocuments.Index] + "documents:" + emptyDocuments.Groups["comment"].Value + newline
+                    + rows + catalog[(emptyDocuments.Index + emptyDocuments.Length)..]
+                : catalog + (catalog.EndsWith('\n') ? string.Empty : newline) + rows;
+            File.WriteAllText(context.CatalogPath, updated);
         }
     }
+
+    [GeneratedRegex(@"(?m)^documents:[ \t]*\[[ \t]*\](?<comment>[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|\z)", RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyCatalogDocuments();
 
     private static Dictionary<string, string> ReadFrontMatter(string path)
     {

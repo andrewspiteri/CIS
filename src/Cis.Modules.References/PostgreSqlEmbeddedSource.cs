@@ -1,25 +1,14 @@
 using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cis.Modules.References;
 
-internal static partial class PostgreSqlEmbeddedSource
+internal static class PostgreSqlEmbeddedSource
 {
-    [GeneratedRegex(@"\b(?:CREATE\s+(?:TABLE|SCHEMA)|ALTER\s+TABLE|DROP\s+TABLE)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DdlHint();
-
-    [GeneratedRegex(@"^\s*(?:CREATE\s+(?:TABLE|SCHEMA)|ALTER\s+TABLE|DROP\s+TABLE)\s+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DdlPrefix();
-
-    public static bool CouldContainDdl(string source) => DdlHint().IsMatch(source);
-
     public static bool HasDdlStrings(string source)
-        => CouldContainDdl(source) && CSharpSyntaxTree.ParseText(source).GetRoot()
+        => PostgreSqlTokens.CouldContainSchemaCommand(source) && CSharpSyntaxTree.ParseText(source).GetRoot()
             .DescendantNodes().OfType<ExpressionSyntax>().Any(HasSchemaEvidence);
 
     public static (string Sql, int Line) Read(string contents, string methodName, string? identifierHelper,
@@ -38,6 +27,8 @@ internal static partial class PostgreSqlEmbeddedSource
                 or SwitchExpressionSyntax or SwitchStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax
                 or WhileStatementSyntax or DoStatementSyntax or GotoStatementSyntax))
             throw new InvalidDataException("A bound C# schema method has errors or unresolved conditional execution.");
+        if (schemaArgument is not null && WritesParameter(method, schemaArgument))
+            throw new InvalidDataException("A bound C# schema method may change its schema parameter. Bind a current schema export.");
 
         var candidates = method.DescendantNodes().OfType<ExpressionSyntax>()
             .Where(item => item is InterpolatedStringExpressionSyntax
@@ -95,55 +86,62 @@ internal static partial class PostgreSqlEmbeddedSource
             _ => null,
         }).OfType<string>().Append(method.Identifier.ValueText));
 
-    private static bool ContainsDdl(ExpressionSyntax expression) => expression switch
+    private static bool WritesParameter(MethodDeclarationSyntax method, string name)
+        => method.DescendantNodes().Select(node => node switch
+        {
+            AssignmentExpressionSyntax assignment => assignment.Left,
+            PrefixUnaryExpressionSyntax prefix when prefix.IsKind(SyntaxKind.PreIncrementExpression)
+                || prefix.IsKind(SyntaxKind.PreDecrementExpression) => prefix.Operand,
+            PostfixUnaryExpressionSyntax postfix when postfix.IsKind(SyntaxKind.PostIncrementExpression)
+                || postfix.IsKind(SyntaxKind.PostDecrementExpression) => postfix.Operand,
+            ArgumentSyntax argument when argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)
+                || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) => argument.Expression,
+            RefExpressionSyntax reference => reference.Expression,
+            _ => null,
+        }).OfType<ExpressionSyntax>().Any(expression => expression.DescendantNodesAndSelf()
+            .OfType<IdentifierNameSyntax>().Any(identifier => identifier.Identifier.ValueText == name));
+
+    private static bool ContainsDdl(ExpressionSyntax expression)
+        => SqlCandidate(expression) is { } sql && PostgreSqlTokens.ContainsSchemaDeclaration(sql);
+
+    private static string? SqlCandidate(ExpressionSyntax expression) => expression switch
     {
-        InterpolatedStringExpressionSyntax interpolated => interpolated.Contents.OfType<InterpolatedStringTextSyntax>()
-            .Any(part => CouldContainDdl(part.TextToken.ValueText)),
-        LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression) => CouldContainDdl(literal.Token.ValueText),
-        _ => false,
+        InterpolatedStringExpressionSyntax interpolated => string.Concat(interpolated.Contents.Select(part =>
+            part is InterpolatedStringTextSyntax text ? text.TextToken.ValueText : "bound_identifier")),
+        LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression) => literal.Token.ValueText,
+        _ => null,
     };
 
     private static bool HasSchemaEvidence(ExpressionSyntax expression)
     {
-        if (expression.Ancestors().Any(node => node is ThrowStatementSyntax or ThrowExpressionSyntax))
+        if (SqlCandidate(expression) is not { } sql || !PostgreSqlTokens.CouldContainSchemaCommand(sql)
+            || expression.Ancestors().Any(node => node is ThrowStatementSyntax or ThrowExpressionSyntax))
             return false;
-        switch (expression)
-        {
-            case InterpolatedStringExpressionSyntax interpolated when ContainsDdl(interpolated):
-                return LooksLikeSql(string.Concat(interpolated.Contents.Select(part =>
-                    part is InterpolatedStringTextSyntax text ? text.TextToken.ValueText : "bound_identifier")));
-            case LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression):
-            {
-                var value = literal.Token.ValueText;
-                if (!CouldContainDdl(value)) return false;
-                if (LooksLikeSql(value)) return true;
-                return DdlPrefix().IsMatch(value) && (literal.Parent is BinaryExpressionSyntax
-                    || IsCommandArgument(literal, ["Command", "CreateCommand", "Execute", "ExecuteSqlRaw", "ExecuteNonQuery", "Format", "Concat"]));
-            }
-            default:
-                return false;
-        }
+        return LooksLikeSql(sql, expression.Parent is BinaryExpressionSyntax
+            || IsCommandArgument(expression, ["Command", "CreateCommand", "Execute", "ExecuteSqlRaw", "ExecuteNonQuery", "Format", "Concat"]));
     }
 
-    private static bool LooksLikeSql(string value)
+    private static bool LooksLikeSql(string value, bool commandContext)
     {
         try
         {
             var tokens = PostgreSqlTokens.Read(value, 1);
-            if (tokens.Count < 3 || !new[] { "create", "alter", "drop", "begin", "do", "insert", "update", "delete", "lock", "set" }
+            if (tokens.Count < 2 || !new[] { "create", "alter", "drop", "begin", "do", "insert", "update", "delete", "lock", "set" }
                     .Any(tokens[0].Is)) return false;
             if (tokens[0].Is("do")) return PostgreSqlTokens.ContainsSchemaDeclaration(value);
-            for (var index = 0; index + 2 < tokens.Count; index++)
+            for (var index = 0; index + 1 < tokens.Count; index++)
             {
                 if (index > 0 && !tokens[index - 1].Is(";")) continue;
+                var kindIndex = PostgreSqlTokens.SchemaObjectIndex(tokens, index);
+                if (kindIndex < 0) continue;
+                if (commandContext) return true;
+                if (kindIndex + 1 >= tokens.Count || !tokens[kindIndex + 1].IsIdentifier) continue;
+
                 var statement = tokens[index];
-                var kind = tokens[index + 1];
-                if ((!statement.Is("create") && !statement.Is("alter") && !statement.Is("drop"))
-                    || !kind.Is("table") && !kind.Is("schema") || !tokens[index + 2].IsIdentifier)
-                    continue;
+                var kind = tokens[kindIndex];
                 if (statement.Is("drop") || kind.Is("schema")) return true;
-                var tail = tokens.Skip(index + 3).TakeWhile(token => !token.Is(";"));
-                if (statement.Is("create") && tail.Any(token => token.Is("(") || token.Is("as"))
+                var tail = tokens.Skip(kindIndex + 2).TakeWhile(token => !token.Is(";"));
+                if (statement.Is("create") && tail.Any(token => token.Is("(") || token.Is("as") || kind.Is("index") && token.Is("on"))
                     || statement.Is("alter") && tail.Any(token => token.Is("add") || token.Is("drop") || token.Is("alter")
                         || token.Is("set") || token.Is("rename") || token.Is("validate")))
                     return true;
@@ -151,7 +149,7 @@ internal static partial class PostgreSqlEmbeddedSource
         }
         catch (InvalidDataException)
         {
-            return DdlPrefix().IsMatch(value);
+            return commandContext && PostgreSqlTokens.ContainsSchemaDeclaration(value);
         }
         return false;
     }

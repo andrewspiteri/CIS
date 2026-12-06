@@ -3,7 +3,11 @@ namespace Cis.Abstractions;
 public interface ICisDocumentationChangeScopeReader
 {
     CisDocumentationChangeScope Read(string authorityRepository, string changeId);
+
+    IReadOnlyList<CisDocumentationChangeCandidate> ListGitChanges(string authorityRepository) => [];
 }
+
+public sealed record CisDocumentationChangeCandidate(string ChangeId, CisDocumentationChangeScope Scope);
 
 public sealed record CisDocumentationChangeScope(
     bool Valid,
@@ -15,6 +19,8 @@ public sealed record CisDocumentationChangeScope(
 {
     public IReadOnlyDictionary<string, IReadOnlyList<string>> RepositoryDeclaredPaths { get; init; }
         = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+
+    public IReadOnlyList<string> RetainedRepositoryIds { get; init; } = [];
 }
 
 public static class CisDocumentationCompletion

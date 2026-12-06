@@ -74,7 +74,7 @@ internal sealed partial class PostgreSqlSchemaParser
         else if ((set || drop) && reader.Try("not"))
         {
             reader.Require("null");
-            if (drop && table.Constraints.Values.Any(item => item.Kind == "primary-key" && item.Columns.Contains(column.Name)))
+            if (drop && table.HasPrimaryKeyColumn(column.Name))
                 throw new InvalidDataException("DROP NOT NULL affects a column in a primary key.");
             column.NotNull = set;
         }

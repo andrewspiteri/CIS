@@ -46,7 +46,8 @@ public sealed partial class ReferenceGovernanceService
     private CisSchemaReferenceDiscovery AssessSchema(CisReferenceDiscoveryContext context, SourceSnapshot sources, out bool reused)
     {
         reused = false;
-        var applicable = sources.Files.Where(source => IsSchemaCandidate(source.RelativePath)).ToArray();
+        var declared = PostgreSqlSchemaDiscovery.DeclaredBasisPaths(sources.Files);
+        var applicable = sources.Files.Where(source => IsSchemaCandidate(source.RelativePath) || declared.Contains(source.RelativePath)).ToArray();
         if (_schema is null)
             return new([], [], "undetermined", "unsupported",
                 [new("CIS-DOC-MAINT-003", "Schema discovery is unavailable.", "Load the CIS schema reference provider.", [])]);
@@ -95,7 +96,7 @@ public sealed partial class ReferenceGovernanceService
         var paths = typeOrm.Select(observation => observation.SourcePath).Concat(ef)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         if (paths.Length == 0) return schema;
-        var unresolved = paths.Except(schema.SourcePaths, StringComparer.Ordinal).ToArray();
+        var unresolved = paths.Except(schema.VerifiedExportSources, StringComparer.Ordinal).ToArray();
         if (unresolved.Length == 0 && schema.Applicability == "required") return schema;
         var findings = schema.Findings.Append(new CisReferenceCoverageFinding("CIS-DOC-MAINT-003",
             "Observed ORM declarations do not establish the effective physical schema.",
@@ -226,24 +227,43 @@ public sealed partial class ReferenceGovernanceService
         HashSet<string>? gitMembers = null;
         if (Directory.Exists(gitPath) || File.Exists(gitPath))
         {
-            var membership = Git(context.RepositoryPath, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+            var membership = GitRaw(context.RepositoryPath, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
             if (membership.ExitCode == 0) gitMembers = SplitGitPaths(membership.Output).ToHashSet(StringComparer.Ordinal);
             else findings.Add(SourceUnavailable(".", "Git source membership could not be enumerated."));
         }
         var explicitPaths = new[] { RepositoryBindingPath, SchemaBindingPath };
         var candidates = explicitPaths.Select(relative => Path.Combine(context.RepositoryPath, relative))
-            .Where(File.Exists).Concat(EnumerateSourceFiles(context.RepositoryPath, context.DocumentationPath, findings));
+            .Where(File.Exists).Concat(EnumerateSourceFiles(context.RepositoryPath, context.DocumentationPath, gitMembers, findings));
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in candidates.Order(StringComparer.Ordinal))
         {
             var relative = Relative(context.RepositoryPath, path);
             if (!SourceSelected(relative, providers, includeSchema)
                 || gitMembers is not null && !gitMembers.Contains(relative) && !explicitPaths.Contains(relative, StringComparer.Ordinal))
                 continue;
+            if (!ReadSource(path, relative, explicitPath: relative.StartsWith(".cis/", StringComparison.Ordinal))) return new(files, findings);
+        }
+
+        if (includeSchema)
+        {
+            foreach (var relative in PostgreSqlSchemaDiscovery.DeclaredBasisPaths(files).Order(StringComparer.Ordinal))
+            {
+                if (seen.Contains(relative) || gitMembers is not null && !gitMembers.Contains(relative)
+                    || !CisPathSafety.TryResolveUnderRoot(context.RepositoryPath, relative, out var path) || !File.Exists(path))
+                    continue;
+                if (!ReadSource(path, relative, explicitPath: true)) break;
+            }
+        }
+        return new(files, findings);
+
+        bool ReadSource(string path, string relative, bool explicitPath)
+        {
+            if (!seen.Add(relative)) return true;
             if (CisPathSafety.IsReparsePoint(path)
-                || relative.StartsWith(".cis/", StringComparison.Ordinal) && CisPathSafety.ContainsReparsePoint(context.RepositoryPath, path))
+                || explicitPath && CisPathSafety.ContainsReparsePoint(context.RepositoryPath, path))
             {
                 findings.Add(SourceUnavailable(relative, "Source path crosses a symbolic link or reparse point."));
-                continue;
+                return true;
             }
 
             try
@@ -252,12 +272,12 @@ public sealed partial class ReferenceGovernanceService
                 if (length > MaximumSourceFileBytes)
                 {
                     findings.Add(SourceUnavailable(relative, "Source exceeds the per-file assessment limit."));
-                    continue;
+                    return true;
                 }
                 if (bytes + length > MaximumSourceScopeBytes)
                 {
                     findings.Add(SourceUnavailable(relative, "Source scope exceeds the assessment size limit."));
-                    break;
+                    return false;
                 }
                 var content = File.ReadAllText(path);
                 files.Add(new(relative, content));
@@ -267,8 +287,8 @@ public sealed partial class ReferenceGovernanceService
             {
                 findings.Add(SourceUnavailable(relative, "Source could not be read."));
             }
+            return true;
         }
-        return new(files, findings);
     }
 
     private static bool SourceSelected(string path, IReadOnlyList<ICisReferenceProvider> providers, bool includeSchema)
@@ -282,8 +302,8 @@ public sealed partial class ReferenceGovernanceService
         || !path.Replace('\\', '/').Split('/').Any(segment =>
             segment.Equals("tests", StringComparison.OrdinalIgnoreCase) || segment.Equals("test", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("fixtures", StringComparison.OrdinalIgnoreCase) || segment.Equals("__tests__", StringComparison.OrdinalIgnoreCase))
-        && Path.GetExtension(path).ToLowerInvariant() is ".sql" or ".cs" or ".csproj" or ".props" or ".targets" or ".json"
-            or ".ts" or ".tsx" or ".js" or ".jsx";
+        && (Path.GetExtension(path).ToLowerInvariant() is ".sql" or ".cs" or ".csproj" or ".props" or ".targets" or ".json"
+            || TypeOrmReferenceDiscovery.Supports(path));
 
     private static bool IsSchemaFamily(string kind) => kind is "erd" or "data-dictionary";
 

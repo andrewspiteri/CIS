@@ -6,9 +6,6 @@ namespace Cis.Modules.References;
 
 public sealed partial class SourceEvidenceProjectionService
 {
-    private static Projection ExtractSuppliedHtml(string path, SourceEvidenceEntry entry)
-        => RenderSuppliedHtml(SuppliedHtmlDocumentReader.Read(path), entry);
-
     private static Projection RenderSuppliedHtml(IReadOnlyList<SuppliedHtmlDocument> documents, SourceEvidenceEntry entry)
     {
         var output = Header(entry);
@@ -39,7 +36,7 @@ public sealed partial class SourceEvidenceProjectionService
                     var end = index + 1;
                     while (end < blocks.Count && blocks[end].Table == block.Table) end++;
                     RenderSuppliedTable(output, anchors, used, declarations, limitations, conceptual,
-                        blocks.Skip(index).Take(end - index).ToArray(), part, section, anchor);
+                        document.Tables[block.Table], blocks.Skip(index).Take(end - index).ToArray(), part, section, prefix, anchor);
                     index = end - 1;
                     continue;
                 }
@@ -47,6 +44,14 @@ public sealed partial class SourceEvidenceProjectionService
                 AddAnchor(output, anchors, anchor, part, block.ElementId, section, block.Text);
                 if (block.HeadingLevel > 0) output.Append('#', Math.Min(6, block.HeadingLevel + 2)).Append(' ');
                 output.AppendLine(SafeSourceText(block.Text)).AppendLine();
+            }
+            foreach (var (number, table) in document.Tables)
+            {
+                if (!table.Conceptual || table.HasRows) continue;
+                var anchor = Unique($"{prefix}--table-{number:0000}", used);
+                AddAnchor(output, anchors, anchor, part, null, prefix, string.Empty);
+                conceptual.HasDeclarations = true;
+                AddConceptualIssue(limitations, conceptual, anchor, "The conceptual table has no readable rows.");
             }
         }
         if (limitations.Count > 0)
@@ -59,37 +64,44 @@ public sealed partial class SourceEvidenceProjectionService
 
     private static void RenderSuppliedTable(StringBuilder output, List<SourceEvidenceAnchor> anchors, HashSet<string> used,
         Dictionary<(string Entity, string Relation, string Target), (string Cardinality, string Anchor)> declarations,
-        List<string> limitations, ConceptualProjection conceptualModel, IReadOnlyList<SuppliedHtmlBlock> rows,
-        string part, string section, string tableAnchor)
+        List<string> limitations, ConceptualProjection conceptualModel, SuppliedHtmlTable table,
+        IReadOnlyList<SuppliedHtmlBlock> rows, string part, string section, string documentAnchor, string tableAnchor)
     {
         var width = rows.Max(row => row.Cells.Count);
         var header = rows[0].Header ? rows[0].Cells : Enumerable.Range(1, width).Select(number => $"Column {number}").ToArray();
-        var conceptual = rows[0].Conceptual;
         var entityIndex = FindColumn(header, "Entity", "Concept");
         var relationIndex = FindColumn(header, "Relationship");
         var targetIndex = FindColumn(header, "Target");
         var cardinalityIndex = FindColumn(header, "Cardinality");
-        var validConceptualTable = rows[0].Header && rows.Count > 1 && entityIndex >= 0 && relationIndex >= 0 && targetIndex >= 0;
-        if (conceptual)
+        var supportedColumns = rows[0].Header && rows.Count > 1 && entityIndex >= 0 && relationIndex >= 0 && targetIndex >= 0;
+        if (table.Conceptual)
         {
             conceptualModel.HasDeclarations = true;
-            if (!validConceptualTable)
+            if (table.UnsupportedLayout)
+                AddConceptualIssue(limitations, conceptualModel, tableAnchor, "The conceptual table has an unsupported layout.");
+            else if (!supportedColumns)
                 AddConceptualIssue(limitations, conceptualModel, tableAnchor, "The conceptual table has no supported entity, relationship and target rows.");
-        }
-        if (conceptual)
             output.AppendLine("> Draft conceptual source evidence. Review the source and its precedence before adoption.").AppendLine();
+        }
         output.AppendLine($"<a id=\"{tableAnchor}\"></a>");
-        if (rows[0].Header) RecordAnchor(anchors, tableAnchor, part, rows[0].ElementId, section, rows[0].Text);
-        WriteRow(output, header, width);
+        string? headerAnchor = null;
+        if (rows[0].Header)
+        {
+            if (rows[0].ElementId is { } headerId)
+                headerAnchor = ExplicitRowAnchor(documentAnchor, headerId, used, limitations);
+            RecordAnchor(anchors, headerAnchor ?? tableAnchor, part, rows[0].ElementId, section, rows[0].Text);
+        }
+        WriteRow(output, header, width, rowAnchor: headerAnchor);
         WriteRow(output, [], width, fill: "---");
         for (var index = rows[0].Header ? 1 : 0; index < rows.Count; index++)
         {
             var row = rows[index];
-            var locator = row.ElementId is null ? $"row-{index + 1:0000}" : "id-" + Slug(row.ElementId);
-            var anchor = Unique(tableAnchor + "--" + locator, used);
+            var anchor = row.ElementId is { } rowId
+                ? ExplicitRowAnchor(documentAnchor, rowId, used, limitations)
+                : Unique($"{tableAnchor}--row-{index + 1:0000}", used);
             RecordAnchor(anchors, anchor, part, row.ElementId, section, row.Text);
             WriteRow(output, row.Cells, width, rowAnchor: anchor);
-            if (!conceptual || !validConceptualTable) continue;
+            if (!table.Conceptual || table.UnsupportedLayout || !supportedColumns) continue;
 
             var entity = row.Cells.ElementAtOrDefault(entityIndex);
             var relation = row.Cells.ElementAtOrDefault(relationIndex);
@@ -107,6 +119,16 @@ public sealed partial class SourceEvidenceProjectionService
                 limitations.Add($"Conceptual rows {declarations[key].Anchor} and {anchor} disagree on cardinality and require precedence review.");
         }
         output.AppendLine();
+    }
+
+    private static string ExplicitRowAnchor(string documentAnchor, string elementId, HashSet<string> used, List<string> limitations)
+    {
+        var digest = ShaText(elementId)["sha256:".Length..][..12];
+        var requested = $"{documentAnchor}--row-id-{Slug(elementId)}-{digest}";
+        var anchor = Unique(requested, used);
+        if (anchor != requested)
+            limitations.Add($"Duplicate explicit row ID '{elementId}' in document '{documentAnchor}'. Source locator `{anchor}`.");
+        return anchor;
     }
 
     private static void AddConceptualIssue(List<string> limitations, ConceptualProjection model, string anchor, string reason)

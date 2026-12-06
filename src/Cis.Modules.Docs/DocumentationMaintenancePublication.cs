@@ -8,6 +8,10 @@ internal sealed partial class DocumentationMaintenanceService
 {
     private const string RecoveryRoot = ".cis/local/documentation-maintenance";
     private const string Pending = RecoveryRoot + "/pending";
+    private const string PendingGraph = RecoveryRoot + "/graph-pending.json";
+
+    private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
+    private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash);
 
     private CisDocumentationMaintenanceReport Apply(Plan plan)
     {
@@ -15,7 +19,7 @@ internal sealed partial class DocumentationMaintenanceService
             || plan.Diagnostics.Any(item => item.Blocking && item.Code == "CIS-DOC-MAINT-007"))
             return plan.Report("conflict", 5);
 
-        if (plan.Writes.Count == 0)
+        if (plan.Writes.Count == 0 && !File.Exists(SafePath(authority, PendingGraph)))
         {
             if (plan.Ready) PersistReusableAssessments(plan);
             return plan.Report("unchanged", plan.Ready ? 0 : 5);
@@ -25,34 +29,55 @@ internal sealed partial class DocumentationMaintenanceService
         using var operationLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var verified = new Plan(plan.Request);
         Inspect(verified);
-        if (verified.Invalid || verified.Hash != plan.Hash || Interrupted(authority))
+        if (verified.Invalid || verified.Hash != plan.Hash || Interrupted(authority)
+            || verified.Diagnostics.Any(item => item.Blocking && item.Code == "CIS-DOC-MAINT-007"))
         {
             Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-007", "", "The plan inputs changed before publication.",
                 "Preview the current plan and use its hash.");
             return plan.Report("stale-plan", 5);
         }
 
-        var pending = SafePath(authority, Pending);
-        Directory.CreateDirectory(pending);
-        var path = SafePath(authority, Pending + "/inventory.json");
-        var attempted = new List<(Write Write, byte[]? Original)>();
-        var originals = new List<(Write Write, byte[]? Original)>();
-        var applied = new List<CisDocumentationMaintenanceFile>();
-        Plan? final = null;
+        if (verified.Writes.Count == 0)
+        {
+            var retry = FinishGraphPublication(verified, []);
+            if (retry.Ready) PersistReusableAssessments(retry);
+            return retry.Report("unchanged", retry.Ready ? 0 : 5) with { PlanHash = plan.Hash };
+        }
+
+        var graphMarker = SafePath(authority, PendingGraph);
+        if (File.Exists(graphMarker))
+        {
+            try { ReadGraphPublication(verified, graphMarker); }
+            catch (Exception exception) when (IsPublicationFailure(exception))
+            {
+                Add(verified, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+                    "The pending graph publication cannot be verified for the selected scope.",
+                    "Reconcile the pending marker and retry the original publication scope before applying more files.");
+                return verified.Report("conflict", 5);
+            }
+        }
+
+        Directory.CreateDirectory(SafePath(authority, Pending));
+        var originals = new List<PublicationTarget>();
+        var applied = new List<PublicationTarget>();
+        var createdGraphMarker = false;
+        Plan final;
         try
         {
             foreach (var write in verified.Writes)
             {
                 var current = File.Exists(write.Absolute) ? File.ReadAllBytes(write.Absolute) : null;
-                if (Read(write.Context, write.Path) != write.Before)
+                if (TextOf(current) != write.Before)
                     throw new InvalidDataException("A publication target changed before its recovery copy was stored.");
-                originals.Add((write, current));
+                originals.Add(new(write, current, write.Absolute + "." + Guid.NewGuid().ToString("N") + ".tmp"));
             }
-            File.WriteAllText(path, JsonSerializer.Serialize(originals.Select((item, index) => new
+            File.WriteAllText(SafePath(authority, Pending + "/inventory.json"), JsonSerializer.Serialize(originals.Select((item, index) => new
             {
                 item.Write.Context.RepositoryId,
                 item.Write.Path,
                 Original = item.Original is null ? null : $"{index}.original",
+                Displaced = Relative(item.Write.Context, item.Displaced),
+                RollbackDisplaced = Relative(item.Write.Context, item.Displaced + ".rollback"),
                 ProposedDigest = Digest(item.Write.After),
             }), ResolutionJson));
             for (var index = 0; index < originals.Count; index++)
@@ -61,78 +86,91 @@ internal sealed partial class DocumentationMaintenanceService
 
             foreach (var original in originals)
             {
-                var absolute = original.Write.Absolute;
-                var current = File.Exists(absolute) ? File.ReadAllBytes(absolute) : null;
-                if (!SameBytes(current, original.Original))
-                    throw new InvalidDataException("A publication target changed while the plan was being written.");
-                attempted.Add(original);
-                Replace(absolute, Encoding.UTF8.GetBytes(original.Write.After));
-                applied.Add(original.Write.Describe());
+                ReplaceIfCurrent(original.Write.Absolute, original.Original, Encoding.UTF8.GetBytes(original.Write.After), original.Displaced);
+                applied.Add(original);
+            }
+            foreach (var original in applied.Where(item => item.Original is not null))
+            {
+                if (!SameBytes(File.ReadAllBytes(original.Displaced), original.Original))
+                    throw new InvalidDataException("A displaced publication target was edited.");
+                File.Delete(original.Displaced);
             }
 
-            // The same scope is assessed after canonical outputs are present. While final inspection
-            // runs, other processes still see the recovery marker and cannot report readiness.
-            final = new Plan(plan.Request);
+            // Other processes still see the recovery marker while the final canonical state is inspected.
+            final = new Plan(plan.Request) { AppliedScopeOutputs = verified.Writes };
             Inspect(final);
             final.Diagnostics.RemoveAll(item => item.Artifact == Pending && item.Code == "CIS-DOC-MAINT-010");
-            if (!SourceBasis(verified).SequenceEqual(SourceBasis(final), StringComparer.Ordinal))
-                throw new InvalidDataException("The selected source basis changed during publication.");
+            if (final.Invalid || final.MalformedResolutionPaths.Except(verified.MalformedResolutionPaths).Any()
+                || !SourceBasis(verified).SequenceEqual(SourceBasis(final), StringComparer.Ordinal))
+                throw new InvalidDataException("The selected source basis or scope changed during publication.");
+            if (graphRefresh is not null)
+                createdGraphMarker = BeginGraphPublication(authority, verified);
             ClearJournal(authority, originals.Count);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (IsPublicationFailure(exception))
         {
-            var pendingRestore = new List<string>();
-            foreach (var (write, original) in attempted.AsEnumerable().Reverse())
+            var pendingRestore = RollBackPublication(originals, applied);
+            if (pendingRestore.Count == 0)
             {
-                try
-                {
-                    var absolute = write.Absolute;
-                    var current = File.Exists(absolute) ? File.ReadAllBytes(absolute) : null;
-                    if (SameBytes(current, original)) continue;
-                    if (!SameBytes(current, Encoding.UTF8.GetBytes(write.After)))
-                    {
-                        pendingRestore.Add(write.Context.RepositoryId + ":" + write.Path);
-                        continue;
-                    }
-                    if (original is null) File.Delete(absolute);
-                    else Replace(absolute, original);
-                }
-                catch (Exception restoreException) when (restoreException is IOException or UnauthorizedAccessException or InvalidDataException)
-                {
-                    pendingRestore.Add(write.Context.RepositoryId + ":" + write.Path);
-                }
+                if (createdGraphMarker) File.Delete(SafePath(authority, PendingGraph));
+                ClearJournal(authority, originals.Count);
             }
-
-            if (pendingRestore.Count == 0) ClearJournal(authority, originals.Count);
             Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", Pending,
                 pendingRestore.Count == 0 ? $"Publication failed ({exception.GetType().Name}). All attempted writes were restored."
                     : "Publication recovery is required for " + string.Join(", ", pendingRestore) + ".",
-                pendingRestore.Count == 0 ? "Preview and apply again." : "Use the recovery inventory to restore the prior file set.");
-            return plan.Report(pendingRestore.Count == 0 ? "restored" : "recovery-required", 5);
+                pendingRestore.Count == 0 ? "Preview and apply again."
+                    : "Compare the recovery inventory with the current files and reconcile concurrent edits before retrying.");
+            return plan.Report(pendingRestore.Count == 0 ? "restored" : "recovery-required", 5,
+                applied.Where(item => pendingRestore.Contains(PublicationIdentity(item.Write))).Select(item => item.Write.Describe()).ToArray());
         }
 
-        if (graphRefresh is not null)
+        final = FinishGraphPublication(final, verified.Writes);
+        if (final.Ready) PersistReusableAssessments(final);
+        var finalReport = final.Report("applied", final.Ready ? 0 : 5, applied.Select(item => item.Write.Describe()).ToArray());
+        return finalReport with { PlanHash = plan.Hash, PlannedFiles = verified.Writes.Select(item => item.Describe()).ToArray() };
+    }
+
+    private static HashSet<string> RollBackPublication(List<PublicationTarget> originals, List<PublicationTarget> applied)
+    {
+        var pendingRestore = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in applied.AsEnumerable().Reverse())
         {
             try
             {
-                if (!graphRefresh.Refresh(plan.Request.Path, plan.Request.Workspace))
-                    AddGraphPublicationFailure(final!, authority);
-                else if (plan.Request.ChangeId is not null)
+                var path = item.Write.Absolute;
+                var original = File.Exists(item.Displaced) ? File.ReadAllBytes(item.Displaced) : item.Original;
+                var current = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                if (!SameBytes(current, original))
                 {
-                    var withFinalGraph = new Plan(plan.Request with { ResolutionsPath = null });
-                    Inspect(withFinalGraph);
-                    final = withFinalGraph;
+                    var proposed = Encoding.UTF8.GetBytes(item.Write.After);
+                    // The claim-and-compare also protects an editor racing with restoration.
+                    ReplaceIfCurrent(path, proposed, original, item.Displaced + ".rollback");
+                    File.Delete(item.Displaced + ".rollback");
                 }
+                File.Delete(item.Displaced);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception exception) when (IsPublicationFailure(exception))
             {
-                AddGraphPublicationFailure(final!, authority);
+                pendingRestore.Add(PublicationIdentity(item.Write));
             }
         }
-        if (final!.Ready) PersistReusableAssessments(final);
-        var finalReport = final!.Report("applied", final.Ready ? 0 : 5, applied);
-        return finalReport with { PlanHash = plan.Hash, PlannedFiles = verified.Writes.Select(item => item.Describe()).ToArray() };
+        foreach (var item in originals)
+            if (File.Exists(item.Displaced) || File.Exists(item.Displaced + ".rollback"))
+                pendingRestore.Add(PublicationIdentity(item.Write));
+        return pendingRestore;
     }
+
+    private static string PublicationIdentity(Write write) => write.Context.RepositoryId + ":" + write.Path;
+
+    private static string? TextOf(byte[]? bytes)
+    {
+        if (bytes is null) return null;
+        using var reader = new StreamReader(new MemoryStream(bytes));
+        return reader.ReadToEnd();
+    }
+
+    private static bool IsPublicationFailure(Exception exception) => exception is IOException or UnauthorizedAccessException
+        or InvalidDataException or ArgumentException or JsonException or InvalidOperationException;
 
     private void PersistReusableAssessments(Plan plan)
     {
@@ -145,10 +183,82 @@ internal sealed partial class DocumentationMaintenanceService
         .Select(item => $"{item.RepositoryId}:{item.Id}:{item.SourceDigest}:{item.SemanticDigest}")
         .Order(StringComparer.Ordinal);
 
-    private static void AddGraphPublicationFailure(Plan final, CisRepositoryContext authority)
-        => Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", "",
-            "Canonical files were applied, but the final graph did not build.",
-            "Resolve the graph diagnostics and rebuild the final graph before completion.");
+    private static void InspectGraphPublication(Plan plan, CisRepositoryContext authority)
+    {
+        if (Read(authority, PendingGraph) is not { } pending) return;
+        plan.Basis.Add("graph-publication:" + Digest(pending));
+        Add(plan, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+            "The graph refresh for a settled documentation publication is pending.",
+            "Preview and apply documentation maintenance again in the publication's original repository or workspace scope.");
+    }
+
+    private static bool BeginGraphPublication(CisRepositoryContext authority, Plan verified)
+    {
+        var path = SafePath(authority, PendingGraph);
+        if (File.Exists(path)) return false;
+        var marker = new GraphPublication(authority.RepositoryId, verified.Request.Workspace,
+            PublicationScopePath(verified), verified.Hash);
+        ReplaceIfCurrent(path, expected: null, JsonSerializer.SerializeToUtf8Bytes(marker, ResolutionJson),
+            path + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        return true;
+    }
+
+    private static string PublicationScopePath(Plan plan) => Path.TrimEndingDirectorySeparator(
+        Path.GetFullPath(plan.Request.Workspace ? plan.Request.Path : plan.Authority!.RepositoryPath));
+
+    private static GraphPublication ReadGraphPublication(Plan plan, string marker)
+    {
+        var publication = JsonSerializer.Deserialize<GraphPublication>(File.ReadAllText(marker), ResolutionJson);
+        if (publication is null || publication.RepositoryId != plan.Authority!.RepositoryId
+            || publication.Workspace != plan.Request.Workspace
+            || !string.Equals(publication.ScopePath, PublicationScopePath(plan), CisPathSafety.PlatformComparison))
+            throw new InvalidDataException("The pending graph publication does not match the selected repository or workspace scope.");
+        return publication;
+    }
+
+    private Plan FinishGraphPublication(Plan final, IReadOnlyList<Write> appliedScopeOutputs)
+    {
+        var authority = final.Authority!;
+        var marker = SafePath(authority, PendingGraph);
+        if (!File.Exists(marker)) return final;
+        try
+        {
+            var publication = ReadGraphPublication(final, marker);
+            if (graphRefresh is null || !graphRefresh.Refresh(publication.ScopePath, publication.Workspace))
+            {
+                Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+                    "Canonical files are settled, but the final graph did not build.",
+                    "Resolve the graph diagnostics, then preview and apply again.");
+                return final;
+            }
+        }
+        catch (Exception exception) when (IsPublicationFailure(exception))
+        {
+            Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+                $"The settled publication's graph refresh could not finish ({exception.GetType().Name}).",
+                "Resolve the graph or publication diagnostics and retry the original publication scope.");
+            return final;
+        }
+
+        // Reinspection can fail after commit. Keep the retry marker and keep reporting applied files.
+        try
+        {
+            var reinspected = new Plan(final.Request with { ResolutionsPath = null }) { AppliedScopeOutputs = appliedScopeOutputs };
+            Inspect(reinspected);
+            if (reinspected.Invalid || reinspected.MalformedResolutionPaths.Except(final.MalformedResolutionPaths).Any())
+                throw new InvalidDataException("The settled publication could not be verified against the refreshed graph.");
+            File.Delete(marker);
+            reinspected.Diagnostics.RemoveAll(item => item.Artifact == PendingGraph && item.Code == "CIS-DOC-MAINT-010");
+            return reinspected;
+        }
+        catch (Exception exception) when (IsPublicationFailure(exception))
+        {
+            Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
+                $"Canonical files are settled, but final inspection failed ({exception.GetType().Name}).",
+                "Correct the inspection inputs, then preview and apply again.");
+            return final;
+        }
+    }
 
     private static bool SameBytes(byte[]? first, byte[]? second) => first is null ? second is null
         : second is not null && first.AsSpan().SequenceEqual(second);
@@ -171,16 +281,42 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
-    private static void Replace(string path, byte[] bytes)
+    private static void ReplaceIfCurrent(string path, byte[]? expected, byte[]? replacement, string displaced)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var staged = displaced + ".new";
+        var claimed = false;
+        var ownsStaged = false;
         try
         {
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, overwrite: true);
+            if (replacement is not null)
+            {
+                using var output = new FileStream(staged, FileMode.CreateNew);
+                ownsStaged = true;
+                output.Write(replacement);
+            }
+            if (expected is not null)
+            {
+                // Claim the file by renaming it in place. Compare the bytes claimed by the
+                // rename so an earlier pathname read cannot authorize overwriting a newer edit.
+                File.Move(path, displaced);
+                claimed = true;
+                if (!SameBytes(File.ReadAllBytes(displaced), expected))
+                    throw new InvalidDataException("The publication target no longer matches the reviewed bytes.");
+            }
+            // No-overwrite moves protect an editor that recreates the path while it is claimed.
+            if (replacement is not null)
+            {
+                File.Move(staged, path);
+                ownsStaged = false;
+            }
         }
-        finally { File.Delete(temp); }
+        catch
+        {
+            if (claimed && !File.Exists(path)) File.Move(displaced, path);
+            throw;
+        }
+        finally { if (ownsStaged) File.Delete(staged); }
     }
 
     private void InspectProjections(Plan plan, CisRepositoryContext context,
@@ -212,9 +348,18 @@ internal sealed partial class DocumentationMaintenanceService
         {
             var path = prefix + kind + ".md";
             var before = Read(context, path);
-            var missing = scopes.Length != participants.Count;
+            var start = 0;
+            var end = 0;
+            var previousBody = before is not null && TryManagedRegion(before, out start, out end) ? before[start..end] : null;
+            var priorContributors = participants.Where(member => HasProjectionContributor(previousBody, member.Id))
+                .Select(member => member.Id).ToHashSet(StringComparer.Ordinal);
+            var missing = participants.Any(member => !workingBases.ContainsKey(member.Id)
+                && (plan.Comprehensive || previousBody is null || priorContributors.Contains(member.Id)
+                    || plan.Request.RepositoryIds?.Contains(member.Id, StringComparer.Ordinal) == true));
             var required = plan.Comprehensive || plan.WorkspaceMembershipChanged
-                || group.Any(item => plan.SelectedFamilies.GetValueOrDefault(item.RepositoryId)?.Contains(kind) == true);
+                || group.Any(item => plan.SelectedFamilies.GetValueOrDefault(item.RepositoryId)?.Contains(kind) == true)
+                || priorContributors.Any(id => plan.SelectedFamilies.GetValueOrDefault(id)?.Contains(kind) == true)
+                || before is not null && previousBody is null && plan.SelectedFamilies.Values.Any(kinds => kinds.Contains(kind));
             var complete = !missing && group.All(item => item.Family.Coverage == "complete" && item.Family.Facts.Count != 0);
             var members = group.SelectMany(item => item.Family.SourcePaths.Select(source => item.RepositoryId + ":" + source)).ToArray();
             var semantic = Digest(string.Join("\n", group.Select(item => item.RepositoryId + ":" + item.Family.SemanticDigest)));
@@ -250,7 +395,7 @@ internal sealed partial class DocumentationMaintenanceService
                     if (required) entries.Add(new(id, path, "reference", "draft", "derived"));
                     after = NewDocument(title, id, "reference") + Marked(body.ToString()) + "\n";
                 }
-                else if (TryManagedRegion(before, out var start, out var end))
+                else if (previousBody is not null)
                     after = before[..start] + MatchNewline(before, Marked(body.ToString())) + before[end..];
                 if (after is null)
                 {
@@ -267,6 +412,8 @@ internal sealed partial class DocumentationMaintenanceService
                             "Preview and apply workspace documentation maintenance.", required);
                         if (required) plan.Writes.Add(new(context, path, before, after));
                     }
+                    else
+                        plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
                 }
             }
             plan.Obligations.Add(new(context.RepositoryId, "workspace-observed-" + kind, path, "required",
@@ -282,33 +429,43 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
-    private sealed record ParticipantWorkingBasis(CisRepositoryContext? Context, IReadOnlyDictionary<string, string>? Changes);
+    private static bool HasProjectionContributor(string? body, string repositoryId)
+        => body?.Contains($"\nSource basis for {Cell(repositoryId)}: ", StringComparison.Ordinal) == true;
+
+    private sealed record ParticipantWorkingBasis(CisRepositoryContext? Context, string? Head, IReadOnlyDictionary<string, string>? Changes);
 
     private ParticipantWorkingBasis ReadParticipantWorkingBasis(CisReferenceAssessment assessment)
     {
         var context = assessment.RepositoryPath is { } path ? repositories.Resolve(path).Context : null;
         var head = context is null ? null : ResolveCommit(context, "HEAD");
-        return new(context, head is null ? null : ReadDelta(context!, head));
+        return new(context, head, head is null ? null : ReadDelta(context!, head));
     }
 
     private static string? ResolveContributorRevision(ParticipantWorkingBasis basis, CisReferenceFamilyAssessment family)
     {
-        if (basis is not { Context: { } context, Changes: { } delta }) return null;
+        if (basis is not { Context: { } context, Head: { } head, Changes: { } delta }) return null;
         var paths = (family.Kind is "erd" or "data-dictionary" or "conceptual-model"
                 ? family.SourcePaths : family.Facts.Select(item => item.SourcePath))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         if (paths.Length == 0 || paths.Sum(path => path.Length + 4) > 16_000 || paths.Any(delta.ContainsKey)
-            || Git(context.RepositoryPath, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", .. paths]) is null)
+            || !PathsInRevision(context, head, paths))
             return null;
-        var revision = Git(context.RepositoryPath, ["--literal-pathspecs", "log", "-1", "--format=%H", "--", .. paths])?.Trim();
+        var revision = Git(context.RepositoryPath, ["--literal-pathspecs", "log", "-1", "--format=%H", head, "--", .. paths])?.Trim();
         return revision is not null && CommitId().IsMatch(revision) ? revision : null;
     }
 
     private static bool HasCommittedReference(ParticipantWorkingBasis basis, CisReferenceFamilyAssessment family, string? revision)
     {
-        if (revision is null || basis is not { Context: { } context, Changes: { } delta }) return false;
+        if (revision is null || basis is not { Context: { } context, Head: { } head, Changes: { } delta }) return false;
         var artifact = Path.IsPathRooted(family.CanonicalPath) ? Relative(context, family.CanonicalPath) : family.CanonicalPath;
         return !delta.ContainsKey(artifact) && !delta.ContainsKey(Relative(context, context.CatalogPath))
-            && Git(context.RepositoryPath, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", artifact) is not null;
+            && PathsInRevision(context, head, [artifact]);
+    }
+
+    private static bool PathsInRevision(CisRepositoryContext context, string head, string[] paths)
+    {
+        var tracked = Git(context.RepositoryPath, ["--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", head, "--", .. paths]);
+        return tracked is not null && tracked.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.Ordinal).IsSupersetOf(paths);
     }
 }

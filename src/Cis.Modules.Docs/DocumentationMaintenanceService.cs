@@ -13,7 +13,6 @@ internal sealed partial class DocumentationMaintenanceService(
     ICisWorkspaceRegistry? workspaces = null,
     ICisDocumentationChangeScopeReader? changes = null,
     ICisDocumentationGraphRefresh? graphRefresh = null,
-    ICisGraphSnapshotReader? graphSnapshots = null,
     ICisBrdSourceEvidenceProvider? suppliedEvidence = null,
     ICisConceptualModelAssessment? conceptualModels = null) : ICisDocumentationMaintenance
 {
@@ -35,12 +34,18 @@ internal sealed partial class DocumentationMaintenanceService(
         public List<CisDocumentationMaintenanceDiagnostic> Diagnostics { get; } = [];
         public List<CisDocumentationMaintenanceObligation> Obligations { get; } = [];
         public List<Write> Writes { get; } = [];
+        public IReadOnlyList<Write> AppliedScopeOutputs { get; init; } = [];
+        public HashSet<(string Repository, string Path)> VerifiedManagedOutputs { get; } = [];
+        public HashSet<(string Repository, string Path)> MalformedResolutionPaths { get; } = [];
+        public List<Action> ScopeChecks { get; } = [];
         public List<CisDocumentationLegacyDebt> LegacyDebt { get; } = [];
         public Dictionary<string, CisRepositoryContext> RepositoryContexts { get; } = new(StringComparer.Ordinal);
         public List<string> Basis { get; } = [];
         public Dictionary<string, string> SelectedGitBases { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HashSet<string>> SelectedFamilies { get; } = new(StringComparer.Ordinal);
         public bool WorkspaceMembershipChanged { get; set; }
+        public ResolutionFile? SubmittedResolution { get; set; }
+        public bool ResolutionMatched { get; set; }
         public CisRepositoryContext? Authority { get; set; }
         public bool Invalid { get; set; }
         public bool Comprehensive => Request.BaseRevision is null && Request.ChangeId is null && Request.RepositoryIds is null;
@@ -132,6 +137,7 @@ internal sealed partial class DocumentationMaintenanceService(
         if (Interrupted(context))
             Add(plan, context.RepositoryId, "CIS-DOC-MAINT-010", ".cis/local/documentation-maintenance/pending",
                 "A documentation publication was interrupted.", "Inspect the recovery inventory and restore the listed files before retrying.");
+        InspectGraphPublication(plan, context);
 
         CisDocumentationChangeScope? change = null;
         if (request.ChangeId is { } changeId)
@@ -142,11 +148,10 @@ internal sealed partial class DocumentationMaintenanceService(
                 Invalid(plan, $"CIS could not resolve the declared change {changeId}.");
                 return;
             }
-            if (request.ResolutionsPath is not null && request.BaseRevision is null && change.BaseRevision is null)
-            {
-                Invalid(plan, "The selected change has no repository Git basis for the submitted disposition.");
-                return;
-            }
+        }
+        if (request.ResolutionsPath is { } submission && !ReadSubmittedResolution(plan, submission))
+        {
+            return;
         }
 
         var participants = workspace?.Workspace?.DeliveryRepositories ?? [];
@@ -154,6 +159,17 @@ internal sealed partial class DocumentationMaintenanceService(
         {
             Invalid(plan, "The selected scope includes an unregistered owned repository.");
             return;
+        }
+        if (request.Workspace && change is not null)
+        {
+            foreach (var id in change.RetainedRepositoryIds.Concat(change.RepositoryBaselines.Keys)
+                         .Distinct(StringComparer.Ordinal).Where(id => id != context.RepositoryId
+                             && participants.All(member => member.Id != id)))
+            {
+                var required = request.Publication || request.RepositoryIds is null || request.RepositoryIds.Contains(id, StringComparer.Ordinal);
+                Add(plan, id, "CIS-DOC-MAINT-002", "", "A participant retained by the change is absent from the workspace.",
+                    "Restore the participant registration or reconcile the recorded change scope.", required);
+            }
         }
         var assessments = new List<CisReferenceAssessment>();
         InspectRepository(plan, context, request.BaseRevision ?? change?.BaseRevision, change, assessments);
@@ -164,7 +180,10 @@ internal sealed partial class DocumentationMaintenanceService(
             var participant = repositories.Resolve(member.RepositoryPath);
             if (participant.Context is not { } owned || !participant.IsSuccess || owned.RepositoryId != member.Id)
             {
-                var requiredMember = request.RepositoryIds is not { Count: > 0 } ids || ids.Contains(member.Id, StringComparer.Ordinal);
+                var requiredMember = (request.RepositoryIds is { Count: > 0 } ids && !request.Publication)
+                    ? ids.Contains(member.Id, StringComparer.Ordinal)
+                    : change is null || change.RetainedRepositoryIds.Contains(member.Id, StringComparer.Ordinal)
+                        || change.RepositoryBaselines.ContainsKey(member.Id);
                 Add(plan, member.Id, "CIS-DOC-MAINT-002", "", "The registered owned repository is unavailable.",
                     "Restore the checkout and verify its registered repository identity.", requiredMember);
                 continue;
@@ -178,17 +197,22 @@ internal sealed partial class DocumentationMaintenanceService(
             }
 
             var basis = change?.RepositoryBaselines.GetValueOrDefault(member.Id);
-            InspectRepository(plan, owned, basis, null, assessments);
+            InspectRepository(plan, owned, basis, change, assessments);
         }
 
         if (request.Workspace && !plan.Invalid)
             InspectProjections(plan, context, participants, assessments);
+        foreach (var check in plan.ScopeChecks) check();
+        InspectPlannedCatalog(plan);
+        if (plan.SubmittedResolution is not null && !plan.ResolutionMatched && !plan.Invalid)
+            Invalid(plan, "The submitted disposition does not identify a selected repository with an authored-impact obligation.");
     }
 
     private void InspectRepository(Plan plan, CisRepositoryContext context, string? revision,
         CisDocumentationChangeScope? change, List<CisReferenceAssessment> assessments)
     {
         plan.RepositoryContexts[context.RepositoryId] = context;
+        var isAuthority = context == plan.Authority;
         var commit = revision is null ? null : ResolveCommit(context, revision);
         var delta = commit is null ? null : ReadDelta(context, commit);
         if (revision is not null && delta is null)
@@ -208,7 +232,7 @@ internal sealed partial class DocumentationMaintenanceService(
         }
 
         string? declaredCommit = null;
-        if (change?.BaseRevision is { } declaredRevision && revision != declaredRevision)
+        if (isAuthority && change?.BaseRevision is { } declaredRevision && revision != declaredRevision)
         {
             declaredCommit = ResolveCommit(context, declaredRevision);
             var declaredDelta = declaredCommit is null ? null : ReadDelta(context, declaredCommit);
@@ -221,17 +245,8 @@ internal sealed partial class DocumentationMaintenanceService(
             foreach (var item in declaredDelta) delta![item.Key] = item.Value;
         }
 
-        var declared = change?.RepositoryDeclaredPaths.GetValueOrDefault(context.RepositoryId) ?? change?.DeclaredPaths ?? [];
-        if (delta is not null && change is not null && declared.Count > 0)
-        {
-            var outside = delta.Keys.Where(path => !declared.Any(prefix =>
-                prefix == "." || path == prefix || path.StartsWith(prefix.TrimEnd('/') + "/", StringComparison.Ordinal))
-                && !path.StartsWith(change.EvidenceRoot?.TrimEnd('/') + "/", StringComparison.Ordinal)).ToArray();
-            foreach (var path in outside)
-                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-001", path, "The actual change includes this path outside the declared scope.",
-                    "Reconcile the change scope against the working tree.");
-            if (outside.Length > 0) { plan.Invalid = true; return; }
-        }
+        var declared = change?.RepositoryDeclaredPaths.GetValueOrDefault(context.RepositoryId)
+            ?? (isAuthority ? change?.DeclaredPaths : null) ?? [];
 
         if (references?.Assess(context.RepositoryPath) is not { RepositoryConfigurationValid: true } assessment)
         {
@@ -285,7 +300,7 @@ internal sealed partial class DocumentationMaintenanceService(
             var blocking = finding.Severity == "error" &&
                 (scopedPaths is null || selectedKinds.Contains(finding.Kind)
                     || finding.Kind == "schema" && (selectedKinds.Contains("erd") || selectedKinds.Contains("data-dictionary"))
-                    || finding.Evidence.Any(scopedPaths.Contains));
+                    || finding.Evidence.Any(path => IsLinkPathSelected(path, scopedPaths)));
             Add(plan, context.RepositoryId, finding.Code, string.Join(", ", finding.Evidence),
                 finding.Message, finding.Remediation, blocking);
         }
@@ -302,7 +317,21 @@ internal sealed partial class DocumentationMaintenanceService(
         if (delta is not null)
         {
             plan.Basis.AddRange(delta.Select(pair => $"delta:{context.RepositoryId}:{pair.Key}:{pair.Value}"));
-            if (change is not null) InspectAuthoredResolutions(plan, context, change, delta, catalog);
+            if (declared.Count > 0) plan.ScopeChecks.Add(() => CheckDeclaredScope(plan, context, change!, declared, commit!, delta, catalog));
+            if (!plan.Invalid) InspectAuthoredResolutions(plan, context, change, commit!, declaredCommit ?? commit!, delta, catalog);
+        }
+        else if (change is null && ResolveCommit(context, "HEAD") is { } head)
+        {
+            if (ReadDelta(context, head) is { } workingDelta)
+                InspectAuthoredResolutions(plan, context, null, head, head, workingDelta, catalog);
+            else
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The working-tree delta could not be inspected.",
+                    "Restore access to the repository and retry documentation verification.");
+        }
+        else if (change is not null && (isAuthority || change.RetainedRepositoryIds.Contains(context.RepositoryId, StringComparer.Ordinal)))
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-002", "", "The recorded change has no Git basis for assessing authored impact.",
+                "Record a comparable implementation basis before completing the change.");
         }
         InspectLegacyDebt(plan, context);
     }
@@ -358,6 +387,7 @@ internal sealed partial class DocumentationMaintenanceService(
             else if (selected || HasManagedRegion(before))
             {
                 currency = InspectFamilyOutput(plan, context, family, path, before, selected, required, entries);
+                if (currency == "current") plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
             }
         }
 
@@ -381,7 +411,8 @@ internal sealed partial class DocumentationMaintenanceService(
             || (kind is "erd" or "data-dictionary" && Path.GetExtension(path) is ".sql")
             || (kind is "package-catalogue" or "module-ownership-map" && Path.GetExtension(path) is ".csproj")
             || (!path.StartsWith(docsPrefix, StringComparison.Ordinal) && kind is "erd" or "data-dictionary"
-                && Path.GetExtension(path) is ".cs" or ".ts" or ".prisma"));
+                && Path.GetExtension(path).ToLowerInvariant() is ".cs" or ".prisma"
+                    or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs"));
 
     private static void Invalid(Plan plan, string message)
     {

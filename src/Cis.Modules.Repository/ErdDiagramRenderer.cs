@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Cis.Abstractions;
 
 namespace Cis.Modules.Repository;
 
@@ -35,7 +36,7 @@ internal static class ErdDiagramRenderer
             if (cells.Length != headers.Length) continue;
             var row = headers.Select((name, ordinal) => (name, value: cells[ordinal])).ToDictionary(item => item.name, item => item.value, StringComparer.OrdinalIgnoreCase);
             if (!row.TryGetValue("Entity", out var entity) || entity is "" or "TODO") continue;
-            if (row.GetValueOrDefault("Relationship") == "entity")
+            if (CisSchemaReferenceRows.IsPhysicalTableRow(row))
             {
                 physicalEntities.Add((row.GetValueOrDefault("Repository", repositoryId), row.GetValueOrDefault("Owner", ""), entity));
                 continue;

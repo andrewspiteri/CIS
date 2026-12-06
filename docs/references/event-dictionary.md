@@ -10,15 +10,19 @@ cis:
 
 # Event Dictionary
 
-Governed by `change-impact-studio:spec:event-dictionary`. CIS seeded 8 row(s) from deterministic repository evidence. Review them before changing this document to Active.
+Governed by `change-impact-studio:spec:event-dictionary`. The inventory below reflects observed event declarations. Review event meaning and consumers before changing this document to Active.
 
-| Event ID | Event name | Event type | Producer | Consumers | Triggering command | Payload summary | Ordering / idempotency | Sensitivity | Status | Evidence |
-|---|---|---|---|---|---|---|---|---|---|---|
-| EVT-CIS-ABSTRACTIONS-CIS-AGENT-PROVIDER-EVENT | CisAgentProviderEvent | unknown | cis-abstractions | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisAgentProviderContracts.cs |
-| EVT-CIS-MODULES-AGENT-AGENT-RUN-EVENT | AgentRunEvent | unknown | cis-modules-agent | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Modules.Agent/AgentService.cs |
-| EVT-CIS-MODULES-BRD-STORY-TASK-EVENT | StoryTaskEvent | unknown | cis-modules-brd | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Modules.Brd/FeatureIntakeService.StoryWorkflow.cs |
-| EVT-CIS-MODULES-DIAGNOSTICS-DIAGNOSTIC-EVENT | DiagnosticEvent | unknown | cis-modules-diagnostics | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Modules.Diagnostics/DiagnosticsService.cs |
-| EVT-CIS-MODULES-REFERENCES-TESTS-LIST-CREATED-EVENT | ListCreatedEvent | unknown | cis-modules-references-tests | unknown | unknown | unknown | unknown | unknown | Draft | tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs |
-| EVT-CIS-MODULES-REPOSITORY-TESTS-ORDER-CREATED-EVENT | OrderCreatedEvent | unknown | cis-modules-repository-tests | unknown | unknown | unknown | unknown | unknown | Draft | tests/Cis.Modules.Repository.Tests/RepositoryInitializerTests.cs |
-| EVT-CIS-MODULES-REPOSITORY-TESTS-OWNED-CREATED-EVENT | OwnedCreatedEvent | unknown | cis-modules-repository-tests | unknown | unknown | unknown | unknown | unknown | Draft | tests/Cis.Modules.Repository.Tests/ReferencePreparationTests.cs |
-| EVT-CIS-MODULES-REPOSITORY-TESTS-PROGRESS-EVENT | ProgressEvent | unknown | cis-modules-repository-tests | unknown | unknown | unknown | unknown | unknown | Draft | tests/Cis.Modules.Repository.Tests/RepositoryGuidanceReviewRunnerTests.cs |
+<!-- cis:documentation-maintenance:v1 sha256=1d92a279e5dcc28c55054a1ae8434e506ecddd27309c056451a7536386b6f84e -->
+
+## Observed implementation
+
+Repository `change-impact-studio`. Semantic basis `666315d44eeabdead5ad6e017c0167a4e0c6e206db6e96779b36b31d7eb9387a`.
+
+| ID | Name | Status | Evidence |
+| --- | --- | --- | --- |
+| AgentRunEvent | AgentRunEvent | Draft | src/Cis.Modules.Agent/AgentService.cs |
+| CisAgentProviderEvent | CisAgentProviderEvent | Draft | src/Cis.Abstractions/CisAgentProviderContracts.cs |
+| DiagnosticEvent | DiagnosticEvent | Draft | src/Cis.Modules.Diagnostics/DiagnosticsService.cs |
+| StoryTaskEvent | StoryTaskEvent | Draft | src/Cis.Modules.Brd/FeatureIntakeService.StoryWorkflow.cs |
+
+<!-- cis:documentation-maintenance:end -->

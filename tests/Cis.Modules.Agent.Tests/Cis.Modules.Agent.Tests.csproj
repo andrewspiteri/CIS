@@ -5,19 +5,21 @@
     <ProjectReference Include="..\..\src\Cis.Host\Cis.Host.csproj" />
     <ProjectReference Include="..\..\src\Cis.Providers.Agent.Codex\Cis.Providers.Agent.Codex.csproj" />
     <ProjectReference Include="..\..\src\Cis.Providers.Agent.Claude\Cis.Providers.Agent.Claude.csproj" />
-    <ProjectReference Include="..\..\tools\Cis.Testing.NativeFixture\Cis.Testing.NativeFixture.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\tools\Cis.Testing.NativeFixture\Cis.Testing.NativeFixture.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="_NativeFixtureTargetPath" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.v3.mtp-off" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
   </ItemGroup>
   <Target Name="CopyNativeTestingFixture" AfterTargets="Build">
+    <Error Condition="'@(_NativeFixtureTargetPath)' == ''" Text="The testing fixture output could not be resolved." />
     <ItemGroup>
-      <NativeTestingFixture Include="../../tools/Cis.Testing.NativeFixture/bin/$(Configuration)/$(TargetFramework)/Cis.Testing.NativeFixture.dll" />
-      <NativeTestingFixture Include="../../tools/Cis.Testing.NativeFixture/bin/$(Configuration)/$(TargetFramework)/Cis.Testing.NativeFixture.runtimeconfig.json" />
-      <NativeTestingFixture Include="../../tools/Cis.Testing.NativeFixture/bin/$(Configuration)/$(TargetFramework)/Cis.Testing.NativeFixture.deps.json" />
+      <NativeTestingFixture Include="@(_NativeFixtureTargetPath)" />
+      <NativeTestingFixture Include="@(_NativeFixtureTargetPath->'%(RootDir)%(Directory)%(Filename).deps.json')" />
+      <NativeTestingFixture Include="@(_NativeFixtureTargetPath->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
     </ItemGroup>
-    <Copy SourceFiles="@(NativeTestingFixture)" DestinationFolder="$(TargetDir)native-fixture" />
+    <Copy SourceFiles="@(NativeTestingFixture)" DestinationFolder="$(TargetDir)native-fixture" SkipUnchangedFiles="true" />
   </Target>
 </Project>

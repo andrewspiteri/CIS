@@ -228,7 +228,11 @@ internal sealed class PackageReferenceProvider : BuiltInReferenceProvider
                 var identity = $"{package}@{component}";
                 var version = item.Element.Attribute("VersionOverride")?.Value ?? item.Element.Attribute("Version")?.Value
                     ?? item.Element.Elements().FirstOrDefault(element => element.Name.LocalName == "Version")?.Value;
-                var condition = item.Element.Attribute("Condition")?.Value ?? item.Element.Parent?.Attribute("Condition")?.Value;
+                var groupCondition = item.Element.Parent?.Attribute("Condition")?.Value;
+                var itemCondition = item.Element.Attribute("Condition")?.Value;
+                var condition = !string.IsNullOrWhiteSpace(groupCondition) && !string.IsNullOrWhiteSpace(itemCondition)
+                    ? JsonSerializer.Serialize(new[] { groupCondition, itemCondition })
+                    : !string.IsNullOrWhiteSpace(groupCondition) ? groupCondition : itemCondition;
                 var properties = DependencyProperties("PackageReference", version);
                 if (!string.IsNullOrWhiteSpace(condition)) properties["conditionDigest"] = DigestValue(condition);
                 return new CisReferenceObservation(Kind, identity, package, source.RelativePath,

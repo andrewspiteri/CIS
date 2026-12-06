@@ -112,7 +112,15 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
 
     private void CheckDocumentation(CisStoryTaskWork work, List<CisStoryCompletionContext> contexts)
     {
-        if (documentation is null || contexts.Count == 0) return;
+        if (contexts.Count == 0) return;
+        if (documentation is null)
+        {
+            for (var index = 0; index < contexts.Count; index++)
+                if (contexts[index].AdoptionStatus == "required")
+                    contexts[index] = contexts[index] with { Errors = [.. contexts[index].Errors,
+                        "Documentation readiness verification is unavailable for the adopted completion gate."] };
+            return;
+        }
         var workspace = File.Exists(Path.Combine(work.WorkspacePath, ".cis/workspace.yml"));
         var changeId = work.ForCanonicalGate().ChangeId;
         var ownedIds = work.Repositories.Where(repository => repository.IsProductOwned).Select(repository => repository.Id).ToArray();

@@ -7,6 +7,11 @@ namespace Cis.Modules.References.Tests;
 
 public sealed class PostgreSqlSchemaDiscoveryTests
 {
+    private const string ParentChildSql = """
+        CREATE TABLE parent (id integer PRIMARY KEY);
+        CREATE TABLE child (id integer PRIMARY KEY, parent_id integer REFERENCES parent(id));
+        """;
+
     [Fact]
     public void StandaloneBaselinePreservesQualifiedTablesTypesAndPhysicalCardinality()
     {
@@ -57,7 +62,7 @@ public sealed class PostgreSqlSchemaDiscoveryTests
         var migration = new CisReferenceSourceFile("migration.sql", """
             DO $migration$
             BEGIN
-                IF (SELECT version FROM versions) IS DISTINCT FROM 1 THEN
+                IF false THEN
                     RAISE EXCEPTION 'Unexpected version';
                 END IF;
                 LOCK TABLE __SCHEMA__.people IN ACCESS EXCLUSIVE MODE;
@@ -214,6 +219,243 @@ public sealed class PostgreSqlSchemaDiscoveryTests
     }
 
     [Fact]
+    public void IndexOnlyFilesArePartOfTheSchemaBasisAndAffectRelationshipFacts()
+    {
+        var baseline = new CisReferenceSourceFile("install.sql", ParentChildSql);
+        var index = new CisReferenceSourceFile("index.sql", "CREATE UNIQUE INDEX child_parent_unique ON child (parent_id);");
+        var remove = new CisReferenceSourceFile("remove.sql", "DROP INDEX child_parent_unique;");
+        var baselineEntry = new { path = baseline.RelativePath, format = "sql" };
+        var indexEntry = new { path = index.RelativePath, format = "sql" };
+        var removeEntry = new { path = remove.RelativePath, format = "sql" };
+
+        var unbound = Discover(baseline, index);
+        Assert.Equal("unsupported", unbound.Coverage);
+        Assert.Contains(index.RelativePath, unbound.SourcePaths);
+
+        var omitted = Discover(Binding(baselineEntry), baseline, index);
+        Assert.Equal("partial", omitted.Coverage);
+        Assert.Contains(index.RelativePath, omitted.SourcePaths);
+        Assert.Contains(omitted.Findings, finding => finding.Code == "CIS-DOC-MAINT-003" && finding.Evidence.Contains(index.RelativePath));
+
+        var included = Discover(Binding(baselineEntry, indexEntry), baseline, index);
+        Assert.Equal("complete", included.Coverage);
+        Assert.Contains(included.Observations, item => Property(item, "factKind") == "index" && item.SourcePath == index.RelativePath);
+        Assert.Equal("1", Property(ForeignKey(included), "inverseMaximum"));
+
+        var removed = Discover(Binding(baselineEntry, indexEntry, removeEntry), baseline, index, remove);
+        Assert.Equal("complete", removed.Coverage);
+        Assert.Contains(remove.RelativePath, removed.SourcePaths);
+        Assert.DoesNotContain(removed.Observations, item => Property(item, "factKind") == "index");
+        Assert.Equal("many", Property(ForeignKey(removed), "inverseMaximum"));
+
+        Assert.Equal("unavailable", Discover(Binding(baselineEntry, indexEntry), baseline).Coverage);
+    }
+
+    [Theory]
+    [InlineData("CREATE UNLOGGED TABLE records (id integer PRIMARY KEY);")]
+    [InlineData("CREATE LOCAL TEMP TABLE records (id integer PRIMARY KEY);")]
+    [InlineData("CREATE FOREIGN TABLE records (id integer);")]
+    public void UnsupportedTableModifiersRetainPersistenceAndBlockCompleteCoverage(string sql)
+    {
+        var result = Discover(new CisReferenceSourceFile("schema.sql", sql));
+        Assert.Equal("required", result.Applicability);
+        Assert.Equal("unsupported", result.Coverage);
+        Assert.Contains("schema.sql", result.SourcePaths);
+        Assert.Contains(result.Findings, item => item.Code == "CIS-DOC-MAINT-003");
+    }
+
+    [Fact]
+    public void SqlCommentsBetweenKeywordsPreserveDdlMembership()
+    {
+        var result = Discover(new CisReferenceSourceFile("table.sql", """
+            CREATE/* inventory */TABLE records (id integer PRIMARY KEY);
+            """));
+        Assert.Equal("complete", result.Coverage);
+        Assert.Contains("table.sql", result.SourcePaths);
+        Assert.Contains(result.Observations, item => Property(item, "table") == "records");
+    }
+
+    [Theory]
+    [InlineData("parent_id")]
+    [InlineData("parent_id ASC")]
+    [InlineData("parent_id DESC")]
+    [InlineData("parent_id DESC NULLS FIRST")]
+    [InlineData("parent_id ASC NULLS LAST")]
+    [InlineData("parent_id NULLS FIRST")]
+    public void SortedUniqueIndexesRetainColumnsAndConstrainTheInverseRelationship(string key)
+    {
+        var result = Discover(new CisReferenceSourceFile("schema.sql",
+            $"{ParentChildSql}\nCREATE UNIQUE INDEX child_parent_unique ON child ({key});"));
+        Assert.Equal("complete", result.Coverage);
+        var index = Assert.Single(result.Observations, item => Property(item, "factKind") == "index");
+        Assert.Equal("\"parent_id\"", Property(index, "columns"));
+        Assert.Equal("1", Property(ForeignKey(result), "inverseMaximum"));
+    }
+
+    [Fact]
+    public void UnresolvedIndexKeyPreventsCompleteCoverage()
+    {
+        var result = Discover(new CisReferenceSourceFile("schema.sql",
+            $"{ParentChildSql}\nCREATE UNIQUE INDEX child_parent_unique ON child ((parent_id + 1));"));
+        Assert.Equal("partial", result.Coverage);
+        Assert.Contains(result.Findings, finding => finding.Message.Contains("index key", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Observations, item => Property(item, "factKind") == "index");
+    }
+
+    [Fact]
+    public void GuardedIndexNameLooksAtTheWholeSchemaAndAllowsTheSameNameInAnotherSchema()
+    {
+        var result = Discover(new CisReferenceSourceFile("schema.sql", ParentChildSql + """
+
+            CREATE INDEX shared_name ON parent (id);
+            CREATE UNIQUE INDEX IF NOT EXISTS shared_name ON child (parent_id);
+            CREATE TABLE other.child (id integer PRIMARY KEY);
+            CREATE INDEX IF NOT EXISTS shared_name ON other.child (id);
+            """));
+
+        Assert.Equal("complete", result.Coverage);
+        Assert.Equal("many", Property(ForeignKey(result), "inverseMaximum"));
+        var indexes = result.Observations.Where(item => Property(item, "factKind") == "index").ToArray();
+        Assert.Equal(2, indexes.Length);
+        Assert.Contains(indexes, item => Property(item, "schema") == "other");
+        Assert.DoesNotContain(indexes, item => Property(item, "schema") == "public" && Property(item, "table") == "child");
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE demo (id integer PRIMARY KEY);")]
+    [InlineData("CREATE TABLE demo (id integer); ALTER TABLE demo ADD PRIMARY KEY (id);")]
+    [InlineData("CREATE TABLE demo (PRIMARY KEY (id), id integer);")]
+    public void PrimaryKeyRemovalPreservesNotNullUntilExplicitlyDropped(string create)
+    {
+        var binding = Binding(new { path = "schema.sql", format = "sql" });
+        var dropKey = create + " ALTER TABLE demo DROP CONSTRAINT demo_pkey;";
+        var kept = Discover(binding, new("schema.sql", dropKey));
+        Assert.Equal("complete", kept.Coverage);
+        Assert.DoesNotContain(kept.Observations, item => Property(item, "factKind") == "primary-key");
+        Assert.Equal("false", Property(Assert.Single(kept.Observations, item => Property(item, "column") == "id"), "nullable"));
+
+        var cleared = Discover(binding, new("schema.sql", dropKey + " ALTER TABLE demo ALTER COLUMN id DROP NOT NULL;"));
+        Assert.Equal("complete", cleared.Coverage);
+        Assert.Equal("true", Property(Assert.Single(cleared.Observations, item => Property(item, "column") == "id"), "nullable"));
+    }
+
+    [Fact]
+    public void ExistingGuardedColumnConsumesItsDefinitionAndContinuesToNextAction()
+    {
+        var result = Discover(Binding(new { path = "schema.sql", format = "sql" }), new("schema.sql", """
+            CREATE TABLE sample (x text);
+            ALTER TABLE sample ADD COLUMN IF NOT EXISTS x integer, ADD COLUMN y integer;
+            """));
+        Assert.Equal("complete", result.Coverage);
+        Assert.Equal("text", Property(Assert.Single(result.Observations, item => Property(item, "column") == "x"), "type"));
+        Assert.Contains(result.Observations, item => Property(item, "column") == "y");
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("(SELECT version FROM versions) IS DISTINCT FROM 1")]
+    public void PotentiallyAbortingGuardsPreventPublishingTheBlock(string condition)
+    {
+        var result = Discover(Binding(new { path = "schema.sql", format = "sql" }), new("schema.sql", $$"""
+            CREATE TABLE outside_block (id integer);
+            DO $migration$
+            BEGIN
+                CREATE TABLE before_guard (id integer);
+                IF {{condition}} THEN RAISE EXCEPTION 'blocked'; END IF;
+                CREATE TABLE after_guard (id integer);
+            END;
+            $migration$;
+            """));
+        Assert.Equal("partial", result.Coverage);
+        Assert.Contains(result.Findings, finding => finding.Message.Contains("guard", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Observations, item => Property(item, "table") is "before_guard" or "after_guard");
+    }
+
+    [Fact]
+    public void FailedStatementsDoNotPublishEarlierActionsFromTheSameStatement()
+    {
+        var result = Discover(Binding(new { path = "schema.sql", format = "sql" }), new("schema.sql", """
+            CREATE TABLE sample (id integer);
+            ALTER TABLE sample ADD COLUMN extra integer, ALTER COLUMN absent SET NOT NULL;
+            ALTER TABLE sample RENAME TO invalid trailing;
+            DO $migration$
+            BEGIN
+                CREATE TABLE invalid_block (id integer);
+                ALTER TABLE absent ADD COLUMN x integer;
+            END;
+            $migration$;
+            """));
+        Assert.Equal("partial", result.Coverage);
+        Assert.Equal(3, result.Findings.Count);
+        Assert.Contains(result.Observations, item => Property(item, "table") == "sample");
+        Assert.DoesNotContain(result.Observations, item => Property(item, "column") == "extra"
+            || Property(item, "table") is "invalid" or "invalid_block");
+    }
+
+    [Theory]
+    [InlineData("""schema = "audit";""")]
+    [InlineData("Rebind(ref schema);")]
+    public void BoundEmbeddedSchemaRejectsWritesToTheSchemaParameter(string mutation)
+    {
+        var source = new CisReferenceSourceFile("Schema.cs", $$""""
+            static class Schema
+            {
+                static string Install(string schema)
+                {
+                    {{mutation}}
+                    return $"""
+                        CREATE TABLE {Ids.Table(schema, "record")} (id integer);
+                        """;
+                }
+            }
+            """");
+        var result = Discover(Binding(
+            new { path = "Schema.cs", format = "csharp", method = "Install", identifierHelper = "Ids.Table", schemaArgument = "schema" }), source);
+        Assert.Equal("unsupported", result.Coverage);
+        Assert.Empty(result.Observations);
+        Assert.Contains(result.Findings, finding => finding.Message.Contains("schema parameter", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CaseAndNullOperandsStayInsideTheDefaultExpression()
+    {
+        var result = Discover(new CisReferenceSourceFile("schema.sql", """
+            CREATE TABLE samples (
+                count integer DEFAULT CASE WHEN true THEN NULL ELSE 1 END NOT NULL,
+                total integer DEFAULT 1 + NULL,
+                flag boolean DEFAULT NULL IS NOT NULL
+            );
+            """));
+        Assert.Equal("complete", result.Coverage);
+        var count = Assert.Single(result.Observations, item => Property(item, "column") == "count");
+        Assert.Equal("case when true then null else 1 end", Property(count, "default"));
+        Assert.Equal("false", Property(count, "nullable"));
+        var total = Assert.Single(result.Observations, item => Property(item, "column") == "total");
+        Assert.Equal("1 + null", Property(total, "default"));
+        Assert.Equal("true", Property(total, "nullable"));
+        var flag = Assert.Single(result.Observations, item => Property(item, "column") == "flag");
+        Assert.Equal("null is not null", Property(flag, "default"));
+        Assert.Equal("true", Property(flag, "nullable"));
+    }
+
+    [Fact]
+    public void QuotedPlaceholdersUseBindingCaseAndUtf8IdentifierSpellingIsPreserved()
+    {
+        var result = Discover(Binding(new { path = "schema.sql", format = "sql" }), new("schema.sql", """
+            CREATE TABLE "__Schema__".demo (É integer, é integer);
+            CREATE TABLE "MixedCase".demo (id integer);
+            """));
+        Assert.Equal("complete", result.Coverage);
+        var columns = result.Observations.Where(item => Property(item, "schema") == "selected"
+            && Property(item, "factKind") == "column").ToArray();
+        Assert.Equal(2, columns.Length);
+        Assert.Equal(2, columns.Select(item => item.Identity).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains(columns, item => Property(item, "column") == "É");
+        Assert.Contains(columns, item => Property(item, "column") == "é");
+        Assert.Contains(result.Observations, item => Property(item, "schema") == "MixedCase");
+    }
+
+    [Fact]
     public void LiteralCredentialDefaultsAndChecksAreExcludedFromPublishedFacts()
     {
         var result = Discover(new CisReferenceSourceFile("schema.sql", """
@@ -221,7 +463,9 @@ public sealed class PostgreSqlSchemaDiscoveryTests
                 id integer PRIMARY KEY,
                 "accessToken" text DEFAULT 'synthetic-sensitive-value' CHECK ("accessToken" <> 'synthetic-forbidden-value'),
                 service_url text DEFAULT 'postgresql://demo:synthetic-dsn-value@example.invalid/catalog',
-                environment text DEFAULT 'development'
+                environment text DEFAULT 'development',
+                CHECK ("accessToken" <> $other$synthetic-dollar-value$sql$$other$),
+                CHECK (environment <> $note$test$note$)
             );
             """));
         Assert.Equal("complete", result.Coverage);
@@ -231,7 +475,11 @@ public sealed class PostgreSqlSchemaDiscoveryTests
             && Property(item, "sensitive") == "yes" && Property(item, "default") == "[redacted]");
         Assert.Contains(result.Observations, item => Property(item, "column") == "environment"
             && Property(item, "default") == "'development'");
+        Assert.Contains(result.Observations, item => Property(item, "definition") == "environment <> $sql$test$sql$");
     }
+
+    private static CisReferenceObservation ForeignKey(CisSchemaReferenceDiscovery discovery)
+        => Assert.Single(discovery.Observations, item => item.Kind == "erd" && Property(item, "factKind") == "foreign-key");
 
     private static CisSchemaReferenceDiscovery Discover(params CisReferenceSourceFile[] sources)
         => new PostgreSqlSchemaDiscovery().Discover(new CisReferenceDiscoveryContext(".", "./docs", "neutral"), sources);

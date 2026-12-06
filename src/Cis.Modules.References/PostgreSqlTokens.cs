@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Cis.Modules.References;
 
 internal enum PostgreSqlTokenKind
@@ -20,15 +22,33 @@ internal readonly record struct PostgreSqlToken(string Text, PostgreSqlTokenKind
     public string Sql => Kind switch
     {
         PostgreSqlTokenKind.Identifier => PostgreSqlTokens.Quote(Text),
-        PostgreSqlTokenKind.DollarString => "$sql$" + Text + "$sql$",
-        PostgreSqlTokenKind.Word => Text.ToLowerInvariant(),
+        PostgreSqlTokenKind.DollarString => PostgreSqlTokens.QuoteLiteral(Text),
+        PostgreSqlTokenKind.Word => PostgreSqlTokens.FoldIdentifier(Text),
         _ => Text,
     };
 }
 
-internal static class PostgreSqlTokens
+internal static partial class PostgreSqlTokens
 {
+    [GeneratedRegex(@"\b(?:CREATE|ALTER|DROP)(?=\s|/\*|--)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SchemaCommandHint();
+
+    public static bool CouldContainSchemaCommand(string source) => SchemaCommandHint().IsMatch(source);
+
     public static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+
+    public static string QuoteLiteral(string value)
+    {
+        var delimiter = "$sql$";
+        for (var suffix = 1; value.Contains(delimiter, StringComparison.Ordinal); suffix++)
+            delimiter = $"$sql{suffix}$";
+        return delimiter + value + delimiter;
+    }
+
+    // The UTF-8 target folds ASCII letters in unquoted names and preserves multibyte names.
+    public static string FoldIdentifier(string identifier)
+        => string.Concat(identifier.Select(character => character is >= 'A' and <= 'Z'
+            ? (char)(character + ('a' - 'A')) : character));
 
     public static string Format(IEnumerable<PostgreSqlToken> tokens)
         => string.Join(" ", tokens.Select(token => token.Sql));
@@ -41,9 +61,8 @@ internal static class PostgreSqlTokens
         }
         catch (InvalidDataException)
         {
-            // The caller has already seen a DDL signal. Keep malformed candidates
-            // in the assessed scope so failure cannot become a no-persistence claim.
-            return true;
+            // Keep malformed candidates in scope when a DDL command is present.
+            return CouldContainSchemaCommand(sql);
         }
     }
 
@@ -53,15 +72,32 @@ internal static class PostgreSqlTokens
         {
             var token = tokens[index];
             var next = tokens[index + 1];
-            if ((token.Is("create") || token.Is("alter") || token.Is("drop"))
-                && (next.Is("table") || next.Is("schema") || next.Is("index")))
-                return true;
+            if (SchemaObjectIndex(tokens, index) >= 0) return true;
             if (includeBlock && token.Is("do") && next.Kind == PostgreSqlTokenKind.DollarString
                 && ContainsSchemaDeclaration(Read(next.Text, next.Line), includeBlock: false))
                 return true;
         }
         return false;
     }
+
+    public static int SchemaObjectIndex(IReadOnlyList<PostgreSqlToken> tokens, int command)
+    {
+        var kind = command + 1;
+        if (tokens[command].Is("create"))
+        {
+            // Recognition deliberately includes forms that interpretation may reject.
+            while (kind < tokens.Count && IsSchemaModifier(tokens[kind])) kind++;
+        }
+        else if (!tokens[command].Is("alter") && !tokens[command].Is("drop"))
+            return -1;
+
+        return kind < tokens.Count && (tokens[kind].Is("table") || tokens[kind].Is("schema") || tokens[kind].Is("index"))
+            ? kind : -1;
+    }
+
+    private static bool IsSchemaModifier(PostgreSqlToken token)
+        => token.Is("unique") || token.Is("unlogged") || token.Is("temporary") || token.Is("temp")
+           || token.Is("local") || token.Is("global") || token.Is("foreign");
 
     public static IReadOnlyList<PostgreSqlToken> Read(string sql, int firstLine)
     {
@@ -291,7 +327,7 @@ internal sealed class PostgreSqlReader(IReadOnlyList<PostgreSqlToken> tokens)
         if (!token.IsIdentifier || token.Text.Length == 0 || char.IsDigit(token.Text[0]) && token.Kind == PostgreSqlTokenKind.Word
             || System.Text.Encoding.UTF8.GetByteCount(token.Text) > 63 || token.Text.Any(char.IsControl))
             throw new InvalidDataException("Expected a PostgreSQL identifier.");
-        return token.Kind == PostgreSqlTokenKind.Identifier ? token.Text : token.Text.ToLowerInvariant();
+        return token.Kind == PostgreSqlTokenKind.Identifier ? token.Text : PostgreSqlTokens.FoldIdentifier(token.Text);
     }
 
     public IReadOnlyList<PostgreSqlToken> Group()
@@ -313,14 +349,29 @@ internal sealed class PostgreSqlReader(IReadOnlyList<PostgreSqlToken> tokens)
     {
         var start = _position;
         var depth = 0;
+        var cases = 0;
         while (!End)
         {
-            if (depth == 0 && _position > start && terminators.Any(Has)) break;
+            if (depth == 0 && cases == 0 && _position > start && terminators.Any(Has))
+            {
+                var previous = tokens[_position - 1];
+                if (!ExpectsOperand(previous)) break;
+                if (!Has("null") && !(previous.Is("is") && Has("not")))
+                    throw new InvalidDataException("A SQL expression ends before its operand.");
+            }
             var token = Take();
             if (token.Is("(") || token.Is("[")) depth++;
             if (token.Is(")") || token.Is("]")) depth--;
+            if (token.Is("case")) cases++;
+            if (token.Is("end") && cases > 0) cases--;
         }
-        if (depth != 0 || _position == start) throw new InvalidDataException("A SQL expression is incomplete.");
+        if (depth != 0 || cases != 0 || _position == start || ExpectsOperand(tokens[_position - 1]))
+            throw new InvalidDataException("A SQL expression is incomplete.");
         return tokens.Skip(start).Take(_position - start).ToArray();
     }
+
+    private static bool ExpectsOperand(PostgreSqlToken token)
+        => token.Kind == PostgreSqlTokenKind.Symbol && token.Text.Length > 0 && "~!@#^&|`?+-*/%<>=:".Contains(token.Text[0])
+           || token.Is("is") || token.Is("not") || token.Is("and") || token.Is("or")
+           || token.Is("when") || token.Is("then") || token.Is("else");
 }

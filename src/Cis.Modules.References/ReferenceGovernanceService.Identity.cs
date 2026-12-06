@@ -12,7 +12,7 @@ public sealed partial class ReferenceGovernanceService
         return kind switch
         {
             "data-dictionary" => [Value("Entity", fallback), Value("Field")],
-            "erd" => [Value("Entity", fallback), Value("Relationship"), Value("Target")],
+            "erd" => [Value("Entity", fallback), CisSchemaReferenceRows.IsPhysicalTableRow(values) ? "entity" : Value("Relationship"), Value("Target")],
             "workflow-state-dictionary" => [Value("Workflow ID", Value("Workflow", fallback)), Value("State")],
             "configuration-dictionary" => [Value("Owner"), Value("Path", fallback)],
             "package-catalogue" => [Value("Package", fallback), Value("Component")],

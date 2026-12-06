@@ -113,12 +113,15 @@ public sealed partial class CisHostBuilderTests
             Assert.Contains("stale-plan", rejected.StandardOutput, StringComparison.Ordinal);
             Assert.Equal(before, File.ReadAllText(reference));
 
-            ApplyPreview();
-            AssertReady();
+            ApplyPreview(expectedExit: 5);
             var after = File.ReadAllText(reference);
             Assert.Contains("RenamedSetting", after, StringComparison.Ordinal);
             Assert.DoesNotContain("OriginalSetting", after, StringComparison.Ordinal);
-            ApplyPreview();
+            Git("add", "docs", "src");
+            Git("-c", "user.name=CIS fixture", "-c", "user.email=fixture@example.test",
+                "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Record the refreshed reference");
+            AssertReady();
+            ApplyPreview(noWrites: true);
             Assert.Equal(after, File.ReadAllText(reference));
 
             var edited = after.Replace("RenamedSetting", "MaintainerEdit", StringComparison.Ordinal);
@@ -128,10 +131,15 @@ public sealed partial class CisHostBuilderTests
             Assert.Contains("CIS-DOC-MAINT-007", conflict.StandardOutput, StringComparison.Ordinal);
             Assert.Equal(edited, File.ReadAllText(reference));
 
-            void ApplyPreview()
+            void ApplyPreview(int expectedExit = 0, bool noWrites = false)
             {
                 var apply = Apply(Preview());
-                Assert.True(apply.ExitCode == 0, apply.StandardOutput + apply.StandardError);
+                Assert.True(apply.ExitCode == expectedExit, apply.StandardOutput + apply.StandardError);
+                if (noWrites)
+                {
+                    using var report = JsonDocument.Parse(apply.StandardOutput);
+                    Assert.Empty(report.RootElement.GetProperty("appliedFiles").EnumerateArray());
+                }
             }
 
             string Preview()
@@ -145,7 +153,7 @@ public sealed partial class CisHostBuilderTests
             }
 
             CisCommandCapture Apply(string hash) => dispatch.Capture(
-                ["docs", "refresh", "--repo", root, "--yes", "--plan-hash", hash, "--format", "agent"]);
+                ["docs", "refresh", "--repo", root, "--yes", "--plan-hash", hash, "--format", "json"]);
 
             void AssertReady()
             {

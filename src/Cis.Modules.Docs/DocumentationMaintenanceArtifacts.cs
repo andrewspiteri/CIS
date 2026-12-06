@@ -98,10 +98,16 @@ internal sealed partial class DocumentationMaintenanceService
             result.Append("These relationships describe supplied design evidence. Their lifecycle is Draft.\n\n");
             string[] headers = ["Concept", "Relationship", "Target", "Declared cardinality", "Source assessment", "Status", "Evidence"];
             TableHeader(result, includeRepository ? headers.Append("Repository").ToArray() : headers);
-            foreach (var fact in facts)
+            foreach (var group in facts.GroupBy(fact => fact.Identity, StringComparer.Ordinal))
+            {
+                var fact = group.First();
                 TableRow(result, Qualified([Property(fact, "entity"), Property(fact, "relationship"), Property(fact, "target"),
-                    Property(fact, "cardinality"), Property(fact, "assessment"), "Draft",
-                    $"{fact.SourcePath} {Property(fact, "recordId")} {Property(fact, "sourceAnchor")}"]));
+                    string.Join("; ", group.Select(item => Property(item, "cardinality")).Where(value => value.Length > 0)
+                        .Distinct(StringComparer.Ordinal)),
+                    Property(fact, "assessment"), "Draft",
+                    string.Join("; ", group.Select(item => $"{item.SourcePath} {Property(item, "recordId")} {Property(item, "sourceAnchor")}")
+                        .Distinct(StringComparer.Ordinal))]));
+            }
         }
         else if (family.Kind == "package-catalogue")
         {
@@ -164,7 +170,8 @@ internal sealed partial class DocumentationMaintenanceService
     private static void TableRow(StringBuilder result, IEnumerable<string> values)
         => result.Append("| ").AppendJoin(" | ", values.Select(Cell)).Append(" |\n");
 
-    private static string Cell(string value) => value.Replace("\r", " ", StringComparison.Ordinal)
+    private static string Cell(string value) => value.Replace("&", "&amp;", StringComparison.Ordinal)
+        .Replace("\r", " ", StringComparison.Ordinal)
         .Replace("\n", " ", StringComparison.Ordinal).Replace("|", "&#124;", StringComparison.Ordinal)
         .Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
 
@@ -242,7 +249,7 @@ internal sealed partial class DocumentationMaintenanceService
         }
     }
 
-    private static void PlanCatalog(Plan plan, CisRepositoryContext context, DocumentationCatalog catalog,
+    private void PlanCatalog(Plan plan, CisRepositoryContext context, DocumentationCatalog catalog,
         IReadOnlyList<DocumentationCatalogEntry> entries)
     {
         var path = Relative(context, context.CatalogPath);
@@ -250,50 +257,89 @@ internal sealed partial class DocumentationMaintenanceService
         var before = priorWrite >= 0 ? plan.Writes[priorWrite].Before : Read(context, path);
         if (before is null) return;
         plan.Basis.Add($"catalog:{context.RepositoryId}:{Digest(before)}");
-        if (entries.Count == 0 || catalog.SchemaVersion != 1) return;
+        if (entries.Count == 0) return;
         var existing = priorWrite >= 0 ? plan.Writes[priorWrite].After : before;
-        var normalized = EmptyCatalog().Replace(existing.Replace("\r\n", "\n", StringComparison.Ordinal), "documents:");
-        if (!normalized.Contains("\ndocuments:\n", StringComparison.Ordinal) && !normalized.EndsWith("\ndocuments:", StringComparison.Ordinal)) return;
+        var parsed = priorWrite >= 0 ? catalogs.ReadContent(existing).Catalog : catalog;
+        var lines = existing.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        var start = lines.FindIndex(line => CatalogDocumentsKey().IsMatch(line));
+        if (parsed is not { SchemaVersion: 1 } || start < 0)
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-007", path,
+                "The proposed documents cannot be registered in the current catalog.",
+                "Use a top-level documents block sequence or an empty list in the version-1 catalog.");
+            return;
+        }
+        var key = CatalogDocumentsKey().Match(lines[start]);
+        if (key.Groups["empty"].Success)
+        {
+            var comment = key.Groups["trailing"].Value.Trim();
+            lines[start] = comment.Length == 0 ? "documents:" : "documents: " + comment;
+        }
+        var end = lines.FindIndex(start + 1, line => line.Length > 0 && !char.IsWhiteSpace(line[0])
+            && line[0] != '#' && !line.StartsWith("- ", StringComparison.Ordinal));
+        if (end < 0) end = lines.Count;
+        if (end == lines.Count && lines[^1].Length == 0) end--;
+        var entryLine = lines.Skip(start + 1).Take(end - start - 1)
+            .FirstOrDefault(line => line.TrimStart(' ').StartsWith("- ", StringComparison.Ordinal));
+        var entryIndent = entryLine is null ? "  " : entryLine[..entryLine.IndexOf('-')];
+        var fieldIndent = entryIndent + "  ";
+        var known = parsed.Documents.ToList();
         var after = new StringBuilder();
         foreach (var entry in entries.OrderBy(item => item.Path, StringComparer.Ordinal))
         {
-            var collision = catalog.Documents.FirstOrDefault(prior =>
+            var collisions = known.Where(prior =>
                 prior.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase)
-                || prior.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase));
-            if (collision is not null)
+                || prior.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (collisions.Length > 0)
             {
-                if (collision.Id != entry.Id || collision.Path != entry.Path)
+                if (collisions.Length != 1 || collisions[0].Id != entry.Id || collisions[0].Path != entry.Path)
                     Add(plan, context.RepositoryId, "CIS-DOC-MAINT-007", entry.Path,
                         "The proposed artifact would collide with an existing catalog identity or path.",
                         "Reconcile the existing entry and verify its stable ID before applying.");
                 continue;
             }
-            after.Append("  - id: ").Append(Quote(entry.Id)).Append('\n');
-            after.Append("    path: ").Append(Quote(entry.Path)).Append('\n');
-            after.Append("    type: ").Append(Quote(entry.Type)).Append('\n');
-            after.Append("    status: ").Append(Quote(entry.Status)).Append('\n');
-            after.Append("    authority: ").Append(Quote(entry.Authority)).Append('\n');
+            known.Add(entry);
+            after.Append(entryIndent).Append("- id: ").Append(Quote(entry.Id)).Append('\n');
+            after.Append(fieldIndent).Append("path: ").Append(Quote(entry.Path)).Append('\n');
+            after.Append(fieldIndent).Append("type: ").Append(Quote(entry.Type)).Append('\n');
+            after.Append(fieldIndent).Append("status: ").Append(Quote(entry.Status)).Append('\n');
+            after.Append(fieldIndent).Append("authority: ").Append(Quote(entry.Authority)).Append('\n');
         }
         if (after.Length == 0) return;
-        var lines = normalized.Split('\n').ToList();
-        var start = lines.IndexOf("documents:");
-        if (start < 0) return;
-        var end = lines.FindIndex(start + 1, line => line.Length > 0 && !char.IsWhiteSpace(line[0])
-            && line[0] != '#' && !line.StartsWith("- ", StringComparison.Ordinal));
-        if (end < 0) end = lines.Count;
-        if (end == lines.Count && lines[^1].Length == 0) end--;
-        var neighbors = lines.Skip(start + 1).Take(end - start - 1);
-        var indentless = neighbors.Any(line => line.StartsWith("- ", StringComparison.Ordinal));
-        if (indentless)
-        {
-            // Sequence entries must use the same indentation as the existing catalog.
-            after = new StringBuilder(string.Join('\n', after.ToString().TrimEnd('\n').Split('\n').Select(line => line[2..])) + "\n");
-        }
         lines.Insert(end, after.ToString().TrimEnd('\n'));
         var result = string.Join('\n', lines);
+        if (catalogs.ReadContent(result).Catalog is not { SchemaVersion: 1 } updated || !known.SequenceEqual(updated.Documents))
+        {
+            Add(plan, context.RepositoryId, "CIS-DOC-MAINT-007", path,
+                "Registering the proposed documents would invalidate the version-1 catalog.",
+                "Repair the catalog structure before publishing the artifacts.");
+            return;
+        }
         var write = new Write(context, path, before, MatchNewline(before, result.EndsWith('\n') ? result : result + "\n"));
         if (priorWrite >= 0) plan.Writes[priorWrite] = write;
         else plan.Writes.Add(write);
+    }
+
+    private void InspectPlannedCatalog(Plan plan)
+    {
+        var createdDocuments = plan.Writes.Where(item => item.Before is null
+            && string.Equals(Path.GetExtension(item.Path), ".md", StringComparison.OrdinalIgnoreCase));
+        foreach (var group in createdDocuments.GroupBy(item => item.Context))
+        {
+            var context = group.Key;
+            var catalogPath = Relative(context, context.CatalogPath);
+            var write = plan.Writes.Find(item => item.Context == context && item.Path == catalogPath);
+            var catalog = (write is null ? catalogs.Read(context.CatalogPath) : catalogs.ReadContent(write.After)).Catalog;
+            foreach (var document in group)
+            {
+                var id = Metadata(document.After, "stable_id", nested: true);
+                var matches = catalog?.Documents.Where(entry => entry.Path.Equals(document.Path, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (id is not null && matches is [{ } match] && match.Id == id && match.Path == document.Path) continue;
+                Add(plan, context.RepositoryId, "CIS-DOC-MAINT-007", document.Path,
+                    "The proposed document has no matching catalog entry.",
+                    "Repair the catalog plan before publishing the document.");
+            }
+        }
     }
 
     private static void PlanReferenceNavigation(Plan plan, CisRepositoryContext context, DocumentationCatalog catalog,
@@ -340,7 +386,11 @@ internal sealed partial class DocumentationMaintenanceService
             return;
         }
 
-        if (after == planned) return;
+        if (after == planned)
+        {
+            if (current < 0 && HasManagedRegion(before)) plan.VerifiedManagedOutputs.Add((context.RepositoryId, path));
+            return;
+        }
         Add(plan, context.RepositoryId, "CIS-DOC-MAINT-008", path, "Reference navigation needs to reflect the observed documents.",
             "Apply the proposed managed navigation update.");
         var write = new Write(context, path, before, after);
@@ -351,8 +401,8 @@ internal sealed partial class DocumentationMaintenanceService
     [GeneratedRegex(@"^[a-z0-9][a-z0-9:._-]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StableId();
 
-    [GeneratedRegex(@"(?m)^documents:\s*\[\][ \t]*$", RegexOptions.CultureInvariant)]
-    private static partial Regex EmptyCatalog();
+    [GeneratedRegex(@"^documents:[ \t]*(?<empty>\[\])?(?<trailing>[ \t]*(?:#.*)?)$", RegexOptions.CultureInvariant)]
+    private static partial Regex CatalogDocumentsKey();
 
     [GeneratedRegex("(?m)^" + AdoptRegion + "(?=\r?$)", RegexOptions.CultureInvariant)]
     private static partial Regex AdoptionMarker();

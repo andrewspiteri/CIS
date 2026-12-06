@@ -3,13 +3,66 @@ using Cis.Modules.References;
 using Cis.Modules.Repository;
 using Cis.Abstractions;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cis.Modules.References.Tests;
 
 public sealed class ReferenceGovernanceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EngineeringAlignmentUsesTheSameReferenceDiscoveryAsInitialization(bool includeSchemaDiscovery)
+    {
+        using var repository = ReferenceRepository.CreateEmpty();
+        repository.Replace("data/schema.sql", "CREATE TABLE stock.item (id bigint PRIMARY KEY);");
+        var registrations = new ServiceCollection();
+        new RepositoryModule().RegisterServices(registrations);
+        if (includeSchemaDiscovery) new ReferencesModule().RegisterServices(registrations);
+        using var services = registrations.BuildServiceProvider();
+        var initializer = services.GetRequiredService<RepositoryInitializer>();
+        var result = initializer.Initialize(new(repository.Path, "docs/cis", DryRun: false, Confirmed: true,
+            AdoptEngineeringDefaults: true, Examples: "off"));
+
+        Assert.Equal(0, result.ExitCode);
+        if (includeSchemaDiscovery)
+            Assert.Contains("/standalone/stock/item",
+                File.ReadAllText(System.IO.Path.Combine(repository.Path, "docs/cis/references/erd.md")), StringComparison.Ordinal);
+        var context = Assert.IsType<CisRepositoryContext>(new CisRepositoryContextResolver().Resolve(repository.Path).Context);
+        var alignment = Assert.Single(services.GetServices<ICisRepositoryDoctorCheck>(), check => check.Name == "engineering-alignment");
+        var findings = alignment.Inspect(context);
+        Assert.DoesNotContain(findings, finding => finding.Code == "CIS-ENGINEERING-003" &&
+            finding.Evidence.Any(path => path.EndsWith("/erd.md", StringComparison.Ordinal)
+                || path.EndsWith("/data-dictionary.md", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("net9.0", "Debug", "net10.0", "Debug")]
+    [InlineData("net9.0", "Debug", "net9.0", "Release")]
+    [InlineData("net9.0", null, "net10.0", null)]
+    [InlineData(null, "Debug", null, "Release")]
+    public void Diff_TracksBothPackageReferenceConditions(string? beforeGroup, string? beforeItem, string? afterGroup, string? afterItem)
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string project = "src/example.csproj";
+        static string Condition(string property, string? value)
+            => value is null ? "" : $" Condition=\"'$({property})' == '{value}'\"";
+        static string Project(string? group, string? item)
+            => $"<Project><ItemGroup{Condition("TargetFramework", group)}><PackageReference Include=\"Example.Client\"{Condition("Configuration", item)} /></ItemGroup></Project>";
+
+        repository.Replace(project, Project(beforeGroup, beforeItem));
+        repository.Commit("Add conditional package");
+        repository.Replace(project, Project(afterGroup, afterItem));
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        Assert.Contains(service.Diff(repository.Path, "HEAD").Changes, change =>
+            change.Kind == "package-catalogue" && change.Change == "source-changed" && change.Identity == "Example.Client@example");
+    }
+
     public static TheoryData<string, string, string, string[]> DoctorObservationContexts => new()
     {
         {
@@ -227,6 +280,10 @@ public sealed class ReferenceGovernanceTests
         var preparation = initializer.PrepareObservedReferences(repository.Path);
         Assert.Empty(preparation.Errors);
         Assert.Contains(preparation.Warnings, item => item.Contains(relativePath, StringComparison.Ordinal) && item.Contains("cis docs refresh", StringComparison.Ordinal));
+        var preview = initializer.Initialize(new(repository.Path, "docs/cis", DryRun: true, Confirmed: false, Examples: "off"));
+        Assert.DoesNotContain(preview.Collisions, item => item.Contains(relativePath, StringComparison.Ordinal));
+        Assert.DoesNotContain(relativePath, preview.FilesToUpdate);
+        Assert.Contains(relativePath, preview.RetainedPaths);
         Assert.Equal(managed, File.ReadAllText(path));
     }
 
@@ -298,20 +355,213 @@ public sealed class ReferenceGovernanceTests
     }
 
     [Fact]
-    public void Assess_RequiresDeclaredOpenApiEvenWhenNoOperationFactsAreAvailable()
+    public void Assess_TracksExplicitTrackedExportBasisAndDoesNotTreatFileMembershipAsOrmCoverage()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string modelPath = "db/Schema.cs";
+        const string optionsPath = "db/migration-options.yml";
+        const string exportPath = "db/schema.schema-export.json";
+        const string model = """
+            namespace Demo;
+            class Schema {
+                DbSet<Audit> Audits { get; set; }
+                string Install() => "CREATE TABLE stock.item (id int);";
+            }
+            """;
+        const string options = "target: stock";
+        repository.Replace(modelPath, model);
+        repository.Replace(optionsPath, options);
+        repository.Replace("db/unrelated.yml", "sample: true");
+        repository.Replace(".cis/schema-targets.json", """
+            {"schemaVersion":1,"targets":[{"id":"sample","defaultSchema":"stock","sources":[
+                {"path":"db/Schema.cs","format":"csharp","method":"Demo.Schema.Install"}
+            ]}]}
+            """);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+        var partial = AssessErd();
+        Assert.Equal("partial", partial.Coverage);
+        Assert.Contains(partial.Facts, item => item.Properties?.GetValueOrDefault("table") == "item");
+
+        repository.Replace(".cis/schema-targets.json", """
+            {"schemaVersion":1,"targets":[{"id":"sample","defaultSchema":"stock","sources":[
+                {"path":"db/schema.schema-export.json","format":"export"}
+            ]}]}
+            """);
+        repository.Replace(exportPath, JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, target = "sample", generator = "fixture",
+            sourceDigests = new Dictionary<string, string> { [modelPath] = Digest(model), [optionsPath] = Digest(options) },
+            sql = "CREATE TABLE stock.item (id int); CREATE TABLE stock.audit (id int);",
+        }));
+        repository.Commit("export and declared basis");
+        var complete = AssessErd();
+        Assert.Equal("complete", complete.Coverage);
+        Assert.Contains(optionsPath, complete.SourcePaths);
+        Assert.DoesNotContain("db/unrelated.yml", complete.SourcePaths);
+        Assert.Contains(complete.Facts, item => item.Properties?.GetValueOrDefault("table") == "audit");
+
+        repository.Replace(optionsPath, "target: other");
+        var stale = AssessErd();
+        Assert.NotEqual("complete", stale.Coverage);
+        Assert.DoesNotContain(stale.Facts, item => item.Properties?.GetValueOrDefault("table") == "audit");
+        Assert.Contains("erd", service.ChangedFamilies(repository.Path, "HEAD")!);
+
+        CisReferenceFamilyAssessment AssessErd() => Assert.Single(service.Assess(repository.Path).Families, item => item.Kind == "erd");
+        static string Digest(string content) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+    }
+
+    [Fact]
+    public void Assess_DistinguishesTypeOrmModulesAndAcceptsTheSeederSourceExtensions()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        const string source = """
+            import { Entity, Column } from 'typeorm';
+            @Entity()
+            class Item {
+                @Column()
+                code: string;
+            }
+            """;
+        repository.Replace("billing/Item.mjs", source);
+        repository.Replace("stock/Item.cjs", source);
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        var data = Assert.Single(service.Assess(repository.Path).Families, family => family.Kind == "data-dictionary");
+        Assert.Equal("partial", data.Coverage);
+        Assert.Equal(["billing/Item.mjs", "stock/Item.cjs"], data.SourcePaths);
+        Assert.Equal(2, data.Facts.Select(item => item.Identity).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(data.Facts, item => Assert.Contains("Item.code", item.Aliases));
+    }
+
+    [Fact]
+    public void ChangedFamilies_PreservesLeadingSpacesInGitSourcePaths()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string relativePath = " schema.sql";
+        const string sql = "CREATE TABLE stock.item (id int);";
+        repository.Replace(relativePath, sql);
+        repository.Commit("schema with leading space");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        var assessment = service.Assess(repository.Path);
+        var baseline = Assert.Single(assessment.Families, item => item.Kind == "erd");
+        Assert.True(baseline.SourcePaths.SequenceEqual([relativePath]), JsonSerializer.Serialize(assessment));
+        repository.Replace(relativePath, sql + "\n-- update the source basis without changing its facts");
+        var current = Assert.Single(service.Assess(repository.Path).Families, item => item.Kind == "erd");
+        Assert.Equal(baseline.SemanticDigest, current.SemanticDigest);
+        Assert.NotEqual(baseline.SourceDigest, current.SourceDigest);
+        Assert.Contains("erd", service.ChangedFamilies(repository.Path, "HEAD")!);
+    }
+
+    [Fact]
+    public void Initialize_PreservesCaseSensitiveFieldsAndSeparatesSyntheticTableRows()
+    {
+        using var repository = ReferenceRepository.CreateEmpty();
+        repository.Replace("schema.sql", """CREATE TABLE demo (id integer, "ID" integer, "(table)" integer, "column:%28table%29" integer);""");
+        using var services = ReferenceServices();
+        var initialized = services.GetRequiredService<RepositoryInitializer>()
+            .Initialize(new(repository.Path, "docs/cis", DryRun: false, Confirmed: true));
+
+        Assert.Equal(0, initialized.ExitCode);
+        var text = File.ReadAllText(Path.Combine(repository.Path, "docs/cis/references/data-dictionary.md"));
+        Assert.Contains("| (table) | table |", text, StringComparison.Ordinal);
+        Assert.Contains("| id | integer |", text, StringComparison.Ordinal);
+        Assert.Contains("| ID | integer |", text, StringComparison.Ordinal);
+        Assert.Contains("| column:%28table%29 | integer |", text, StringComparison.Ordinal);
+        Assert.Contains("| column:column%3A%2528table%2529 | integer |", text, StringComparison.Ordinal);
+        var family = Assert.Single(services.GetRequiredService<ReferenceGovernanceService>().Discover(repository.Path).Families,
+            item => item.Kind == "data-dictionary");
+        Assert.All(family.Observations, item => Assert.True(item.CanonicalDeclared, item.Identity));
+    }
+
+    [Fact]
+    public void Initialize_PreservesTypeOrmRelationshipNamedEntityInTheDiagram()
+    {
+        using var repository = ReferenceRepository.CreateEmpty();
+        repository.Replace("package.json", """{"name":"shop","dependencies":{"typeorm":"0.3.20"}}""");
+        repository.Replace("src/Order.ts", """
+            import { Entity, ManyToOne } from 'typeorm';
+            @Entity()
+            class Order {
+                @ManyToOne(() => Item)
+                entity: Item;
+            }
+            """);
+        using var services = ReferenceServices();
+        var initialized = services.GetRequiredService<RepositoryInitializer>()
+            .Initialize(new(repository.Path, "docs/cis", DryRun: false, Confirmed: true));
+
+        Assert.Equal(0, initialized.ExitCode);
+        var directory = Path.Combine(repository.Path, "docs/cis/references");
+        var diagram = Assert.Single(Directory.GetFiles(Path.Combine(directory, "erd-diagrams"), "*.svg"));
+        var svg = File.ReadAllText(diagram);
+        Assert.Contains("Order", svg, StringComparison.Ordinal);
+        Assert.Contains("Item", svg, StringComparison.Ordinal);
+        Assert.Contains("entity", svg, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("src/contract.json", "{\"openapi\":\"3.1.0\",\"paths\":{}}")]
+    [InlineData("src/contract.yaml", "\"openapi\": '3.1.0'\n'paths': {}\n")]
+    [InlineData("src/contract.yaml", "openapi: 3.0.3\npaths: # Endpoints\n  /items: {}\n")]
+    [InlineData("src/contract.yaml", "openapi: 3.1.0\nwebhooks:\n  events: {}\n")]
+    [InlineData("src/contract.json", "{\"openapi\":\"3.1.0\",\"webhooks\":{}}")]
+    [InlineData("src/contract.json", "{\"swagger\":\"2.0\",\"paths\":{}}")]
+    public void Assess_RequiresDeclaredOpenApiEvenWhenNoOperationFactsAreAvailable(string path, string contract)
     {
         using var repository = ReferenceRepository.Create(aligned: true);
         repository.Replace("src/openapi.json", """{"name":"just a filename"}""");
         using var services = ReferenceServices();
         var service = services.GetRequiredService<ICisReferenceAssessment>();
+        repository.Replace("src/swaggertest.json", """{"swagger":"2.01","paths":{}}""");
+        repository.Replace("src/webhooktest.json", """{"openapi":"3.0.3","webhooks":{}}""");
         Assert.DoesNotContain(service.Assess(repository.Path).Families, family => family.Kind == "api-dictionary");
 
-        repository.Replace("src/contract.json", """{"openapi":"3.1.0","info":{"title":"Warehouse","version":"1"},"paths":{}}""");
+        repository.Replace(path, contract);
         var api = Assert.Single(service.Assess(repository.Path).Families, family => family.Kind == "api-dictionary");
         Assert.Equal("required", api.Applicability);
         Assert.Equal("unsupported", api.Coverage);
         Assert.Empty(api.Facts);
-        Assert.Equal("src/contract.json", Assert.Single(api.SourcePaths));
+        Assert.Equal(path, Assert.Single(api.SourcePaths));
+    }
+
+    [Fact]
+    public void ApiDictionary_ValidatesAndDiffsCanonicalEntriesWithoutAnOpenApiDeclaration()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        using var services = ReferenceServices();
+        var service = new ReferenceGovernanceService(services.GetRequiredService<ICisRepositoryContextResolver>(),
+            services.GetServices<ICisReferenceProvider>().Where(item => item.Kind == "api-dictionary"));
+        var table = ReferenceRepository.Table("API Dictionary", "API ID | Status | Evidence", "list-items | Active | src/ListFeature.cs");
+        const string path = "docs/cis/references/api-dictionary.md";
+        repository.Replace(path, table);
+        repository.Commit("record manually governed endpoint");
+        Assert.Equal(0, service.Validate(repository.Path, strict: true, refresh: true).ExitCode);
+
+        repository.Replace(path, table + "| list-items | Active | src/missing.cs |\n");
+        var validation = service.Validate(repository.Path, strict: true, refresh: true);
+        Assert.Contains(validation.Diagnostics, item => item.Kind == "api-dictionary" && item.Code == "CIS-REF-CANON-001");
+        Assert.Contains(validation.Diagnostics, item => item.Kind == "api-dictionary" && item.Code == "CIS-REF-EVIDENCE-001");
+
+        repository.Replace(path, ReferenceRepository.Table("API Dictionary", "API ID | Status | Evidence", "get-items | Active | src/ListFeature.cs"));
+        var comparison = service.Diff(repository.Path, "HEAD");
+        Assert.Contains(comparison.Changes, item => item.Kind == "api-dictionary" && item.Identity == "get-items");
+    }
+
+    [Fact]
+    public void ChangedFamilies_KeepsFailedExtractionInScopeWhenTheManifestChanges()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        repository.Replace("app/package.json", "{ broken");
+        repository.Commit("record malformed manifest");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ICisReferenceAssessment>();
+        repository.Replace("app/package.json", "{ still broken");
+
+        Assert.Contains("package-catalogue", service.ChangedFamilies(repository.Path, "HEAD")!);
+        Assert.Contains(service.Assess(repository.Path).Findings, item => item.Kind == "package-catalogue" && item.Code == "CIS-DOC-MAINT-010");
     }
 
     [Fact]
@@ -403,6 +653,38 @@ public sealed class ReferenceGovernanceTests
         Assert.Equal(0, application.Invoke(["references", "reconcile", "--repo", repository.Path, "--kind", "configuration-dictionary", "--yes", "--format", "agent"]));
         Assert.Contains("CIS_NEW_ENDPOINT", File.ReadAllText(System.IO.Path.Combine(repository.Path, "docs", "cis", "references", "configuration-dictionary.md")), StringComparison.Ordinal);
         Assert.Equal(0, application.Invoke(["references", "validate", "--repo", repository.Path, "--strict", "--format", "agent"]));
+    }
+
+    [Fact]
+    public void Reconcile_AddsPhysicalRowsToTheRecognizedTableInDestinationColumnOrder()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true);
+        repository.Replace(".cis/schema-targets.json", """
+            {"schemaVersion":1,"targets":[{"id":"sample","sources":[{"path":"schema.sql","format":"sql"}]}]}
+            """);
+        repository.Replace("schema.sql", """
+            CREATE TABLE parent (id int PRIMARY KEY);
+            CREATE TABLE child (parent_id int NOT NULL);
+            ALTER TABLE child ADD CONSTRAINT child_parent FOREIGN KEY (parent_id) REFERENCES parent (id) NOT VALID;
+            """);
+        const string erdPath = "docs/cis/references/erd.md";
+        var preliminary = ReferenceRepository.Table("Notes", "Term | Definition", "Unrelated | Do not edit");
+        repository.Replace(erdPath, preliminary + "\n" + ReferenceRepository.Table("ERD",
+            "Relationship | Entity | Target | Repository | Cardinality | Owner | Status | Evidence",
+            "TODO | TODO | TODO | TODO | TODO | TODO | Draft | TODO"));
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+        var reconciled = service.Reconcile(repository.Path, ["erd"], yes: true);
+
+        Assert.True(reconciled.ExitCode == 0, string.Join("\n", reconciled.Diagnostics));
+        Assert.Equal(3, reconciled.Added);
+        var text = File.ReadAllText(Path.Combine(repository.Path, erdPath));
+        Assert.StartsWith(preliminary, text, StringComparison.Ordinal);
+        Assert.Contains("| foreign-key child_parent | postgresql/", text, StringComparison.Ordinal);
+        Assert.Contains("| references-fixture | 0..1 to 0..many (not validated) |", text, StringComparison.Ordinal);
+        var family = Assert.Single(service.Discover(repository.Path).Families, item => item.Kind == "erd");
+        Assert.All(family.Observations, item => Assert.True(item.CanonicalDeclared, item.Identity));
+        Assert.Equal("unchanged", service.Reconcile(repository.Path, ["erd"], yes: true).Status);
     }
 
     [Fact]

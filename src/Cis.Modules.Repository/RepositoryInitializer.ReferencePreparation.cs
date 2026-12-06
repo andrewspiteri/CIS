@@ -40,12 +40,11 @@ public sealed partial class RepositoryInitializer
             if (generated is null) continue;
             var newRows = generated.Value.Rows.Where(row => !PlaceholderRow(row)).ToArray();
             var scoped = generated.Value.Header.EndsWith(" Repository |", StringComparison.Ordinal);
-            var duplicate = newRows.GroupBy(row => ReferenceIdentity(kind, row, scoped), StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1);
+            var duplicate = newRows.GroupBy(row => ComparisonIdentity(kind, row, scoped), StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
             if (duplicate is not null)
-                return new(root, inventories, warnings, [$"Ambiguous discovered identity in {artifact.RelativePath}: {duplicate.Key}. Resolve the source declarations before preparation."], false);
+                return new(root, inventories, warnings, [$"Ambiguous discovered identity in {artifact.RelativePath}: {ReferenceIdentity(kind, duplicate.First(), scoped)}. Resolve the source declarations before preparation."], false);
             var before = File.Exists(path) ? File.ReadAllText(path) : null;
-            if (before is not null && (before.Contains("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)
-                || before.Contains("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal)))
+            if (before is not null && IsMaintenanceManagedReference(before))
             {
                 warnings.Add($"Preserved the maintenance-managed reference {artifact.RelativePath}. Use cis docs refresh to review and update it.");
                 inventories.Add(new(kind, artifact.RelativePath, newRows.Length, 0, "preserved"));
@@ -74,8 +73,8 @@ public sealed partial class RepositoryInitializer
                     inventories.Add(new(kind, artifact.RelativePath, newRows.Length, 0, "preserved"));
                     continue;
                 }
-                var identities = current.Value.Rows.Select(row => ReferenceIdentity(kind, row, scoped)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var missing = newRows.Where(row => !identities.Contains(ReferenceIdentity(kind, row, scoped))).ToArray();
+                var identities = current.Value.Rows.Select(row => ComparisonIdentity(kind, row, scoped)).ToHashSet(StringComparer.Ordinal);
+                var missing = newRows.Where(row => !identities.Contains(ComparisonIdentity(kind, row, scoped))).ToArray();
                 added = missing.Length; action = "extended";
                 var lines = mergeBefore.Replace("\r\n", "\n").Split('\n').ToList();
                 lines.InsertRange(current.Value.End, missing);
@@ -194,8 +193,28 @@ public sealed partial class RepositoryInitializer
     }
 
     private static string ReferenceIdentity(string kind, string row, bool scoped = false)
+        => ReferenceIdentity(kind, ReferenceCells(row), scoped);
+
+    private static string ComparisonIdentity(string kind, string row, bool scoped)
     {
-        var cells = Regex.Split(row.Trim().Trim('|'), @"(?<!\\)\|").Select(item => item.Trim().Trim('`')).ToArray();
+        var cells = ReferenceCells(row);
+        var physical = false;
+        if (kind is "erd" or "data-dictionary")
+        {
+            var values = CisSchemaReferenceRows.Headers(kind).Zip(cells)
+                .ToDictionary(item => item.First, item => item.Second, StringComparer.OrdinalIgnoreCase);
+            physical = CisSchemaReferenceRows.IsPhysicalRow(kind, values);
+            if (kind == "erd" && CisSchemaReferenceRows.IsPhysicalTableRow(values)) cells[1] = "entity";
+        }
+        var identity = ReferenceIdentity(kind, cells, scoped);
+        return physical ? "physical:" + identity : "legacy:" + identity.ToUpperInvariant();
+    }
+
+    private static string[] ReferenceCells(string row)
+        => Regex.Split(row.Trim().Trim('|'), @"(?<!\\)\|").Select(item => item.Trim().Trim('`')).ToArray();
+
+    private static string ReferenceIdentity(string kind, string[] cells, bool scoped)
+    {
         var indexes = kind switch { "data-dictionary" => new[] { 0, 1 }, "erd" => [0, 1, 2],
             "workflow-state-dictionary" => [0, 2], "screen-route-map" => [0, 1, 2],
             "configuration-dictionary" => [4, 1], "package-catalogue" => [1, 0], _ => [0] };

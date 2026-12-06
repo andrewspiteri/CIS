@@ -172,11 +172,12 @@ internal static partial class RepositoryReferenceSeeder
     internal static IReadOnlyList<CisReferenceObservation> DiscoverTypeOrm(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
     {
         if (!IsExpressSource(source.RelativePath) || !source.Content.Contains("typeorm", StringComparison.Ordinal)) return [];
+        var module = Uri.EscapeDataString(source.RelativePath.Replace('\\', '/'));
         return TypeScriptFields(source.RelativePath, source.Content).Select(field =>
         {
             var column = field.Declaration.Name.EndsWith("Column", StringComparison.Ordinal);
-            var identity = $"{context.RepositoryId}/typeorm/{field.Entity}.{field.Field}";
             var alias = $"{field.Entity}.{field.Field}";
+            var identity = $"{context.RepositoryId}/typeorm/{module}/{alias}";
             var target = field.Type.Replace("[]", "", StringComparison.Ordinal).Replace('|', '/');
             var properties = new Dictionary<string, string>(StringComparer.Ordinal)
             {

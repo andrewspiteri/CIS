@@ -3,8 +3,14 @@ using Cis.Abstractions;
 namespace Cis.Modules.Repository;
 
 /// <summary>Reuses the ownership-aware initializer as a read-only alignment assessment.</summary>
-public sealed class EngineeringAlignmentDoctorCheck : ICisRepositoryDoctorCheck
+public sealed class EngineeringAlignmentDoctorCheck(RepositoryInitializer initializer) : ICisRepositoryDoctorCheck
 {
+    private readonly RepositoryInitializer _initializer = initializer ?? throw new ArgumentNullException(nameof(initializer));
+
+    public EngineeringAlignmentDoctorCheck() : this(new RepositoryInitializer())
+    {
+    }
+
     public string Name => "engineering-alignment";
 
     public IReadOnlyList<CisRepositoryDoctorFinding> Inspect(CisRepositoryContext context)
@@ -12,7 +18,7 @@ public sealed class EngineeringAlignmentDoctorCheck : ICisRepositoryDoctorCheck
         var assessment = new EngineeringAssessmentService().Assess(context, "documentation");
         if (!assessment.Adopted) return [];
         var findings = assessment.Diagnostics.Select(message => Finding("CIS-ENGINEERING-001", message, [], "Review the adopted engineering policy.")).ToList();
-        var preview = new RepositoryInitializer().Initialize(new(context.RepositoryPath, context.DocumentationRoot, DryRun: true, Confirmed: false));
+        var preview = _initializer.Initialize(new(context.RepositoryPath, context.DocumentationRoot, DryRun: true, Confirmed: false));
         if (preview.Collisions.Count > 0 || preview.Errors.Count > 0)
             findings.Add(Finding("CIS-ENGINEERING-002", "Engineering alignment has unresolved reconciliation conflicts.",
                 preview.Collisions.Concat(preview.Errors).ToArray(), "Review the reconciliation preview; preserve human-owned guidance and adopted alternatives."));

@@ -7,10 +7,14 @@ using System.Text.RegularExpressions;
 namespace Cis.Modules.References;
 
 internal sealed record SuppliedHtmlBlock(string Text, string? ElementId, int HeadingLevel, int Table,
-    IReadOnlyList<string> Cells, bool Header, bool Conceptual);
+    IReadOnlyList<string> Cells, bool Header);
+
+internal sealed record SuppliedHtmlTable(bool Conceptual, bool UnsupportedLayout, bool HasRows = false);
 
 internal sealed record SuppliedHtmlDocument(string Id, string Title, IReadOnlyList<SuppliedHtmlBlock> Blocks,
-    IReadOnlyList<string> Omitted);
+    IReadOnlyDictionary<int, SuppliedHtmlTable> Tables, IReadOnlyList<string> Omitted);
+
+internal sealed record SuppliedHtmlWrapper(IReadOnlyList<SuppliedHtmlDocument> Documents, string Digest);
 
 /// <summary>Reads the text structure of a declared HTML wrapper. It performs no rendering or resource loading.</summary>
 internal static partial class SuppliedHtmlDocumentReader
@@ -31,17 +35,14 @@ internal static partial class SuppliedHtmlDocumentReader
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Tag();
 
-    [GeneratedRegex("""(?:^|\s)(?<key>id|data-cis-model)\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s<>"']+))""",
+    [GeneratedRegex("""(?:^|\s)(?<key>[^\s<>"'/=]+)(?:\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s<>"']+)))?""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex RecognizedAttribute();
+    private static partial Regex AttributeToken();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Whitespace();
 
-    public static IReadOnlyList<SuppliedHtmlDocument> Read(string path)
-        => ReadWithDigest(path).Documents;
-
-    public static (IReadOnlyList<SuppliedHtmlDocument> Documents, string Digest) ReadWithDigest(string path)
+    public static SuppliedHtmlWrapper ReadWithDigest(string path)
     {
         using var stream = File.OpenRead(path);
         if (stream.Length is 0 or > MaximumBytes)
@@ -50,7 +51,7 @@ internal static partial class SuppliedHtmlDocumentReader
         stream.ReadExactly(buffer);
         if (stream.ReadByte() >= 0)
             throw new InvalidDataException("The supplied HTML wrapper changed while it was read.");
-        return (Read(buffer), "sha256:" + Convert.ToHexString(SHA256.HashData(buffer)).ToLowerInvariant());
+        return new(Read(buffer), "sha256:" + Convert.ToHexString(SHA256.HashData(buffer)).ToLowerInvariant());
     }
 
     private static IReadOnlyList<SuppliedHtmlDocument> Read(ReadOnlyMemory<byte> buffer)
@@ -81,10 +82,11 @@ internal static partial class SuppliedHtmlDocumentReader
                 parser.Read(html);
                 if (parser.Blocks.Count == 0)
                     throw new InvalidDataException("A supplied HTML document contains no readable body text or table rows.");
-                totalBlocks += parser.Blocks.Count;
+                totalBlocks += parser.Blocks.Count + parser.Tables.Values.Count(table => table.Conceptual && !table.HasRows);
                 if (totalBlocks > MaximumBlocks)
                     throw new InvalidDataException("The wrapper exceeds the limit of 10,000 text blocks and table rows.");
-                documents.Add(new SuppliedHtmlDocument(id, title, parser.Blocks, parser.Omitted.Order(StringComparer.Ordinal).ToArray()));
+                documents.Add(new SuppliedHtmlDocument(id, title, parser.Blocks, parser.Tables,
+                    parser.Omitted.Order(StringComparer.Ordinal).ToArray()));
             }
             return documents;
         }
@@ -116,9 +118,9 @@ internal static partial class SuppliedHtmlDocumentReader
         private bool _inCell;
         private bool _inRow;
         private bool _header;
-        private bool _conceptual;
 
         public List<SuppliedHtmlBlock> Blocks { get; } = [];
+        public Dictionary<int, SuppliedHtmlTable> Tables { get; } = [];
         public HashSet<string> Omitted { get; } = new(StringComparer.Ordinal);
 
         public void Read(string html)
@@ -141,6 +143,7 @@ internal static partial class SuppliedHtmlDocumentReader
                 if (name == "table" && !closing && _table != 0)
                 {
                     Omitted.Add("nested table");
+                    Tables[_table] = Tables[_table] with { UnsupportedLayout = true };
                     position = SkipContainer(html, position, "table");
                 }
                 else if (!closing && OmittedContainers.Contains(name))
@@ -217,8 +220,10 @@ internal static partial class SuppliedHtmlDocumentReader
                 else
                 {
                     FlushText();
+                    if (_tableCount == MaximumBlocks)
+                        throw new InvalidDataException("A supplied HTML document exceeds the limit of 10,000 tables.");
                     _table = ++_tableCount;
-                    _conceptual = Attribute(attributes, "data-cis-model") == "conceptual";
+                    Tables.Add(_table, new(Attribute(attributes, "data-cis-model") == "conceptual", false));
                 }
             }
             else if (_table > 0)
@@ -236,9 +241,12 @@ internal static partial class SuppliedHtmlDocumentReader
                     _inRow |= !closing;
                     if (!closing && _cells.Count == 0) _header = name == "th";
                     _header &= name == "th";
-                    if (!closing && (attributes.Contains("rowspan", StringComparison.OrdinalIgnoreCase)
-                        || attributes.Contains("colspan", StringComparison.OrdinalIgnoreCase)))
+                    if (!closing && (AttributeValue(attributes, "rowspan") is not (null or "1")
+                        || AttributeValue(attributes, "colspan") is not (null or "1")))
+                    {
                         Omitted.Add("table spanning layout");
+                        Tables[_table] = Tables[_table] with { UnsupportedLayout = true };
+                    }
                 }
                 else if (name is "br" || ParagraphTags.Contains(name)) _text.Append(' ');
             }
@@ -258,7 +266,7 @@ internal static partial class SuppliedHtmlDocumentReader
         {
             var text = TakeText();
             if (text.Length > 0)
-                Add(new SuppliedHtmlBlock(text, _elementId, _heading, 0, [], false, false));
+                Add(new SuppliedHtmlBlock(text, _elementId, _heading, 0, [], false));
             _elementId = null;
             _heading = 0;
         }
@@ -279,7 +287,10 @@ internal static partial class SuppliedHtmlDocumentReader
         {
             FlushCell();
             if (_inRow && _cells.Count > 0 && _cells.Any(cell => cell.Length > 0))
-                Add(new SuppliedHtmlBlock(string.Join(" | ", _cells), _elementId, 0, _table, _cells.ToArray(), _header, _conceptual));
+            {
+                Add(new SuppliedHtmlBlock(string.Join(" | ", _cells), _elementId, 0, _table, _cells.ToArray(), _header));
+                if (!Tables[_table].HasRows) Tables[_table] = Tables[_table] with { HasRows = true };
+            }
             _cells.Clear();
             _elementId = null;
             _inRow = _header = false;
@@ -301,10 +312,15 @@ internal static partial class SuppliedHtmlDocumentReader
 
         private static string? Attribute(string attributes, string requested)
         {
-            var match = RecognizedAttribute().Matches(attributes).FirstOrDefault(item =>
-                item.Groups["key"].Value.Equals(requested, StringComparison.OrdinalIgnoreCase));
-            var value = match is null ? null : Clean(match.Groups["value"].Value);
+            var value = AttributeValue(attributes, requested);
             return value is { Length: > 0 and <= 256 } ? value : null;
+        }
+
+        private static string? AttributeValue(string attributes, string requested)
+        {
+            var match = AttributeToken().Matches(attributes).FirstOrDefault(item =>
+                item.Groups["key"].Value.Equals(requested, StringComparison.OrdinalIgnoreCase));
+            return match is null ? null : Clean(match.Groups["value"].Value);
         }
     }
 }

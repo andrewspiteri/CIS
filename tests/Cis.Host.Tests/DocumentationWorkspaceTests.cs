@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Cis.Abstractions;
 using Cis.Host;
 using Cis.Modules.Docs;
 using Cis.Modules.References;
 using Cis.Modules.Repository;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cis.Host.Tests;
 
@@ -51,12 +53,14 @@ public sealed partial class CisHostBuilderTests
                 """);
             WriteSchema(owned, "owned_item");
             WriteSchema(dependency, "external_item");
+            Write(owned, "package.json", """{"name":"owned-sample","dependencies":{"retired-dependency":"1.0.0"}}""");
 
             var probe = new CaptureProbeModule();
             using var application = new CisHostBuilder()
                 .AddModule(new RepositoryModule())
                 .AddModule(new ReferencesModule())
                 .AddModule(new DocsModule())
+                .AddModule(new ProjectionScopeFixture())
                 .AddModule(probe)
                 .Build();
             var dispatch = probe.Dispatcher!;
@@ -90,6 +94,34 @@ public sealed partial class CisHostBuilderTests
                 obligation => obligation.GetProperty("id").GetString() == "workspace-observed-erd");
             Assert.Contains(erd.GetProperty("sources").EnumerateArray(), source => source.GetString() == "owned:sql/install.sql");
             Assert.Equal("effective-working-tree", report.RootElement.GetProperty("verificationStage").GetString());
+
+            const string packageProjection = "docs/references/workspace-observed-package-catalogue.md";
+            var packagePath = Path.Combine(authority, packageProjection);
+            Assert.Contains("retired-dependency", File.ReadAllText(packagePath), StringComparison.Ordinal);
+            Git(authority, "init");
+            Git(owned, "init");
+            Git(authority, "add", ".cis/repository.yml", ".cis/workspace.yml", "docs");
+            Git(owned, "add", ".cis/repository.yml", ".cis/schema-targets.json", "docs", "sql", "package.json");
+            Git(authority, "-c", "user.name=CIS Tests", "-c", "user.email=tests@cis.local", "commit", "-m", "baseline");
+            Git(owned, "-c", "user.name=CIS Tests", "-c", "user.email=tests@cis.local", "commit", "-m", "baseline");
+            Write(owned, "package.json", """{"name":"owned-sample","dependencies":{}}""");
+
+            var retired = Run("--change", "CIS-0001", "--check");
+            Assert.Equal(5, retired.ExitCode);
+            using var retiredReport = JsonDocument.Parse(retired.StandardOutput);
+            Assert.Contains(retiredReport.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic =>
+                diagnostic.GetProperty("blocking").GetBoolean()
+                && diagnostic.GetProperty("artifact").GetString() == packageProjection);
+            var packagePreview = Run("--change", "CIS-0001", "--dry-run");
+            Assert.Equal(0, packagePreview.ExitCode);
+            using var packagePlan = JsonDocument.Parse(packagePreview.StandardOutput);
+            var retiredApply = Run("--change", "CIS-0001", "--yes", "--plan-hash",
+                packagePlan.RootElement.GetProperty("planHash").GetString()!);
+            using var appliedReport = JsonDocument.Parse(retiredApply.StandardOutput);
+            Assert.Contains(appliedReport.RootElement.GetProperty("appliedFiles").EnumerateArray(),
+                file => file.GetProperty("path").GetString() == packageProjection);
+            Assert.DoesNotContain("retired-dependency", File.ReadAllText(packagePath), StringComparison.Ordinal);
+            Assert.Equal(current, File.ReadAllText(projection));
 
             File.Delete(Path.Combine(owned, ".cis/repository.yml"));
             var unavailable = Run("--check");
@@ -136,5 +168,28 @@ public sealed partial class CisHostBuilderTests
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, content);
         }
+
+        static void Git(string repository, params string[] args)
+        {
+            var command = new ProcessStartInfo("git") { WorkingDirectory = repository };
+            foreach (var argument in args) command.ArgumentList.Add(argument);
+            var result = CisProcessSafety.Run(command, TimeSpan.FromSeconds(15), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.ExitCode == 0 && !result.TimedOut && !result.OutputTruncated, result.StandardError);
+        }
+    }
+
+    private sealed class ProjectionScopeFixture : ICisModule, ICisDocumentationChangeScopeReader
+    {
+        public string Name => "documentation-projection-fixture";
+        public string Description => "Documentation projection fixture.";
+
+        public void RegisterServices(IServiceCollection services)
+            => services.AddSingleton<ICisDocumentationChangeScopeReader>(this);
+
+        public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services) { }
+
+        public CisDocumentationChangeScope Read(string authorityRepository, string changeId) =>
+            new(true, "HEAD", new Dictionary<string, string>(StringComparer.Ordinal) { ["owned"] = "HEAD" },
+                [], "docs/changes/CIS-0001", null);
     }
 }

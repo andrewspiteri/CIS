@@ -40,7 +40,13 @@ internal sealed partial class PostgreSqlSchemaParser(
                 {
                     if (!ordered) throw new InvalidDataException("A SQL alteration requires an explicitly ordered schema target.");
                     reader.Require("table");
-                    AlterTable(reader, source);
+                    if (allowBlock)
+                    {
+                        var staged = model.Copy();
+                        new PostgreSqlSchemaParser(staged, defaultSchema, schemaIdentifiers, ordered).AlterTable(reader, source);
+                        model.Commit(staged);
+                    }
+                    else AlterTable(reader, source);
                 }
                 else if (reader.Try("drop"))
                 {
@@ -83,24 +89,43 @@ internal sealed partial class PostgreSqlSchemaParser(
             var statement = statements[index];
             if (statement[0].Is("if"))
             {
-                if (index + 1 == statements.Length || !IsGuard(statement, statements[index + 1]))
+                if (index + 1 == statements.Length || !IsGuard(statement, statements[index + 1], out var then))
                     throw new InvalidDataException("A conditional SQL installation step requires a selected declarative target or schema export.");
+                if (!IsUnreachableGuard(statement.Take(then).Skip(1).ToArray()))
+                    throw new InvalidDataException("A potentially aborting SQL installation guard cannot be resolved in the selected target.");
                 index++;
                 continue;
             }
             declarative.AddRange(statement);
             declarative.Add(new PostgreSqlToken(";", PostgreSqlTokenKind.Symbol, statement[0].Line));
         }
-        ApplyStatements(declarative, path, findings, allowBlock: false);
+        var staged = model.Copy();
+        var findingsBefore = findings.Count;
+        new PostgreSqlSchemaParser(staged, defaultSchema, schemaIdentifiers, ordered)
+            .ApplyStatements(declarative, path, findings, allowBlock: false);
+        if (findings.Count == findingsBefore) model.Commit(staged);
     }
 
-    private static bool IsGuard(IReadOnlyList<PostgreSqlToken> statement, IReadOnlyList<PostgreSqlToken> trailing)
+    private static bool IsGuard(IReadOnlyList<PostgreSqlToken> statement, IReadOnlyList<PostgreSqlToken> trailing, out int then)
     {
+        then = -1;
         if (trailing.Count != 2 || !trailing[0].Is("end") || !trailing[1].Is("if")) return false;
-        var then = Array.FindIndex(statement.ToArray(), token => token.Is("then"));
+        then = Array.FindIndex(statement.ToArray(), token => token.Is("then"));
         return then > 1 && statement.Count == then + 4
             && statement[then + 1].Is("raise") && statement[then + 2].Is("exception")
             && statement[then + 3].Kind == PostgreSqlTokenKind.Literal;
+    }
+
+    private static bool IsUnreachableGuard(IReadOnlyList<PostgreSqlToken> condition)
+    {
+        var first = 0;
+        var last = condition.Count - 1;
+        while (first < last && condition[first].Is("(") && condition[last].Is(")"))
+        {
+            first++;
+            last--;
+        }
+        return first == last && (condition[first].Is("false") || condition[first].Is("null"));
     }
 
     private void Create(PostgreSqlReader reader, PostgreSqlLocation source)
@@ -156,15 +181,18 @@ internal sealed partial class PostgreSqlSchemaParser(
         var table = model.Table(TableName(reader));
         var method = reader.Try("using") ? reader.Identifier() : "btree";
         var columns = reader.Group();
-        var parts = PostgreSqlTokens.Split(columns, ",").ToArray();
-        var isSimple = parts.All(part => part.Count == 1 && part[0].IsIdentifier);
         var included = reader.Try("include") ? reader.Group() : [];
         var partial = reader.Try("where");
         var predicate = partial ? reader.TakeExpression() : [];
         reader.RequireEnd();
-        if (guarded && table.Constraints.TryGetValue(name, out var existing) && existing.Kind == "index") return;
+        if (model.HasRelationName(table.Name.Schema, name))
+        {
+            if (guarded) return;
+            throw new InvalidDataException("A SQL index name conflicts with a relation in the target schema.");
+        }
+
         var constraint = new PostgreSqlConstraint("index", name,
-            isSimple ? parts.Select(part => new PostgreSqlReader(part).Identifier()).ToArray() : [], source)
+            IndexColumns(columns), source)
         {
             Definition = $"using {method} ({PostgreSqlTokens.Format(columns)})"
                 + (included.Count > 0 ? $" include ({PostgreSqlTokens.Format(included)})" : string.Empty)
@@ -175,10 +203,27 @@ internal sealed partial class PostgreSqlSchemaParser(
         table.AddConstraint(constraint);
     }
 
+    private static IReadOnlyList<string> IndexColumns(IReadOnlyList<PostgreSqlToken> tokens)
+    {
+        var columns = new List<string>();
+        foreach (var part in PostgreSqlTokens.Split(tokens, ","))
+        {
+            var column = new PostgreSqlReader(part);
+            if (!column.Current.IsIdentifier)
+                throw new InvalidDataException("A SQL index key uses an expression or modifier outside the supported grammar.");
+            columns.Add(column.Identifier());
+            if (!column.Try("asc")) column.Try("desc");
+            if (column.Try("nulls") && !column.Try("first")) column.Require("last");
+            if (!column.End)
+                throw new InvalidDataException("A SQL index key uses an expression or modifier outside the supported grammar.");
+        }
+        if (columns.Count == 0) throw new InvalidDataException("A SQL index does not declare any key columns.");
+        return columns;
+    }
+
     private void AddColumn(PostgreSqlTable table, PostgreSqlReader reader, PostgreSqlLocation source, bool guarded)
     {
         var name = reader.Identifier();
-        if (guarded && table.Columns.ContainsKey(name)) return;
         if (ColumnClauses.Any(reader.Has))
             throw new InvalidDataException("A column does not declare a supported type.");
         var type = ColumnType(reader.TakeExpression(ColumnClauses));
@@ -230,7 +275,10 @@ internal sealed partial class PostgreSqlSchemaParser(
             else
                 throw new InvalidDataException("A column contains an unsupported PostgreSQL clause.");
         }
+        if (guarded && table.Columns.ContainsKey(name)) return;
         if (!table.Columns.TryAdd(name, column)) throw new InvalidDataException("A table has conflicting column declarations.");
+        // A table-level PRIMARY KEY may have been declared before this column.
+        if (table.HasPrimaryKeyColumn(name)) column.NotNull = true;
         foreach (var constraint in constraints) table.AddConstraint(constraint);
     }
 
@@ -347,7 +395,7 @@ internal sealed partial class PostgreSqlSchemaParser(
 
     private string SchemaName(string name)
     {
-        if (schemaIdentifiers.TryGetValue(name, out var resolved)) return resolved;
+        if (schemaIdentifiers.TryGetValue(name.ToLowerInvariant(), out var resolved)) return resolved;
         if (name.StartsWith("__", StringComparison.Ordinal) && name.EndsWith("__", StringComparison.Ordinal))
             throw new InvalidDataException("A schema identifier placeholder has no selected target binding.");
         return name;

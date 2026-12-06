@@ -12,11 +12,11 @@ cis:
 
 Governed by `change-impact-studio:spec:package-catalogue`. CIS seeded rows from deterministic repository evidence, including the native example harness dependencies. Review them before changing this document to Active. Additions on 9 October 2026 retain Draft status: discovered project/package identities do not approve ownership boundaries or dependency policy.
 
-<!-- cis:documentation-maintenance:v1 sha256=9122db6967421e12492b0170091937ebf7aec9f5dab0f7cab03e144eebc17f73 -->
+<!-- cis:documentation-maintenance:v1 sha256=fd549561a044b9b8a979e475658d944366977a9c4cf81854a0ebf0898aada9eb -->
 
 ## Observed implementation
 
-Repository `change-impact-studio`. Semantic basis `dd9cf3298743e133e66cd4fcd88a3eee160567019488d7848ab2ada6fc3551fc`.
+Repository `change-impact-studio`. Semantic basis `2381f75975feef1bf6382461ae0ff11739d4e99b096acb0c55cd93b42263e0ee`.
 
 | Package | Component | Version declaration | Dependency class | Status | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -154,33 +154,33 @@ Repository `change-impact-studio`. Semantic basis `dd9cf3298743e133e66cd4fcd88a3
 | xunit.runner.visualstudio | example-migration-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj |
 | xunit.runner.visualstudio | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |
 | xunit.runner.visualstudio | example-web-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/web/Example.WebTests.csproj |
-| xunit.v3 | cis-abstractions-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj |
-| xunit.v3 | cis-host-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
-| xunit.v3 | cis-modules-agent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj |
-| xunit.v3 | cis-modules-api-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj |
-| xunit.v3 | cis-modules-artifacts-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Artifacts.Tests/Cis.Modules.Artifacts.Tests.csproj |
-| xunit.v3 | cis-modules-brd-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Brd.Tests/Cis.Modules.Brd.Tests.csproj |
-| xunit.v3 | cis-modules-ci-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Ci.Tests/Cis.Modules.Ci.Tests.csproj |
-| xunit.v3 | cis-modules-context-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Context.Tests/Cis.Modules.Context.Tests.csproj |
-| xunit.v3 | cis-modules-definition-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj |
-| xunit.v3 | cis-modules-delivery-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Delivery.Tests/Cis.Modules.Delivery.Tests.csproj |
-| xunit.v3 | cis-modules-docs-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Docs.Tests/Cis.Modules.Docs.Tests.csproj |
-| xunit.v3 | cis-modules-feedback-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Feedback.Tests/Cis.Modules.Feedback.Tests.csproj |
-| xunit.v3 | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
-| xunit.v3 | cis-modules-graph-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Graph.Tests/Cis.Modules.Graph.Tests.csproj |
-| xunit.v3 | cis-modules-index-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Index.Tests/Cis.Modules.Index.Tests.csproj |
-| xunit.v3 | cis-modules-mcp-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Mcp.Tests/Cis.Modules.Mcp.Tests.csproj |
-| xunit.v3 | cis-modules-references-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.References.Tests/Cis.Modules.References.Tests.csproj |
-| xunit.v3 | cis-modules-repository-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Repository.Tests/Cis.Modules.Repository.Tests.csproj |
-| xunit.v3 | cis-modules-security-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Security.Tests/Cis.Modules.Security.Tests.csproj |
-| xunit.v3 | cis-modules-skills-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Skills.Tests/Cis.Modules.Skills.Tests.csproj |
-| xunit.v3 | cis-modules-solution-design-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj |
-| xunit.v3 | cis-modules-standards-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Standards.Tests/Cis.Modules.Standards.Tests.csproj |
-| xunit.v3 | cis-modules-technical-intent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj |
-| xunit.v3 | cis-modules-testing-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj |
-| xunit.v3 | cis-modules-tracker-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj |
-| xunit.v3 | cis-modules-ui-direction-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj |
-| xunit.v3 | cis-mstest-adapter-compat-tests | See dependency manifest | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj |
+| xunit.v3.mtp-off | cis-abstractions-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj |
+| xunit.v3.mtp-off | cis-host-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Host.Tests/Cis.Host.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-agent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Agent.Tests/Cis.Modules.Agent.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-api-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Api.Tests/Cis.Modules.Api.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-artifacts-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Artifacts.Tests/Cis.Modules.Artifacts.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-brd-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Brd.Tests/Cis.Modules.Brd.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-ci-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Ci.Tests/Cis.Modules.Ci.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-context-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Context.Tests/Cis.Modules.Context.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-definition-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Definition.Tests/Cis.Modules.Definition.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-delivery-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Delivery.Tests/Cis.Modules.Delivery.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-docs-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Docs.Tests/Cis.Modules.Docs.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-feedback-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Feedback.Tests/Cis.Modules.Feedback.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-frontend-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Frontend.Tests/Cis.Modules.Frontend.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-graph-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Graph.Tests/Cis.Modules.Graph.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-index-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Index.Tests/Cis.Modules.Index.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-mcp-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Mcp.Tests/Cis.Modules.Mcp.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-references-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.References.Tests/Cis.Modules.References.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-repository-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Repository.Tests/Cis.Modules.Repository.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-security-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Security.Tests/Cis.Modules.Security.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-skills-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Skills.Tests/Cis.Modules.Skills.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-solution-design-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.SolutionDesign.Tests/Cis.Modules.SolutionDesign.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-standards-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Standards.Tests/Cis.Modules.Standards.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-technical-intent-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.TechnicalIntent.Tests/Cis.Modules.TechnicalIntent.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-testing-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Testing.Tests/Cis.Modules.Testing.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-tracker-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.Tracker.Tests/Cis.Modules.Tracker.Tests.csproj |
+| xunit.v3.mtp-off | cis-modules-ui-direction-tests | See dependency manifest | PackageReference | Draft | tests/Cis.Modules.UiDirection.Tests/Cis.Modules.UiDirection.Tests.csproj |
+| xunit.v3.mtp-off | cis-mstest-adapter-compat-tests | See dependency manifest | PackageReference | Draft | tests/Cis.MSTestAdapterCompat.Tests/Cis.MSTestAdapterCompat.Tests.csproj |
 | xunit.v3 | example-business-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/business/Example.BusinessTests.csproj |
 | xunit.v3 | example-migration-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/migration/Example.MigrationTests.csproj |
 | xunit.v3 | example-unit-tests | See dependency manifest | PackageReference | Draft | examples/dotnet-engineering/tests/unit/Example.UnitTests.csproj |

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Cis.Abstractions;
 using Cis.Modules.Repository;
@@ -84,6 +86,157 @@ public sealed class SuppliedHtmlDocumentReaderTests
         Assert.Contains(imported.Diagnostics, finding => finding.Contains("required text field 'id'", StringComparison.Ordinal));
         Assert.Equal(catalog, repository.Read("docs/catalog.yml"));
         Assert.False(File.Exists(System.IO.Path.Combine(repository.Path, "docs/references/source-evidence.md")));
+    }
+
+    [Fact]
+    public void EmptyConceptualTableMakesCoveragePartialWithoutProjectingOrdinaryEmptyTables()
+    {
+        using var repository = new SourceRepository();
+        repository.Write("inputs/design.json", HtmlWrapper("""
+            <p>Design narrative.</p>
+            <table></table>
+            <table data-cis-model=conceptual></table>
+            """));
+
+        var source = Assert.Single(repository.Service.Import(repository.Path, "inputs/design.json", "Reference",
+            "fixture-author", "Evaluate conceptual evidence.").Sources);
+        var assessment = repository.Service.AssessConceptualModel(repository.Path);
+        Assert.Equal("partial", assessment.Family?.Coverage);
+        Assert.Empty(assessment.Family!.Facts);
+        Assert.Contains(assessment.Findings, finding => finding.Code == "CIS-DOC-MAINT-003"
+            && finding.Message.Contains("no readable rows", StringComparison.Ordinal));
+        Assert.Equal(3, ReadSourceMap(repository, source).Length);
+    }
+
+    [Fact]
+    public void AttributeTextCannotDeclareConceptualEvidenceOrInventAnElementId()
+    {
+        using var repository = new SourceRepository();
+        repository.Write("inputs/design.json", HtmlWrapper("""
+            <p title="Example id='fake-heading'">Design narrative.</p>
+            <table title="Example data-cis-model='conceptual'">
+            <tr><th>Entity</th><th>Relationship</th><th>Target</th></tr>
+            <tr title="Example id='fake-row'"><td>Order</td><td>can arrange</td><td>Delivery</td></tr>
+            <tr title='Example id="fake-row2"' ID=real-row><td>Order</td><td>has</td><td>Line</td></tr>
+            </table>
+            """));
+
+        var source = Assert.Single(repository.Service.Import(repository.Path, "inputs/design.json", "Reference",
+            "fixture-author", "Check attributes.").Sources);
+        Assert.Null(repository.Service.AssessConceptualModel(repository.Path).Family);
+        var anchors = ReadSourceMap(repository, source);
+        Assert.DoesNotContain(anchors, anchor => anchor.ParagraphId?.StartsWith("fake-", StringComparison.Ordinal) == true);
+        Assert.Contains(anchors, anchor => anchor.ParagraphId == "real-row");
+    }
+
+    [Fact]
+    public void UnsupportedConceptualTableLayoutDoesNotProduceClaimsFromShiftedCells()
+    {
+        using var repository = new SourceRepository();
+        repository.Write("inputs/design.json", HtmlWrapper("""
+            <table data-cis-model="conceptual">
+            <tr><th>Entity</th><th>Relationship</th><th>Target</th><th>Cardinality</th></tr>
+            <tr><td ROWSPAN=2>Order</td><td>contains</td><td>Item</td><td>1..n</td></tr>
+            <tr><td>can arrange</td><td>Delivery</td><td>0..1</td></tr>
+            </table>
+            <table data-cis-model='conceptual'>
+            <tr><th>Entity</th><th>Relationship</th><th>Target</th></tr>
+            <tr id='supported'><td title="Example colspan='2'">Order</td><td>has</td><td>Invoice</td></tr>
+            </table>
+            """));
+        Assert.Equal(0, repository.Service.Import(repository.Path, "inputs/design.json", "Adopted",
+            "fixture-author", "Review model.").ExitCode);
+
+        var assessment = repository.Service.AssessConceptualModel(repository.Path);
+        Assert.Equal("partial", assessment.Family?.Coverage);
+        var fact = Assert.Single(assessment.Family!.Facts);
+        Assert.Equal("supported", fact.Properties!["elementId"]);
+        Assert.Contains(assessment.Findings, finding => finding.Code == "CIS-DOC-MAINT-003"
+            && finding.Message.Contains("unsupported layout", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RegistrationPublishesTheValidatedWrapperSnapshotWhenTheSourceChanges()
+    {
+        const string relative = "inputs/design.json";
+        const string replacement = "{\"id\":\"unvalidated-but-unreadable\"}";
+        var original = HtmlWrapper("<p>Validated content.</p>");
+        var replaced = false;
+        using var repository = new SourceRepository();
+        var service = new SourceEvidenceProjectionService(new CisRepositoryContextResolver(), new DocumentationCatalogMerger(),
+            clock: () =>
+            {
+                if (!replaced) repository.Write(relative, replacement);
+                replaced = true;
+                return DateTimeOffset.UtcNow;
+            });
+        repository.Write(relative, original);
+
+        var imported = service.Import(repository.Path, relative, "Adopted", "fixture-author", "Check validated source.");
+
+        Assert.Equal("changed", imported.Status);
+        Assert.True(imported.Applied);
+        var source = Assert.Single(imported.Sources);
+        Assert.Equal(Digest(original), source.RegisteredDigest);
+        Assert.Equal(Digest(replacement), source.DetectedDigest);
+        var registry = repository.Read("docs/references/source-evidence.md");
+        Assert.Contains(Digest(original), registry, StringComparison.Ordinal);
+        Assert.DoesNotContain(Digest(replacement), registry, StringComparison.Ordinal);
+        var projectionPath = source.ProjectionPath!;
+        using var manifest = JsonDocument.Parse(repository.Read(projectionPath + "/manifest.json"));
+        Assert.Equal(Digest(original), manifest.RootElement.GetProperty("detectedDigest").GetString());
+        Assert.Contains("Validated content", repository.Read(projectionPath + "/content.md"), StringComparison.Ordinal);
+        Assert.Equal("invalid", service.Build(repository.Path, source.Id).Status);
+        Assert.Equal(registry, repository.Read("docs/references/source-evidence.md"));
+    }
+
+    [Fact]
+    public void ProjectionWriteFailureLeavesTheCatalogAndRegistryUntouched()
+    {
+        using var repository = new SourceRepository();
+        const string relative = "inputs/design.json";
+        var sourceId = "BRD-SRC-" + Digest("html-fixture\u001f" + relative)["sha256:".Length..][..12];
+        var catalog = repository.Read("docs/catalog.yml");
+        repository.Write(relative, HtmlWrapper("<p>Design narrative.</p>"));
+        repository.Write($".cis/local/references/{sourceId}", "A file obstructs the projection directory.");
+
+        var imported = repository.Service.Import(repository.Path, relative, "Adopted", "fixture-author", "Review model.");
+
+        Assert.NotEqual(0, imported.ExitCode);
+        Assert.False(imported.Applied);
+        Assert.Equal(catalog, repository.Read("docs/catalog.yml"));
+        Assert.False(File.Exists(System.IO.Path.Combine(repository.Path, "docs/references/source-evidence.md")));
+    }
+
+    [Fact]
+    public void ExplicitRowAnchorsSurviveAnEarlierParagraphAndDuplicateIdsAreReported()
+    {
+        using var repository = new SourceRepository();
+        const string relative = "inputs/design.json";
+        const string table = """
+            <table>
+            <tr id=header><th>Entity</th><th>Relationship</th><th>Target</th></tr>
+            <tr id=stable-row><td>Order</td><td>has</td><td>Invoice</td></tr>
+            <tr id=stable-row><td>Order</td><td>has</td><td>Receipt</td></tr>
+            <tr id=stable_row><td>Order</td><td>has</td><td>Line</td></tr>
+            </table>
+            """;
+        repository.Write(relative, HtmlWrapper(table));
+        var imported = repository.Service.Import(repository.Path, relative, "Reference", "fixture-author", "Cite a row.");
+        var registered = Assert.Single(imported.Sources);
+        var original = ReadSourceMap(repository, registered).Where(anchor => anchor.ParagraphId is not null).ToArray();
+        var cited = Assert.Single(original, anchor => anchor.Text.EndsWith("Invoice", StringComparison.Ordinal));
+        Assert.Contains(imported.Diagnostics, finding => finding.Contains("Duplicate explicit row ID", StringComparison.Ordinal));
+        Assert.Equal(original.Length, original.Select(anchor => anchor.Anchor).Distinct(StringComparer.Ordinal).Count());
+        repository.Write("docs/specs/business-requirements.md", $"# BRD\n\n- {registered.Id}#{cited.Anchor}\n");
+
+        repository.Write(relative, HtmlWrapper("<p>Inserted introduction.</p>" + table));
+        var rebuilt = Assert.Single(repository.Service.Build(repository.Path, registered.Id).Sources);
+
+        Assert.False(rebuilt.MaterialToBrd);
+        Assert.Equal(original.Where(item => item.Part == cited.Part && item.ParagraphId != "model").Select(item => item.Anchor),
+            ReadSourceMap(repository, rebuilt).Where(item => item.Part == cited.Part && item.ParagraphId is not null && item.ParagraphId != "model")
+                .Select(item => item.Anchor));
     }
 
     [Fact]
@@ -178,6 +331,15 @@ public sealed class SuppliedHtmlDocumentReaderTests
             </table>
             """,
     });
+
+    private static string HtmlWrapper(string html) => JsonSerializer.Serialize(new { id = "model", title = "Design model", html });
+
+    private static string Digest(string text)
+        => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    private static SourceEvidenceAnchor[] ReadSourceMap(SourceRepository repository, SourceEvidenceState source)
+        => JsonSerializer.Deserialize<SourceEvidenceAnchor[]>(repository.Read(source.ProjectionPath! + "/source-map.json"),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
     private sealed class SourceRepository : IDisposable
     {

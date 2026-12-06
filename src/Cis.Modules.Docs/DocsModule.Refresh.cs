@@ -103,6 +103,8 @@ public sealed partial class DocsModule
                 ? $"diagnostic={diagnostic.Code};blocking={diagnostic.Blocking};repository={diagnostic.RepositoryId};artifact={diagnostic.Artifact};message={diagnostic.Message};action={diagnostic.Remediation}"
                 : $"{diagnostic.Code} {(diagnostic.Blocking ? "Required" : "Advisory")} {diagnostic.Artifact}. {diagnostic.Message} {diagnostic.Remediation}");
         if (report.Diagnostics.Count > diagnosticDisplayLimit)
-            Console.WriteLine($"Showing {diagnosticDisplayLimit} of {report.Diagnostics.Count} diagnostics. Use --format json for the complete report.");
+            Console.WriteLine(format == "agent"
+                ? $"diagnosticsDisplayed={diagnosticDisplayLimit};diagnosticsTotal={report.Diagnostics.Count};completeFormat=json"
+                : $"Showing {diagnosticDisplayLimit} of {report.Diagnostics.Count} diagnostics. Use --format json for the complete report.");
     }
 }

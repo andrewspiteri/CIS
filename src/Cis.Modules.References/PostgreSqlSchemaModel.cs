@@ -24,6 +24,8 @@ internal sealed class PostgreSqlColumn(string name, string type, PostgreSqlLocat
     public string? Generated { get; set; }
     public string? Collation { get; set; }
     public PostgreSqlLocation Source { get; set; } = source;
+
+    public PostgreSqlColumn Copy() => (PostgreSqlColumn)MemberwiseClone();
 }
 
 internal sealed class PostgreSqlConstraint(string kind, string? name, IReadOnlyList<string> columns, PostgreSqlLocation source)
@@ -41,6 +43,9 @@ internal sealed class PostgreSqlConstraint(string kind, string? name, IReadOnlyL
     public bool UniqueIndex { get; set; }
     public bool PartialIndex { get; set; }
     public bool NotValid { get; set; }
+
+    // Column lists are replaced rather than mutated when a declaration changes.
+    public PostgreSqlConstraint Copy() => (PostgreSqlConstraint)MemberwiseClone();
 }
 
 internal sealed class PostgreSqlTable(PostgreSqlTableName name, PostgreSqlLocation source)
@@ -51,8 +56,10 @@ internal sealed class PostgreSqlTable(PostgreSqlTableName name, PostgreSqlLocati
     public Dictionary<string, PostgreSqlColumn> Columns { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, PostgreSqlConstraint> Constraints { get; } = new(StringComparer.Ordinal);
 
-    public bool NotNull(string column) => Columns.TryGetValue(column, out var value) && (value.NotNull
-        || Constraints.Values.Any(item => item.Kind == "primary-key" && item.Columns.Contains(column)));
+    public bool NotNull(string column) => Columns.TryGetValue(column, out var value) && value.NotNull;
+
+    public bool HasPrimaryKeyColumn(string column)
+        => Constraints.Values.Any(item => item.Kind == "primary-key" && item.Columns.Contains(column));
 
     public void AddConstraint(PostgreSqlConstraint value)
     {
@@ -75,10 +82,23 @@ internal sealed class PostgreSqlTable(PostgreSqlTableName name, PostgreSqlLocati
         }
         if (!Constraints.TryAdd(name, value))
             throw new InvalidDataException("A PostgreSQL table has conflicting constraint or index names.");
+        if (value.Kind == "primary-key")
+        {
+            foreach (var column in value.Columns)
+                if (Columns.TryGetValue(column, out var field)) field.NotNull = true;
+        }
     }
 
     public PostgreSqlColumn Column(string name) => Columns.TryGetValue(name, out var column) ? column
         : throw new InvalidDataException("An alteration refers to a column absent from the selected target.");
+
+    public PostgreSqlTable Copy()
+    {
+        var copy = new PostgreSqlTable(Name, Source) { RenamedFrom = RenamedFrom };
+        foreach (var (name, column) in Columns) copy.Columns.Add(name, column.Copy());
+        foreach (var (name, constraint) in Constraints) copy.Constraints.Add(name, constraint.Copy());
+        return copy;
+    }
 
     private static string ImplicitName(string table, string? columns, string suffix)
     {
@@ -122,10 +142,19 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CredentialValue();
 
-    public Dictionary<PostgreSqlTableName, PostgreSqlTable> Tables { get; } = [];
+    public Dictionary<PostgreSqlTableName, PostgreSqlTable> Tables { get; private set; } = [];
 
     public PostgreSqlTable Table(PostgreSqlTableName name) => Tables.TryGetValue(name, out var table) ? table
         : throw new InvalidDataException("A SQL declaration refers to a table absent from the selected target.");
+
+    public bool HasRelationName(string schema, string name)
+        => Tables.ContainsKey(new(schema, name)) || Tables.Values.Any(table => table.Name.Schema == schema
+            && table.Constraints.TryGetValue(name, out var constraint) && constraint.Kind is "index" or "primary-key" or "unique");
+
+    public PostgreSqlSchemaModel Copy()
+        => new(repositoryId, target) { Tables = Tables.ToDictionary(item => item.Key, item => item.Value.Copy()) };
+
+    public void Commit(PostgreSqlSchemaModel model) => Tables = model.Tables;
 
     public IEnumerable<(PostgreSqlTable Table, PostgreSqlConstraint ForeignKey)> References(PostgreSqlTableName name)
         => Tables.Values.SelectMany(table => table.Constraints.Values
@@ -197,7 +226,7 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                 var properties = Properties(table.Name, item.Kind);
                 properties["name"] = name;
                 properties["columns"] = string.Join(", ", item.Columns.Select(PostgreSqlTokens.Quote));
-                var sensitive = ContainsCredential(item.Definition) || item.Definition?.Contains('\'') == true
+                var sensitive = ContainsCredential(item.Definition) || HasStringLiteral(item.Definition)
                     && (item.Columns.Any(IsSensitiveColumn) || table.Columns.Keys.Any(column =>
                         IsSensitiveColumn(column) && DefinitionUses(item.Definition, column)));
                 if (sensitive) properties["sensitive"] = "yes";
@@ -218,7 +247,7 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                     properties["onUpdate"] = item.OnUpdate;
                     properties["match"] = item.Match;
                     var required = item.Match == "full" ? item.Columns.Any(table.NotNull) : item.Columns.All(table.NotNull);
-                    properties["minimum"] = required ? "1" : "0";
+                    properties["minimum"] = required && !item.NotValid ? "1" : "0";
                     properties["maximum"] = "1";
                     properties["inverseMinimum"] = "0";
                     var unique = table.Constraints.Values.Any(key => IsUnique(key) && key.Columns.Count > 0
@@ -238,11 +267,15 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
     internal static bool DefinitionUses(string? definition, string column)
         => definition is not null && PostgreSqlTokens.Read(definition, 1)
             .Any(token => token.IsIdentifier && (token.Kind == PostgreSqlTokenKind.Word
-                ? token.Text.ToLowerInvariant() : token.Text) == column);
+                ? PostgreSqlTokens.FoldIdentifier(token.Text) : token.Text) == column);
 
     private static bool IsSensitiveColumn(string name) => CredentialColumn().IsMatch(WordBoundary().Replace(name, "$1_$2"));
 
     private static bool ContainsCredential(string? value) => value is not null && CredentialValue().IsMatch(value);
+
+    private static bool HasStringLiteral(string? expression)
+        => expression is not null && PostgreSqlTokens.Read(expression, 1)
+            .Any(token => token.Kind is PostgreSqlTokenKind.Literal or PostgreSqlTokenKind.DollarString);
 
     private static string? PublicExpression(string? value, bool sensitive)
         => value is not null && sensitive ? "[redacted]" : value;

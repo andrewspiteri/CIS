@@ -44,7 +44,8 @@ public sealed class CisProcessSafetyTests
     private static async Task<JsonDocument> RunFixture(string mode)
     {
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-        var fixture = Path.Combine(AppContext.BaseDirectory, "process-safety-fixture", "Cis.ProcessSafety.NativeFixture.dll");
+        // The fixture uses the same helper DLL as the test host, including coverage instrumentation.
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Cis.ProcessSafety.NativeFixture.dll");
         var start = new ProcessStartInfo(dotnet)
         {
             RedirectStandardOutput = true,

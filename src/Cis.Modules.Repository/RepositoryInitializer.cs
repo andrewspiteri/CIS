@@ -910,6 +910,14 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
         }
 
         var currentContent = File.ReadAllText(absolutePath);
+        if (artifact.Definition.StartsWith("reference.", StringComparison.Ordinal) && IsMaintenanceManagedReference(currentContent))
+        {
+            // Refresh owns the generated region. Recording its hash as a starter would let init replace it later.
+            retained.Add(artifact.RelativePath);
+            if (previousArtifacts.TryGetValue(artifact.RelativePath, out var starter))
+                nextArtifacts[artifact.RelativePath] = starter;
+            return;
+        }
         var currentHash = ComputeHash(currentContent);
         if (HasEquivalentContent(currentContent, artifact.Content))
         {
@@ -1069,6 +1077,10 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
 
         collisions.Add($"{artifact.RelativePath} was edited and also requires a generated update; merge it manually.");
     }
+
+    private static bool IsMaintenanceManagedReference(string content)
+        => content.Contains("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)
+            || content.Contains("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal);
 
     private static bool IsGovernedCanonicalEvolution(RepositoryStarterArtifact artifact, string content)
     {

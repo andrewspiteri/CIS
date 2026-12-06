@@ -120,17 +120,20 @@ internal static class MarkdownGraphExtractor
                 var row = new SortedDictionary<string, string>(StringComparer.Ordinal);
                 for (var cell = 0; cell < headers.Count; cell++)
                 {
-                    row[headers[cell]] = cell < values.Count ? values[cell] : string.Empty;
+                    var value = cell < values.Count ? values[cell] : string.Empty;
+                    row[headers[cell]] = managed ? System.Net.WebUtility.HtmlDecode(value) : value;
                 }
 
                 rows.Add(row);
             }
 
+            if (workspace && workspaceHeaders is not null && !workspaceHeaders.SequenceEqual(headers, StringComparer.Ordinal))
+                continue;
             if (managed && headers.Contains("ID", StringComparer.Ordinal) && headers.Contains("Name", StringComparer.Ordinal))
                 family = family with { IdentityFields = ["ID"], LabelFields = ["Name"] };
             if (!workspace) return new ExtractedReferenceTable(family, headers, rows);
             workspaceHeaders ??= headers;
-            if (workspaceHeaders.SequenceEqual(headers, StringComparer.Ordinal)) workspaceRows.AddRange(rows);
+            workspaceRows.AddRange(rows);
         }
 
         // A retired owned-participant view has no active rows.

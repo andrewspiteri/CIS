@@ -21,7 +21,8 @@ public sealed partial class ReferenceGovernanceService
             var current = comparison.Current[provider.Kind];
             if (previous.Applicability != current.Applicability || previous.Coverage != current.Coverage
                 || SemanticDigest(previous.Observations) != SemanticDigest(current.Observations)) return true;
-            if (!IsSchemaFamily(provider.Kind) && provider is not DeclaredApiReferenceProvider) return false;
+            if (!IsSchemaFamily(provider.Kind) && provider is not DeclaredApiReferenceProvider
+                && current.Coverage is not ("failed" or "unavailable")) return false;
             return previous.Sources.Concat(current.Sources).Any(comparison.ChangedPaths.Contains);
         }).Select(provider => provider.Kind).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
@@ -40,9 +41,9 @@ public sealed partial class ReferenceGovernanceService
     {
         var includeSchema = _schema is not null;
         var current = ReadSources(context, providers, includeSchema);
-        var changed = Git(context.RepositoryPath, "diff", "--name-only", "-z", "--no-renames", revision, "--");
-        var untracked = Git(context.RepositoryPath, "ls-files", "-z", "--others", "--exclude-standard");
-        var tree = Git(context.RepositoryPath, "ls-tree", "-r", "-z", revision);
+        var changed = GitRaw(context.RepositoryPath, "diff", "--name-only", "-z", "--no-renames", revision, "--");
+        var untracked = GitRaw(context.RepositoryPath, "ls-files", "-z", "--others", "--exclude-standard");
+        var tree = GitRaw(context.RepositoryPath, "ls-tree", "-r", "-z", revision);
         var paths = SplitGitPaths(changed.Output).Concat(SplitGitPaths(untracked.Output)).ToHashSet(StringComparer.Ordinal);
         if (changed.ExitCode != 0 || untracked.ExitCode != 0 || tree.ExitCode != 0)
             return (paths, new([], [SourceUnavailable(".", "Git could not enumerate the requested source basis.")]), current);
@@ -52,13 +53,32 @@ public sealed partial class ReferenceGovernanceService
         var findings = new List<ReferenceDiagnostic>();
         var documentationPath = Relative(context.RepositoryPath, context.DocumentationPath).TrimEnd('/') + "/";
         long length = 0;
+        var regularTreeFiles = new List<string>();
         foreach (var record in SplitGitPaths(tree.Output))
         {
             var tab = record.IndexOf('\t');
             if (tab < 0 || !record.StartsWith("100", StringComparison.Ordinal)) continue;
-            var path = record[(tab + 1)..];
+            regularTreeFiles.Add(record[(tab + 1)..]);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in regularTreeFiles)
+        {
             if (!SourceSelected(path, providers, includeSchema) || path.StartsWith(documentationPath, StringComparison.OrdinalIgnoreCase)
                 || !IncludedTreePath(path)) continue;
+            if (!ReadSource(path)) return (paths, new(previous, findings), current);
+        }
+
+        if (includeSchema)
+        {
+            var declared = PostgreSqlSchemaDiscovery.DeclaredBasisPaths(previous);
+            foreach (var path in regularTreeFiles.Where(declared.Contains))
+                if (!ReadSource(path)) break;
+        }
+        return (paths, new(previous, findings), current);
+
+        bool ReadSource(string path)
+        {
+            if (!seen.Add(path)) return true;
             var source = !paths.Contains(path) ? snapshot.GetValueOrDefault(path) : null;
             if (source is null)
             {
@@ -66,24 +86,24 @@ public sealed partial class ReferenceGovernanceService
                 if (blob.ExitCode != 0)
                 {
                     findings.Add(SourceUnavailable(path, "Selected Git source could not be read."));
-                    continue;
+                    return true;
                 }
                 source = new(path, blob.Output);
             }
             if (source.Content.Length > MaximumSourceFileBytes)
             {
                 findings.Add(SourceUnavailable(path, "Selected Git source exceeds the assessment limit."));
-                continue;
+                return true;
             }
             if (length + source.Content.Length > MaximumSourceScopeBytes)
             {
                 findings.Add(SourceUnavailable(path, "Selected Git source scope exceeds the assessment size limit."));
-                break;
+                return false;
             }
             length += source.Content.Length;
             previous.Add(source);
+            return true;
         }
-        return (paths, new(previous, findings), current);
     }
 
     private static bool IncludedTreePath(string path)

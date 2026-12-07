@@ -10,7 +10,27 @@ cis:
 
 # Workflow State Dictionary
 
-Governed by `change-impact-studio:spec:workflow-state-dictionary`. CIS seeded 18 row(s) from deterministic repository evidence. Review them before changing this document to Active.
+Governed by `change-impact-studio:spec:workflow-state-dictionary`. The inventory below reflects observed workflow state declarations. Review individual states and permitted transitions before changing this document to Active.
+
+<!-- cis:documentation-maintenance:v1 sha256=7113b1fd66ea48373eb8392bb04189aaefc13b2291f89e845bd76972241e3cd4 -->
+
+## Observed implementation
+
+Repository `change-impact-studio`. Semantic basis `7667bb670d3befdbf945803cb551fa2215b4b05345dacfc21c4fd640e98c7dd7`.
+
+| Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Failed | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Inapplicable | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Missing | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Passed | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Skipped | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+| WF-CIS-ABSTRACTIONS-ENGINEERING-GATE-STATE | EngineeringGateState | Stale | Declared state. Transition semantics require review. | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Abstractions/CisEngineeringContracts.cs |
+
+<!-- cis:documentation-maintenance:end -->
+## Earlier catalog entries
+
+These rows preserve the pre-refresh inventory, including test declarations outside the current observed source scope.
 
 | Workflow ID | Workflow | State | Meaning | Allowed transitions | Triggering commands | Blocking rules | Terminal | Visibility / search behavior | Status |
 |---|---|---|---|---|---|---|---|---|---|

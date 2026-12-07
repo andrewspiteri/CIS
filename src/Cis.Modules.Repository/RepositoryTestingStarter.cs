@@ -50,6 +50,7 @@ internal static class RepositoryTestingStarter
             steps.Add(new(step.Id, step.Command, step.WorkingDirectory, step.SuiteId, step.DependsOn, "no", step.TimeoutSeconds));
 
         steps.Add(new("docs", "cis docs validate --repo . --strict", ".", "-", "-", "no", 600));
+        steps.Add(new("docs-maintenance", "cis docs refresh --repo . --check --format agent", ".", "-", "docs", "no", 600));
         return new(
             CreateWorkflow(steps),
             CreateSecurityWorkflow(security.Steps),
@@ -201,6 +202,7 @@ internal static class RepositoryTestingStarter
         # Standard delivery verification workflow
 
         Commands are selected from repository classification and declared package scripts. Reinitialization preserves reviewed commands.
+        The documentation maintenance step verifies the final checkout. Run it in CI after applying authorized documentation changes locally and include it when adapting this workflow to an existing pipeline.
         Environment entries are non-secret NAME=value assignments; quote values containing spaces. CIS replaces {run-id} and {attempt} in arguments and environment values for each step execution.
 
         | Step | Command | Working directory | Test suites | Depends on | Continue on failure | Timeout seconds | Environment |

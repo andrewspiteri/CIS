@@ -18,13 +18,21 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
     private readonly StarterManifestStore _manifestStore;
     private readonly RepositoryStarterBinder _starterBinder;
     private readonly RepositoryExampleInstallation _examples;
+    private readonly ICisDocumentationMaintenance? _documentationMaintenance;
 
     public RepositoryInitializer()
+        : this(null, null)
+    {
+    }
+
+    public RepositoryInitializer(ICisSchemaReferenceDiscovery? schemaDiscovery = null,
+        ICisDocumentationMaintenance? documentationMaintenance = null)
         : this(
             new RepositoryClassifier(),
-            new RepositoryStarterBinder(),
+            new RepositoryStarterBinder(schemaDiscovery),
             new StarterManifestStore(),
-            new DocumentationCatalogMerger())
+            new DocumentationCatalogMerger(),
+            documentationMaintenance: documentationMaintenance)
     {
     }
 
@@ -39,13 +47,15 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
         RepositoryStarterBinder starterBinder,
         StarterManifestStore manifestStore,
         DocumentationCatalogMerger catalogMerger,
-        string? distributionPath = null)
+        string? distributionPath = null,
+        ICisDocumentationMaintenance? documentationMaintenance = null)
     {
         _classifier = classifier;
         _starterBinder = starterBinder;
         _manifestStore = manifestStore;
         _catalogMerger = catalogMerger;
         _examples = new RepositoryExampleInstallation(distributionPath ?? AppContext.BaseDirectory);
+        _documentationMaintenance = documentationMaintenance;
     }
 
     public RepositoryInitResult Initialize(RepositoryInitRequest request)
@@ -53,12 +63,12 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
         ArgumentNullException.ThrowIfNull(request);
 
         var plan = CreatePlan(request);
-        if (plan.Result.ExitCode != 0
-            || request.DryRun
-            || (plan.AbsoluteDirectories.Count == 0 && plan.Files.Count == 0 && plan.Moves.Count == 0))
+        if (plan.Result.ExitCode != 0 || request.DryRun)
         {
             return plan.Result;
         }
+        if (plan.AbsoluteDirectories.Count == 0 && plan.Files.Count == 0 && plan.Moves.Count == 0)
+            return ReportDocumentationReadiness(plan.Result, request, apply: false);
 
         foreach (var directory in plan.AbsoluteDirectories)
         {
@@ -135,7 +145,24 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
                 File.WriteAllText(Path.Combine(plan.Result.RepositoryPath!, ".cis", "guidance-review.sha256"),
                     RepositoryAgentsMerge.ReviewHash(accepted.Result.FileMerges) ?? "", new UTF8Encoding(false));
         }
-        return plan.Result with { Status = "initialized", Applied = true };
+        return ReportDocumentationReadiness(plan.Result with { Status = "initialized", Applied = true }, request, apply: true);
+    }
+
+    private RepositoryInitResult ReportDocumentationReadiness(RepositoryInitResult result, RepositoryInitRequest request, bool apply)
+    {
+        if (_documentationMaintenance is null || result.RepositoryPath is null) return result;
+        var report = apply && !request.MinimalImport
+            ? _documentationMaintenance.PrepareInitializedRepository(result.RepositoryPath)
+            : _documentationMaintenance.Check(result.RepositoryPath);
+        if (!request.MinimalImport && !report.DocumentationReady)
+        {
+            result = result with
+            {
+                Warnings = [.. result.Warnings,
+                    "From the repository root, preview documentation recovery with `cis docs refresh --dry-run` and apply the reviewed plan with `cis docs refresh --yes --plan-hash <hash>`."],
+            };
+        }
+        return result with { DocumentationMaintenance = report };
     }
 
     /// <summary>
@@ -891,6 +918,14 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
         }
 
         var currentContent = File.ReadAllText(absolutePath);
+        if (artifact.Definition.StartsWith("reference.", StringComparison.Ordinal) && IsMaintenanceManagedReference(currentContent))
+        {
+            // Refresh owns the generated region. Recording its hash as a starter would let init replace it later.
+            retained.Add(artifact.RelativePath);
+            if (previousArtifacts.TryGetValue(artifact.RelativePath, out var starter))
+                nextArtifacts[artifact.RelativePath] = starter;
+            return;
+        }
         var currentHash = ComputeHash(currentContent);
         if (HasEquivalentContent(currentContent, artifact.Content))
         {
@@ -1050,6 +1085,10 @@ public sealed partial class RepositoryInitializer : Cis.Abstractions.ICisObserve
 
         collisions.Add($"{artifact.RelativePath} was edited and also requires a generated update; merge it manually.");
     }
+
+    private static bool IsMaintenanceManagedReference(string content)
+        => content.Contains("<!-- cis:documentation-maintenance:v1 ", StringComparison.Ordinal)
+            || content.Contains("<!-- cis:documentation-maintenance:end -->", StringComparison.Ordinal);
 
     private static bool IsGovernedCanonicalEvolution(RepositoryStarterArtifact artifact, string content)
     {

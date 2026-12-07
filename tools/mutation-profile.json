@@ -30,18 +30,27 @@
   "configFiles": [
     "Directory.Build.props",
     "Directory.Packages.props",
+    "NuGet.Config",
+    "Version.props",
     "global.json",
     ".config/dotnet-tools.json",
     "src/Cis.Abstractions/Cis.Abstractions.csproj",
     "src/Cis.Abstractions/stryker-config.json",
+    "tests/Directory.Build.props",
     "tests/Cis.Abstractions.Tests/Cis.Abstractions.Tests.csproj",
     "tests/Cis.Abstractions.Tests/TechnicalIntentPresentationTests.cs",
     "tests/Cis.Abstractions.Tests/PathAndArchiveSafetyTests.cs",
     "tests/Cis.Abstractions.Tests/HumanReadableContentPolicyTests.cs",
     "tests/Cis.Abstractions.Tests/GlobalUsings.cs",
+    "tests/Cis.Abstractions.Tests/CisDocumentTextTests.cs",
     "tests/Cis.Abstractions.Tests/CisFrontMatterTests.cs",
+    "tests/Cis.Abstractions.Tests/CisInvocationTelemetryTests.cs",
+    "tests/Cis.Abstractions.Tests/CisProcessJobBindingTests.cs",
+    "tests/Cis.Abstractions.Tests/CisProcessSafetyTests.cs",
     "tests/Cis.Abstractions.Tests/BrdReviewDispositionCodecTests.cs",
-    "tests/Cis.Abstractions.Tests/BrdPresentationTests.cs"
+    "tests/Cis.Abstractions.Tests/BrdPresentationTests.cs",
+    "tools/Cis.ProcessSafety.NativeFixture/Cis.ProcessSafety.NativeFixture.csproj",
+    "tools/Cis.ProcessSafety.NativeFixture/Program.cs"
   ],
   "minimumCanaryKills": 1,
   "timeoutSeconds": 1200,
@@ -49,7 +58,9 @@
   "maxRetainedBytes": 1073741824,
   "minFreeBytes": 1073741824,
   "environment": {
+    "CisUseMutationTestRunner": "true",
     "MSBUILDDISABLENODEREUSE": "1",
-    "DOTNET_CLI_USE_MSBUILD_SERVER": "0"
+    "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
+    "UseSharedCompilation": "false"
   }
 }

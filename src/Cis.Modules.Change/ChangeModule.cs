@@ -19,7 +19,13 @@ public sealed class ChangeModule : ICisModule
 
     public void RegisterServices(IServiceCollection services)
     {
-        services.AddSingleton<ChangeDossierStore>();
+        services.AddSingleton(provider => new ChangeDossierStore(
+            provider.GetRequiredService<ICisRepositoryContextResolver>(),
+            readinessChecks: provider.GetServices<IChangeReadinessCheck>(),
+            workspaceRegistry: provider.GetService<ICisWorkspaceRegistry>(),
+            documentApplicabilitySources: provider.GetServices<IChangeDocumentApplicabilitySource>(),
+            documentation: () => provider.GetService<ICisDocumentationMaintenance>()));
+        services.AddSingleton<ICisDocumentationChangeScopeReader>(provider => provider.GetRequiredService<ChangeDossierStore>());
     }
 
     public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services)
@@ -156,7 +162,7 @@ public sealed class ChangeModule : ICisModule
 
     private static Command CreateCloseCommand(ChangeDossierStore store)
     {
-        var command = new Command("close", "Record explicit human closure of a change dossier.");
+        var command = new Command("close", "Verify final documentation readiness and record explicit human closure of a change dossier.");
         var id = new Argument<string>("change-id");
         var repo = RepositoryOption();
         var format = FormatOption();

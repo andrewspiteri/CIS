@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Cis.Abstractions;
 
 namespace Cis.Modules.Repository;
 
@@ -28,20 +29,41 @@ internal static class ErdDiagramRenderer
         if (header < 0) return new(markdown, []);
         var headers = Cells(lines[header]);
         var relationships = new List<Relationship>();
+        var physicalEntities = new List<(string Repository, string Owner, string Entity)>();
         for (var index = header + 2; index < lines.Length && lines[index].StartsWith('|'); index++)
         {
             var cells = Cells(lines[index]);
             if (cells.Length != headers.Length) continue;
             var row = headers.Select((name, ordinal) => (name, value: cells[ordinal])).ToDictionary(item => item.name, item => item.value, StringComparer.OrdinalIgnoreCase);
             if (!row.TryGetValue("Entity", out var entity) || entity is "" or "TODO") continue;
+            if (CisSchemaReferenceRows.IsPhysicalTableRow(row))
+            {
+                physicalEntities.Add((row.GetValueOrDefault("Repository", repositoryId), row.GetValueOrDefault("Owner", ""), entity));
+                continue;
+            }
             relationships.Add(new(row.GetValueOrDefault("Repository", repositoryId), row.GetValueOrDefault("Owner", ""), entity,
                 row.GetValueOrDefault("Relationship", "unknown"), Target(row.GetValueOrDefault("Target", "unknown")),
                 row.GetValueOrDefault("Cardinality", "unknown"), row.GetValueOrDefault("Status", "Draft")));
         }
         var assets = new List<Asset>();
         var section = new StringBuilder(Start + "\n## Relationship diagrams\n\n");
-        if (relationships.Count == 0) section.AppendLine("No entity relationships have been discovered yet. Prepare the contracts page after implementation evidence is available.");
-        else
+        if (physicalEntities.Count > 0)
+        {
+            section.AppendLine("Physical entities from the selected repository-defined schema targets.\n");
+            foreach (var target in physicalEntities.GroupBy(row => (row.Repository, row.Owner))
+                         .OrderBy(group => group.Key.Repository, StringComparer.Ordinal).ThenBy(group => group.Key.Owner, StringComparer.Ordinal))
+            {
+                var entities = string.Join(", ", target.Select(row => Escape(row.Entity)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+                section.AppendLine($"- {Escape(target.Key.Repository)} / {Escape(target.Key.Owner)} · {entities}");
+                if (!relationships.Any(row => row.Repository == target.Key.Repository && row.Owner == target.Key.Owner
+                                              && row.Property.StartsWith("foreign-key ", StringComparison.Ordinal)))
+                    section.AppendLine("  No physical relationships are declared in this target.");
+            }
+            section.AppendLine();
+        }
+        if (relationships.Count == 0 && physicalEntities.Count == 0)
+            section.AppendLine("No entity relationships have been discovered yet. Prepare the contracts page after implementation evidence is available.");
+        if (relationships.Count > 0)
         {
             var groups = relationships.GroupBy(row => (row.Repository, row.Owner, row.Entity))
                 .OrderBy(group => group.Key.Repository, StringComparer.Ordinal).ThenBy(group => group.Key.Owner, StringComparer.Ordinal)

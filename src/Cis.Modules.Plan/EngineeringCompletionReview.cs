@@ -27,7 +27,8 @@ public static class EngineeringCompletionReview
     public static EngineeringCompletionReceipt Template(string changeId, PlanWorkItem task, string policyPath,
         CisGraphMetadataReadResult graph, EngineeringAssessment assessment, string inputDigest, string? taskDocument = null, string? taskContractDigest = null)
         => new(1, changeId, task.Id, taskContractDigest ?? TaskDigest(task, taskDocument), graph.Build?.Id ?? "", Hash(policyPath), inputDigest, task.RequirementIds,
-            assessment.RequiredGates.Select(gate => new EngineeringGateEvidence(gate.Id, EngineeringGateState.Missing, "", [])).ToArray(),
+            assessment.RequiredGates.Where(gate => !gate.CheckedAtCompletion)
+                .Select(gate => new EngineeringGateEvidence(gate.Id, EngineeringGateState.Missing, "", [])).ToArray(),
             [], "", "")
         {
             VerificationObligations = (task.VerificationObligations ?? []).Select(obligation =>
@@ -80,7 +81,7 @@ public static class EngineeringCompletionReview
             CisEngineeringPolicy.ValidateThresholds(thresholds);
             foreach (var duplicate in receipt.Gates.GroupBy(gate => gate.Id, StringComparer.Ordinal).Where(group => group.Count() > 1))
                 errors.Add($"Duplicate completion gate: {duplicate.Key}.");
-            foreach (var required in assessment.RequiredGates)
+            foreach (var required in assessment.RequiredGates.Where(gate => !gate.CheckedAtCompletion))
             {
                 var evidence = receipt.Gates.FirstOrDefault(gate => gate.Id == required.Id);
                 if (required.Id == "browser" && evidence?.State == EngineeringGateState.Passed && requiredBrowserCaseIds is null)

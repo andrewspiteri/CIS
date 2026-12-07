@@ -19,7 +19,8 @@ public sealed partial class RepositoryInitializer
             if (!context.IsSuccess || context.Context?.RepositoryId != repository.Id)
                 return [new(repository.RepositoryPath, [], [], ["Registered repository identity could not be verified."], false)];
             var classification = _classifier.Classify(repository.RepositoryPath);
-            var seeds = RepositoryReferenceSeeder.Seed(repository.RepositoryPath, classification);
+            var seeds = _starterBinder.SeedReferences(repository.RepositoryPath, repository.Id,
+                repository.DocumentationRoot, classification);
             foreach (var family in seeds)
             {
                 if (!combined.TryGetValue(family.Key, out var rows)) combined[family.Key] = rows = [];

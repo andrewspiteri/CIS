@@ -23,7 +23,10 @@ Read `.cis/repository.yml`, `docs/README.md`, `docs/catalog.yml`, and related ca
 2. Preserve stable IDs and update the nearest navigation and catalog entry.
 3. Update implementation and documentation together when behavior changes.
 4. Distinguish discovered, proposed, verified, deprecated, and withdrawn facts.
-5. Run `cis docs validate --strict` before completion.
+5. Preview affected references with `cis docs refresh --repo <path> --base <revision>`, or select the governed change with `--change <id>`. Use `--workspace <path>` for authority projections from owned participants.
+6. Review the proposed files and source coverage. Apply eligible changes with `--yes --plan-hash <hash>` under the current change authority. Preserve authored interpretations, approval metadata, and historical views.
+7. Record source-bound dispositions for affected authored material through `--change <id> --resolutions <file>`. Resolve required coverage and ownership findings, then run `cis docs refresh --check` with the same scope before completion.
+8. Use `cis docs validate --strict` for structural diagnostics. Review the final graph after canonical documentation edits.
 
 ## Output Expectations
 
@@ -35,7 +38,7 @@ Do not create duplicate authorities, treat generated summaries as canonical, or 
 
 ## Related Files
 
-See `docs/catalog.yml` and `.github/skills/cis-add-documentation/SKILL.md`.
+See `docs/catalog.yml`, `docs/manual/cis_docs_refresh.md`, and `.github/skills/cis-add-documentation/SKILL.md`.
 
 ## Human-readable content
 

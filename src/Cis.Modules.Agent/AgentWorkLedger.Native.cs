@@ -85,6 +85,7 @@ internal sealed partial class AgentWorkLedger
 
     internal IReadOnlyList<(string ChangeId, string TaskId)> NativeOwners(CisRepositoryContext authority)
     {
+        if (!HasNativeAccountingFiles(authority)) return [];
         using var held = AcquireTransactionLock(SafePath(authority, CisAgentWorkPaths.Lock));
         var state = Load(authority);
         if (state is null || state.CorrectionOnly) return [];
@@ -95,6 +96,7 @@ internal sealed partial class AgentWorkLedger
     internal (CisAgentWorkReference Reference, CisAgentWorkExecution Execution)? NativeExecution(
         CisRepositoryContext authority, string executionId)
     {
+        if (!HasNativeAccountingFiles(authority)) return null;
         using var held = AcquireTransactionLock(SafePath(authority, CisAgentWorkPaths.Lock));
         var state = Load(authority);
         if (state is null || state.CorrectionOnly) return null;
@@ -105,4 +107,9 @@ internal sealed partial class AgentWorkLedger
         var view = Result(state, change, execution.Reference.TaskId, "status", false).Work!;
         return (execution.Reference, view.Executions.Single(item => item.ExecutionId == executionId));
     }
+
+    private static bool HasNativeAccountingFiles(CisRepositoryContext authority)
+        // A fresh authority has neither file. Check both so a partial adoption
+        // still reaches the locked validation and stays held.
+        => File.Exists(SafePath(authority, RelativePath)) || File.Exists(SafePath(authority, AdoptionPath));
 }

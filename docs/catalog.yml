@@ -2806,3 +2806,18 @@ documents:
     type: implementation-plan
     status: active
     authority: derived
+  - id: change-impact-studio:spec:documentation-maintenance-and-completeness
+    path: docs/specs/documentation-maintenance-and-completeness-spec.md
+    type: feature-specification
+    status: draft
+    authority: proposal
+  - id: change-impact-studio:manual:cis-docs-refresh
+    path: docs/manual/cis_docs_refresh.md
+    type: command-reference
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0007:proposal
+    path: docs/changes/CIS-0007/proposal.md
+    type: change-proposal
+    status: draft
+    authority: canonical

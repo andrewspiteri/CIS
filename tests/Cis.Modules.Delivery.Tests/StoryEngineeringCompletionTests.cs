@@ -41,6 +41,22 @@ public sealed partial class DeliveryWorkflowTests
         Assert.Contains(invalid.Errors, error => error.Contains("not product-owned", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void StoryClosureRequiresDocumentationWhenTheProviderIsUnavailable()
+    {
+        using var repo = TemporaryRepository.Create();
+        repo.Write(".cis/engineering-defaults.json", """{"schemaVersion":1,"requireTaskCompletion":true,"additionalGates":[]}""");
+        var participant = new CisWorkspaceRepository("example", repo.Path, "docs/cis");
+        var work = ClassifiedStoryWork(new CisStoryTaskWork(repo.Path, "synthetic", "1234567890abcdef", "fixture", "Protocol",
+            new("T1", "Task", "Fixture", ["example"], [1], ["Criterion"], []), ["Criterion"], [participant], "fixture"));
+        var service = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new ReviewOnlyAssessment(),
+            new ClosingGraph(), [new ClosingAlignment()], CreateServices().Plans);
+
+        var context = Assert.Single(service.Assess(work, false));
+        Assert.Equal("required", context.AdoptionStatus);
+        Assert.Contains(context.Errors, error => error.Contains("Documentation readiness verification is unavailable", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -66,7 +82,9 @@ public sealed partial class DeliveryWorkflowTests
                 VerificationObligations = work.Task.VerificationObligations.Select(obligation => obligation with { EvidenceRoute = "native", SharedGateIds = ["unit"] }).ToArray()
             }
         };
-        var service = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new ReviewOnlyAssessment(codeTask), new ClosingGraph(), [new ClosingAlignment()], CreateServices().Plans);
+        var documentation = new DocumentationReadinessFixture { Ready = true };
+        var service = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new ReviewOnlyAssessment(codeTask), new ClosingGraph(),
+            [new ClosingAlignment()], CreateServices().Plans, documentation);
         var prepared = service.Assess(work, true);
         Assert.Equal(2, prepared.Count);
         Assert.All(prepared, context => Assert.Empty(context.Errors));
@@ -214,7 +232,8 @@ public sealed partial class DeliveryWorkflowTests
         Assert.Contains(service.Assess(work, false)[0].Errors, error => error.Contains("no completion evidence", StringComparison.Ordinal));
         File.WriteAllText(firstReceiptPath, firstReceiptText);
         Assert.All(new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new ReviewOnlyAssessment(codeTask), new ClosingGraph(),
-            [new ClosingAlignment()], CreateServices().Plans).Assess(work with { PlanHash = "unrelated-story-plan-revision" }, false), context => Assert.Empty(context.Errors));
+            [new ClosingAlignment()], CreateServices().Plans, documentation).Assess(work with { PlanHash = "unrelated-story-plan-revision" }, false),
+            context => Assert.Empty(context.Errors));
         if (nativeImplementation)
         {
             const string relative = ".cis/local/agents/runs/implementation-second/manifest.json";

@@ -248,6 +248,12 @@ public sealed class SecurityServiceTests
             + $"\n| SEC-TEST | {finding.Scanner} | {finding.Fingerprint} | false-positive | Synthetic test only | {expiry} | fixture | fixture | synthetic-only |\n");
         repository.Write("docs/cis/workflows/security-verification.md", Workflow());
         var run = new WorkflowService(new CisRepositoryContextResolver()).Run(repository.Path, "security-verification", "SEC-ACCEPTED");
+        var scannerStep = Assert.Single(run.Run!.Steps);
+        Assert.Equal("succeeded", scannerStep.Status);
+        var started = DateTimeOffset.Parse(scannerStep.StartedAtUtc, System.Globalization.CultureInfo.InvariantCulture);
+        var completed = DateTimeOffset.Parse(scannerStep.CompletedAtUtc!, System.Globalization.CultureInfo.InvariantCulture);
+        // The workflow uses a stub command, so place the synthetic scanner output within its actual attempt.
+        File.SetLastWriteTimeUtc(Path.Combine(repository.Path, report), (started + (completed - started) / 2).UtcDateTime);
         var result = Service().Reconcile(repository.Path, run.RunId!);
         Assert.Equal("passed-with-findings", result.Manifest!.Status);
         Assert.Equal("SEC-TEST", Assert.Single(result.Manifest.Acceptances!).Id);

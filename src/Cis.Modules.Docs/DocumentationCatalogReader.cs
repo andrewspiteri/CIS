@@ -18,12 +18,21 @@ public sealed class DocumentationCatalogReader
             return Failure($"Documentation catalog was not found: {catalogPath}");
         }
 
+        try { return ReadContent(File.ReadAllText(catalogPath)); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Failure($"Documentation catalog could not be read: {exception.Message}");
+        }
+    }
+
+    internal DocumentationCatalogReadResult ReadContent(string content)
+    {
         CatalogFile? source;
         try
         {
-            source = _deserializer.Deserialize<CatalogFile>(File.ReadAllText(catalogPath));
+            source = _deserializer.Deserialize<CatalogFile>(content);
         }
-        catch (Exception exception) when (exception is YamlException or IOException or UnauthorizedAccessException)
+        catch (YamlException exception)
         {
             return Failure($"Documentation catalog is invalid YAML: {exception.Message}");
         }
@@ -35,11 +44,11 @@ public sealed class DocumentationCatalogReader
 
         var documents = (source.Documents ?? [])
             .Select(document => new DocumentationCatalogEntry(
-                document.Id?.Trim() ?? string.Empty,
-                NormalizePath(document.Path),
-                document.Type?.Trim() ?? string.Empty,
-                document.Status?.Trim() ?? string.Empty,
-                document.Authority?.Trim() ?? string.Empty))
+                document?.Id?.Trim() ?? string.Empty,
+                NormalizePath(document?.Path),
+                document?.Type?.Trim() ?? string.Empty,
+                document?.Status?.Trim() ?? string.Empty,
+                document?.Authority?.Trim() ?? string.Empty))
             .ToArray();
 
         return new DocumentationCatalogReadResult(
@@ -57,7 +66,7 @@ public sealed class DocumentationCatalogReader
     {
         public int SchemaVersion { get; init; }
 
-        public List<CatalogDocument>? Documents { get; init; }
+        public List<CatalogDocument?>? Documents { get; init; }
     }
 
     private sealed class CatalogDocument

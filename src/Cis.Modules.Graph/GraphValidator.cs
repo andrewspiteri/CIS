@@ -59,6 +59,7 @@ public sealed partial class GraphValidator
         "completed",
         "implemented",
         "archived",
+        "historical",
         "deprecated",
         "withdrawn",
         "proposal",

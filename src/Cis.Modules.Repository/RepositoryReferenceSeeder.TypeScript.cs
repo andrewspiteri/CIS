@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Cis.Abstractions;
 
 namespace Cis.Modules.Repository;
 
@@ -135,37 +136,65 @@ internal static partial class RepositoryReferenceSeeder
     }
 
     private static IEnumerable<PersistentField> TypeScriptFields(string root, IReadOnlyList<string> files)
+        => files.Where(IsExpressSource).SelectMany(path => TypeScriptFields(ToRepositoryPath(root, path), TryReadText(path)));
+
+    private static IEnumerable<PersistentField> TypeScriptFields(string relativePath, string content)
     {
-        foreach (var path in files.Where(IsExpressSource))
+        var text = WithoutComments(content);
+        if (!text.Contains("typeorm", StringComparison.Ordinal)) yield break;
+        var decorators = TypeScriptDecorators(text).ToArray();
+        var previousEnd = 0;
+        foreach (Match declaration in Regex.Matches(text, @"\bclass\s+(?<name>\w+)[^{]*\{"))
         {
-            var text = WithoutComments(TryReadText(path));
-            if (!text.Contains("typeorm", StringComparison.Ordinal)) continue;
-            var decorators = TypeScriptDecorators(text).ToArray();
-            var previousEnd = 0;
-            foreach (Match declaration in Regex.Matches(text, @"\bclass\s+(?<name>\w+)[^{]*\{"))
+            var end = ClosingDelimiter(text, declaration.Index + declaration.Length - 1, '{', '}');
+            if (end < 0) continue;
+            var persistent = decorators.Any(item => item.Name == "Entity" && item.Start >= previousEnd && item.End <= declaration.Index);
+            previousEnd = end + 1;
+            if (!persistent) continue;
+            foreach (var decorator in decorators.Where(item => item.Start > declaration.Index && item.End < end
+                && item.Name is "Column" or "PrimaryColumn" or "PrimaryGeneratedColumn" or "CreateDateColumn" or "UpdateDateColumn" or "DeleteDateColumn"
+                    or "ManyToOne" or "OneToMany" or "OneToOne" or "ManyToMany"))
             {
-                var end = ClosingDelimiter(text, declaration.Index + declaration.Length - 1, '{', '}');
-                if (end < 0) continue;
-                var persistent = decorators.Any(item => item.Name == "Entity" && item.Start >= previousEnd && item.End <= declaration.Index);
-                previousEnd = end + 1;
-                if (!persistent) continue;
-                foreach (var decorator in decorators.Where(item => item.Start > declaration.Index && item.End < end
-                    && item.Name is "Column" or "PrimaryColumn" or "PrimaryGeneratedColumn" or "CreateDateColumn" or "UpdateDateColumn" or "DeleteDateColumn"
-                        or "ManyToOne" or "OneToMany" or "OneToOne" or "ManyToMany"))
+                var offset = decorator.End;
+                foreach (var additional in decorators.Where(item => item.Start >= offset && item.End < end).OrderBy(item => item.Start))
                 {
-                    var offset = decorator.End;
-                    foreach (var additional in decorators.Where(item => item.Start >= offset && item.End < end).OrderBy(item => item.Start))
-                    {
-                        if (text[offset..additional.Start].Trim().Length > 0) break;
-                        offset = additional.End;
-                    }
-                    var field = Regex.Match(text[offset..end], @"^\s*(?:(?:public|private|protected|readonly|declare)\s+)*(?<name>\w+)[!?]?\s*:\s*(?<type>[^;=\r\n]+)");
-                    if (!field.Success) continue;
-                    yield return new(declaration.Groups["name"].Value, field.Groups["name"].Value,
-                        field.Groups["type"].Value.Trim(), decorator, ToRepositoryPath(root, path) + ":" + (1 + text.AsSpan(0, decorator.Start).Count('\n')));
+                    if (text[offset..additional.Start].Trim().Length > 0) break;
+                    offset = additional.End;
                 }
+                var field = Regex.Match(text[offset..end], @"^\s*(?:(?:public|private|protected|readonly|declare)\s+)*(?<name>\w+)[!?]?\s*:\s*(?<type>[^;=\r\n]+)");
+                if (!field.Success) continue;
+                yield return new(declaration.Groups["name"].Value, field.Groups["name"].Value,
+                    field.Groups["type"].Value.Trim(), decorator, relativePath + ":" + (1 + text.AsSpan(0, decorator.Start).Count('\n')));
             }
         }
+    }
+
+    internal static IReadOnlyList<CisReferenceObservation> DiscoverTypeOrm(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
+    {
+        if (!IsExpressSource(source.RelativePath) || !source.Content.Contains("typeorm", StringComparison.Ordinal)) return [];
+        var module = Uri.EscapeDataString(source.RelativePath.Replace('\\', '/'));
+        return TypeScriptFields(source.RelativePath, source.Content).Select(field =>
+        {
+            var column = field.Declaration.Name.EndsWith("Column", StringComparison.Ordinal);
+            var alias = $"{field.Entity}.{field.Field}";
+            var identity = $"{context.RepositoryId}/typeorm/{module}/{alias}";
+            var target = field.Type.Replace("[]", "", StringComparison.Ordinal).Replace('|', '/');
+            var properties = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["mappingKind"] = field.Declaration.Name,
+                ["entity"] = field.Entity,
+                ["property"] = field.Field,
+                ["type"] = field.Type,
+            };
+            foreach (var option in new[] { "name", "type", "length", "precision", "scale", "unique", "enum", "nullable", "onDelete", "onUpdate" })
+            {
+                var value = Option(field.Declaration.Arguments, option);
+                if (value.Length > 0) properties[$"mapping:{option}"] = value;
+            }
+            var line = int.Parse(field.Path.AsSpan(field.Path.LastIndexOf(':') + 1), System.Globalization.CultureInfo.InvariantCulture);
+            return new CisReferenceObservation(column ? "data-dictionary" : "erd", identity, alias, source.RelativePath, line,
+                column ? [alias] : [$"{field.Entity}->{target}", alias], properties);
+        }).ToArray();
     }
 
     private static IEnumerable<IReadOnlyList<string>> SeedTypeScriptData(string root, IReadOnlyList<string> files, RepositoryClassification classification)

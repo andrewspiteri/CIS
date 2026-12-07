@@ -12,7 +12,7 @@ public sealed partial class DeliveryWorkflowTests
     {
         using var repository = TemporaryRepository.Create();
         Assert.Equal(0, new Cis.Modules.Repository.RepositoryInitializer().Initialize(new(repository.Path, "docs/cis", false, true, AdoptEngineeringDefaults: true)).ExitCode);
-        var services = CreateServices(engineering: true);
+        var services = CreateServices(engineering: true, documentation: new DocumentationReadinessFixture { Ready = true });
         var change = PrepareSearchChange(repository, services);
         var spec = Path.Combine(repository.Path, "docs/cis/specs/search-feature-spec.md");
         File.WriteAllText(spec, File.ReadAllText(spec).TrimEnd()

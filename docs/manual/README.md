@@ -249,6 +249,7 @@ Each loaded module owns one top-level command group. The following leaf commands
 | [`cis ui-direction approve`](cis_ui_direction_approve.md) | Record explicit human approval of the exact high-level UI direction. |
 | [`cis docs inventory`](cis_docs_inventory.md) | Inventory Markdown beneath the configured documentation root. |
 | [`cis docs validate`](cis_docs_validate.md) | Validate the documentation catalog and its Markdown files. |
+| [`cis docs refresh`](cis_docs_refresh.md) | Preview, apply, or check source-backed documentation maintenance. |
 | [`cis standards inventory`](cis_standards_inventory.md) | List canonical standards with target, stack, and lifecycle filters. |
 | [`cis standards applicable`](cis_standards_applicable.md) | Resolve active standards for affected targets and technology stacks. |
 | [`cis standards validate`](cis_standards_validate.md) | Validate standard metadata, stable rules, and conformance coverage. |

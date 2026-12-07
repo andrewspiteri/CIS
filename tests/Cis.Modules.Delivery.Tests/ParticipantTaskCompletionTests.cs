@@ -10,6 +10,87 @@ namespace Cis.Modules.Delivery.Tests;
 public sealed partial class DeliveryWorkflowTests
 {
     [Fact]
+    public void ParticipantCompletionChecksDocumentationForItsDeclaredRepositoryTargets()
+    {
+        var maintenance = new DocumentationReadinessFixture();
+        using var fixture = new ParticipantClosureFixture { Documentation = maintenance };
+        fixture.Task = fixture.Task with { Targets = ["first"] };
+        fixture.WriteReceipt("first");
+
+        Assert.Contains(fixture.Review(), error => error.Contains("CIS-DOC-MAINT-005", StringComparison.Ordinal));
+        var scope = Assert.Single(maintenance.WorkspaceChecks);
+        Assert.Equal(fixture.Authority.Path, scope.Workspace);
+        Assert.Equal(fixture.Change.Id, scope.Change);
+        Assert.Equal("first", Assert.Single(scope.Repositories!));
+        Assert.Empty(maintenance.Checks);
+
+        maintenance.Ready = true;
+        Assert.Empty(fixture.Review());
+    }
+
+    [Fact]
+    public void WorkspaceChangeCloseChecksPublicationReadinessAfterLocalDocumentationIsReady()
+    {
+        using var fixture = new ParticipantClosureFixture(seedPlan: true);
+        var maintenance = new DocumentationReadinessFixture { Ready = true };
+        var resolver = new CisRepositoryContextResolver();
+        var changes = new ChangeDossierStore(resolver, workspaceRegistry: new WorkspaceRegistry(resolver),
+            documentation: () => maintenance);
+
+        var blocked = changes.Close(fixture.Authority.Path, fixture.Change.Id);
+        Assert.False(blocked.Applied);
+        Assert.Contains(blocked.Errors, error => error.Contains("CIS-DOC-MAINT-005", StringComparison.Ordinal));
+        Assert.Equal((fixture.Authority.Path, fixture.Change.Id), Assert.Single(maintenance.WorkspacePublications));
+        Assert.Empty(maintenance.WorkspaceChecks);
+
+        maintenance.PublicationReady = true;
+        Assert.Equal("closed", changes.Close(fixture.Authority.Path, fixture.Change.Id).Status);
+    }
+
+    [Fact]
+    public void RemovingWorkspaceConfigurationDoesNotDowngradeParticipantChangeToRepositoryScope()
+    {
+        var maintenance = new DocumentationReadinessFixture { Ready = true };
+        using var fixture = new ParticipantClosureFixture { Documentation = maintenance };
+        var graph = CreateServices().Graph;
+        foreach (var repository in new[] { fixture.Authority, fixture.First, fixture.Second })
+            Assert.Equal(0, graph.Build(repository.Path).ExitCode);
+        var resolver = new CisRepositoryContextResolver();
+        var changes = new ChangeDossierStore(resolver, workspaceRegistry: new WorkspaceRegistry(resolver),
+            documentation: () => maintenance);
+        const string catalog = "docs/cis/catalog.yml";
+        var authorityCatalogBytes = File.ReadAllBytes(Path.Combine(fixture.Authority.Path, catalog));
+        var created = changes.Create(new(fixture.Authority.Path, "Scoped change", "Verify retained participant scope.", []));
+        Assert.True(created.Applied, string.Join("\n", created.Errors));
+        var change = Assert.IsType<ChangeDossier>(created.Change);
+        var saved = Assert.IsType<ChangeDossier>(changes.Read(fixture.Authority.Path, change.Id));
+        var baselines = saved.RepositoryBaselines;
+        Assert.NotNull(baselines);
+        Assert.Equal(3, baselines.Count);
+        var authority = Assert.Single(baselines, baseline => baseline.RepositoryId == "authority");
+        Assert.Equal("graph", authority.BaselineKind);
+        var authorityCatalog = Assert.Single(authority.CreationInputs!, input => input.Path == catalog);
+        Assert.Equal(Convert.ToBase64String(authorityCatalogBytes), authorityCatalog.RetainedDocumentationBase64);
+        foreach (var (id, repository) in new[] { ("first", fixture.First), ("second", fixture.Second) })
+        {
+            var participant = Assert.Single(baselines, baseline => baseline.RepositoryId == id);
+            Assert.Equal("graph", participant.BaselineKind);
+            var input = Assert.Single(participant.CreationInputs!, input => input.Path == catalog);
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(repository.Path, catalog)))), input.Digest);
+            Assert.All(participant.CreationInputs!, retained => Assert.Null(retained.RetainedDocumentationBase64));
+        }
+        fixture.OptOut("authority");
+        File.Delete(Path.Combine(fixture.Authority.Path, ".cis/workspace.yml"));
+
+        fixture.Service.Review(change, fixture.Task, null, () => fixture.Document);
+        Assert.Equal(change.Id, Assert.Single(maintenance.WorkspaceChecks).Change);
+        var blocked = changes.Close(fixture.Authority.Path, change.Id);
+        Assert.Equal("blocked", blocked.Status);
+        Assert.Empty(maintenance.Checks);
+        Assert.Equal(change.Id, Assert.Single(maintenance.WorkspacePublications).Change);
+    }
+
+    [Fact]
     public void ParticipantCompletionUsesEveryDeclaredTargetAndRetainsAuthorityProvenance()
     {
         using var fixture = new ParticipantClosureFixture();
@@ -26,6 +107,16 @@ public sealed partial class DeliveryWorkflowTests
         Assert.Empty(fixture.Review());
         File.Delete(Path.Combine(fixture.Authority.Path, fixture.Prepare("second").ReceiptPath!));
         Assert.Contains(fixture.Review(), error => error.StartsWith("second:", StringComparison.Ordinal) && error.Contains("missing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ParticipantCompletionRequiresDocumentationWhenTheProviderIsUnavailable()
+    {
+        using var fixture = new ParticipantClosureFixture { Documentation = null };
+        fixture.WriteReceipt("first");
+        fixture.WriteReceipt("second");
+
+        Assert.Contains(fixture.Review(), error => error.Contains("Documentation readiness verification is unavailable", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -102,8 +193,9 @@ public sealed partial class DeliveryWorkflowTests
         internal ICisGraphSnapshotReader? GraphOverride { get; set; }
         internal IReadOnlyList<ICisRepositoryDoctorCheck> Checks { get; set; } = [new ClosingAlignment()];
         internal bool RequireBuild { get; set; }
+        internal ICisDocumentationMaintenance? Documentation { get; set; } = new DocumentationReadinessFixture { Ready = true };
         internal TaskEngineeringCompletion Service => new(new CisRepositoryContextResolver(), RegistryAvailable ? new WorkspaceRegistry(new CisRepositoryContextResolver()) : null,
-            new ParticipantAssessment(RequireBuild), GraphOverride ?? new ClosingGraph(path => GraphAction?.Invoke(path)), Checks);
+            new ParticipantAssessment(RequireBuild), GraphOverride ?? new ClosingGraph(path => GraphAction?.Invoke(path)), Checks, Documentation);
 
         internal ParticipantClosureFixture(bool seedPlan = false, bool seedOutcomePlan = false)
         {
@@ -133,7 +225,7 @@ public sealed partial class DeliveryWorkflowTests
                 Plans = new(services.Changes, services.Impacts, services.Decisions, resolver,
                     toolUsage: services.Usage,
                     workspaceRegistry: new WorkspaceRegistry(resolver), engineering: new ParticipantAssessment(false),
-                    graphReader: new ClosingGraph(), repositoryChecks: [new ClosingAlignment()]);
+                    graphReader: new ClosingGraph(), repositoryChecks: [new ClosingAlignment()], documentation: Documentation);
                 var now = DateTimeOffset.UtcNow;
                 services.Usage.Record(new(["docs", "validate", "--repo", Authority.Path], Authority.Path, now, now,
                     1, 0, 100, 0, []));
@@ -178,7 +270,8 @@ public sealed partial class DeliveryWorkflowTests
                 var resolver = new CisRepositoryContextResolver();
                 Plans = new(services.Changes, services.Impacts, services.Decisions, resolver,
                     workspaceRegistry: new WorkspaceRegistry(resolver), engineering: new ParticipantAssessment(false),
-                    graphReader: new ClosingGraph(path => GraphAction?.Invoke(path)), repositoryChecks: [new ClosingAlignment()]);
+                    graphReader: new ClosingGraph(path => GraphAction?.Invoke(path)), repositoryChecks: [new ClosingAlignment()],
+                    documentation: Documentation);
             }
         }
         internal CisRepositoryContext Context(string id) => new CisRepositoryContextResolver().Resolve(Repository(id).Path).Context!;

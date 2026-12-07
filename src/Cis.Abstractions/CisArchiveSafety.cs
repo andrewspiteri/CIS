@@ -19,7 +19,7 @@ public static class CisArchiveSafety
             throw new InvalidDataException($"Archive exceeds the {maximumEntries} entry limit.");
 
         var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long expanded = 0;
+        var remaining = maximumExpandedBytes;
         foreach (var entry in archive.Entries)
         {
             var relative = entry.FullName.Replace('\\', '/').TrimEnd('/');
@@ -37,35 +37,55 @@ public static class CisArchiveSafety
                 continue;
             }
 
-            if (entry.Length < 0 || entry.Length > maximumExpandedBytes - expanded)
+            if (entry.Length < 0 || entry.Length > remaining)
                 throw new InvalidDataException($"Archive exceeds the {maximumExpandedBytes} byte expanded-size limit.");
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             using var input = entry.Open();
             using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            expanded += CopyWithLimit(input, output, maximumExpandedBytes - expanded);
+            using var limitedOutput = new LimitedArchiveOutput(output, remaining);
+            input.CopyTo(limitedOutput);
+            remaining = limitedOutput.Remaining;
         }
     }
 
-    private static long CopyWithLimit(Stream input, Stream output, long remaining)
+    private sealed class LimitedArchiveOutput(Stream output, long remaining) : Stream
     {
-        var buffer = new byte[81920];
-        long written = 0;
-        int read;
-        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+        public long Remaining { get; private set; } = remaining;
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
         {
-            written += read;
-            if (written > remaining) throw new InvalidDataException("Archive expanded-size limit was exceeded while extracting an entry.");
-            output.Write(buffer, 0, read);
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
         }
-        return written;
+
+        public override void Flush() => output.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (buffer.Length > Remaining)
+                throw new InvalidDataException("Archive expanded-size limit was exceeded while extracting an entry.");
+            output.Write(buffer);
+            Remaining -= buffer.Length;
+        }
     }
 
     private static bool IsSymbolicLink(ZipArchiveEntry entry)
     {
-        const int UnixFileTypeMask = 0xF000;
-        const int UnixSymbolicLink = 0xA000;
-        var unixMode = (entry.ExternalAttributes >> 16) & UnixFileTypeMask;
-        var windowsAttributes = (FileAttributes)(entry.ExternalAttributes & 0xFFFF);
+        // The ZIP external attributes store the Unix type in the upper word.
+        const int UnixFileTypeMask = unchecked((int)0xF0000000);
+        const int UnixSymbolicLink = unchecked((int)0xA0000000);
+        var attributes = entry.ExternalAttributes;
+        var unixMode = attributes & UnixFileTypeMask;
+        var windowsAttributes = (FileAttributes)(attributes & 0xFFFF);
         return unixMode == UnixSymbolicLink || windowsAttributes.HasFlag(FileAttributes.ReparsePoint);
     }
 }

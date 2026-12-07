@@ -36,11 +36,13 @@ CLI with `dotnet build src/Cis.Host -c Release`, then use
 shared service as other targets. Edit the reviewed profile to change scope or limits;
 the former wrapper-specific output and resource switches have been replaced by those
 profile fields. Preserve the adopted threshold when adapting the profile.
-The .NET profile also disables background build-worker reuse in its target process,
-so SDK workers do not outlive a completed native command. Other targets can declare
-their own environment in the same shared profile contract.
+The .NET profile selects the Microsoft Testing Platform build of
+`Cis.Abstractions.Tests` for Stryker. The regular test workflow uses VSTest.
+The profile disables MSBuild worker reuse and Roslyn shared compilation so SDK
+workers and compiler servers exit with the native command. Other targets can
+declare their own environment in the same shared profile contract.
 
-Outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
+Governed outputs are isolated beneath `.cis/local/testing/mutation/<profile-id>/`.
 `latest-run.json` records every attempted run, including failures without a report.
 `latest-result.json` retains the latest readable diagnostic or qualification report;
 `last-qualification.json` retains the last passing full profile report. Hash-bound
@@ -72,6 +74,41 @@ writers finish. Additional profiles need their own reviewed retention-family pat
 | Step | Command | Working directory | Test suites | Depends on | Continue on failure | Timeout seconds |
 |---|---|---|---|---|---|---:|
 | cis-safety-mutation | pwsh tools/run-mutation.ps1 | . | cis-safety-mutation | - | no | 3600 |
+
+## Hosted job setup
+
+The GitHub CI mutation job runs `tools/run-hosted-mutation.ps1` on its exact clean
+checkout. It uses the same profile to run the canary and full native scope with the
+declared resource limits, then checks the report source and conservative threshold.
+GitHub retains the native reports, assessments, and run records from
+`.cis/local/testing/mutation/hosted-<run-id>/` as CI evidence. The release smoke job
+depends on the successful mutation job.
+
+## Governed execution setup
+
+The governed CLI route in `tools/run-mutation.ps1` needs an approved CIS change
+and task, a permitted controller, and their finite work allocation. Keep the work
+ledger and representative pilot evidence in durable storage for the owning authority.
+A rerun uses the same accounting state, including consumed capacity and recovery holds.
+
+1. Make the authority and its retained accounting state available to the job.
+   Verify the binding with `cis agent work status <change> --task <task> --repo <authority>`.
+   An authorized controller records a newly approved allowance through
+   [work allocation](../manual/cis_agent_work.md#allocate). The profile's
+   timeout only bounds the mutation command.
+2. Set `CIS_WORK_AUTHORITY`, `CIS_WORK_CHANGE`, `CIS_WORK_TASK` and
+   `CIS_WORK_ACTOR` to the actual authority path, change, task and controller.
+   A nested job can inherit `CIS_WORK_PARENT_EXECUTION` from its live admitted
+   parent.
+3. Use the same authority and native runner path for the
+   [representative correctness pilot](../manual/cis_test_mutation_run.md#work-authority-and-expansion).
+   The controller records a checkpoint for the measured pilot evidence with
+   `cis agent work progress`. Run `pwsh tools/run-mutation.ps1` after the
+   candidate can use that current, settled pilot.
+
+A governed invocation in a clean checkout holds before native launch until its owner
+and allocation are available. It can report a mutation score after admission and
+native execution.
 
 ## Before a broad campaign
 

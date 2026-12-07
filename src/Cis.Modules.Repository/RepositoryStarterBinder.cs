@@ -4,6 +4,11 @@ namespace Cis.Modules.Repository;
 
 internal sealed partial class RepositoryStarterBinder
 {
+    private readonly ICisSchemaReferenceDiscovery? _schemaDiscovery;
+
+    public RepositoryStarterBinder(ICisSchemaReferenceDiscovery? schemaDiscovery = null)
+        => _schemaDiscovery = schemaDiscovery;
+
     private static readonly ReferenceFamily[] ReferenceFamilies =
     [
         new(
@@ -182,7 +187,7 @@ internal sealed partial class RepositoryStarterBinder
         if (classification.DeclaredStack is not null)
             artifacts.Add(new("configuration.engineering-stack", "configuration.engineering-stack", DeclaredEngineeringStack.Path,
                 DeclaredEngineeringStack.Render(classification.DeclaredStack), null));
-        var referenceSeeds = observedSeeds ?? RepositoryReferenceSeeder.Seed(repositoryPath, classification);
+        var referenceSeeds = observedSeeds ?? SeedReferences(repositoryPath, repositoryId, documentationRoot, classification);
 
         // The authority owns the cross-repository vocabulary and may precede every implementation
         // repository in a greenfield workspace. Seed its complete governed starter set; participant
@@ -207,6 +212,13 @@ internal sealed partial class RepositoryStarterBinder
                 .Select(group => group.First())
                 .OrderBy(artifact => artifact.RelativePath, StringComparer.OrdinalIgnoreCase)
                 .ToArray());
+    }
+
+    internal IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<string>>> SeedReferences(string repositoryPath,
+        string repositoryId, string documentationRoot, RepositoryClassification classification)
+    {
+        var schema = _schemaDiscovery?.DiscoverSchema(new(repositoryPath, Path.Combine(repositoryPath, documentationRoot), repositoryId));
+        return RepositoryReferenceSeeder.Seed(repositoryPath, classification, schema);
     }
 
     internal static IReadOnlyList<RepositoryStarterArtifact> BindWorkspaceReferences(string repositoryId,
@@ -3467,7 +3479,8 @@ internal sealed partial class RepositoryStarterBinder
         2. Preserve stable IDs and update the nearest navigation and catalog entry.
         3. Update implementation and documentation together when behavior changes.
         4. Distinguish discovered, proposed, verified, deprecated, and withdrawn facts.
-        5. Run `cis docs validate --strict` before completion.
+        5. Preview affected documentation with `cis docs refresh --repo . --change <id>`. Review the proposed outputs and address coverage, ownership, or authored-content findings. Apply the reviewed plan under the existing change authorization with `--yes --plan-hash <hash>`.
+        6. Run `cis docs refresh --repo . --change <id> --check` against the final changes, then rebuild the affected graph. Use `--workspace <path>` for authority projections. Use `cis docs validate --strict` to investigate structural findings.
 
         ## Output Expectations
 
@@ -4178,7 +4191,7 @@ internal sealed partial class RepositoryStarterBinder
 
         1. Confirm the intended output exists and matches accepted behavior, ownership and exclusions under the canonical code-quality standard. Inspect actual source/callers and the existing review's necessity conclusion; passing tests do not justify unsupported responsibilities. Ordinary helpers need no extra document or human checkpoint.
         2. Check every acceptance criterion against direct evidence.
-        3. Confirm required specifications and references changed with behavior.
+        3. Check required documentation against final sources with `cis docs refresh --repo . --change <id> --check` or the workspace equivalent. Resolve required findings and refresh the affected graph before capturing completion evidence.
         4. Verify deterministic checks and independent assurance requirements.
         5. Retain current applicable graph, CIS dependency, standards, skill, review and verification assessments when their material basis is unchanged. Refresh only affected or unresolved portions, preserve human customizations and adopted alternatives, and apply authorized updates. Rebuild an affected stale graph or preview relevant reconciliation where needed; an unrelated edit or bookkeeping update alone does not require repeating unaffected checks.
         6. Inventory required gates independently of configured commands. Failed, missing, stale and skipped applicable required gates block completion; justify inapplicability separately. Check scoped requirement-to-task-to-source-to-test-to-review traceability and resolve required findings. Record an honest disposition for optional advice without a compulsory correction loop.

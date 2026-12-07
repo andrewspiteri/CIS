@@ -182,7 +182,8 @@ public sealed partial class AgentWorkLedgerTests
                 var attributes = ExistingAttributes(path);
                 if (attributes is null) continue;
                 Assert.True(attributes.Value.HasFlag(FileAttributes.ReparsePoint), "Owned alias cleanup must never delete an ordinary replacement.");
-                Directory.Delete(path, recursive: false);
+                if (OperatingSystem.IsWindows()) Directory.Delete(path, recursive: false);
+                else File.Delete(path);
                 Assert.Null(ExistingAttributes(path));
             }
         }

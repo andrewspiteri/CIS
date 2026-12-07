@@ -5,7 +5,8 @@ namespace Cis.Modules.Plan;
 /// <summary>Applies the shared completion contract independently to every owned story participant.</summary>
 public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver resolver, ICisEngineeringAssessment assessment,
     ICisGraphSnapshotReader graph, IEnumerable<ICisRepositoryDoctorCheck> checks,
-    ICisEngineeringTaskContractReader? taskContracts = null) : ICisStoryEngineeringCompletion
+    ICisEngineeringTaskContractReader? taskContracts = null,
+    ICisDocumentationMaintenance? documentation = null) : ICisStoryEngineeringCompletion
 {
     public IReadOnlyList<CisStoryCompletionContext> Assess(CisStoryTaskWork work, bool prepare)
     {
@@ -88,6 +89,13 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
             { result.Add(new(repository.Id, relative, null, [error.Message])); }
         }
         if (!prepare)
+        {
+            try { CheckDocumentation(work, result); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+            {
+                for (var index = 0; index < result.Count; index++)
+                    result[index] = result[index] with { Errors = [.. result[index].Errors, "Documentation scope could not be verified. Inspect the workspace and canonical task association."] };
+            }
             foreach (var (context, digest, index) in identities)
             {
                 try
@@ -98,6 +106,32 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
                 { result[index] = result[index] with { Errors = [.. result[index].Errors, error.Message] }; }
             }
+        }
         return result;
+    }
+
+    private void CheckDocumentation(CisStoryTaskWork work, List<CisStoryCompletionContext> contexts)
+    {
+        if (contexts.Count == 0) return;
+        if (documentation is null)
+        {
+            for (var index = 0; index < contexts.Count; index++)
+                if (contexts[index].AdoptionStatus == "required")
+                    contexts[index] = contexts[index] with { Errors = [.. contexts[index].Errors,
+                        "Documentation readiness verification is unavailable for the adopted completion gate."] };
+            return;
+        }
+        var workspace = File.Exists(Path.Combine(work.WorkspacePath, ".cis/workspace.yml"));
+        var changeId = work.ForCanonicalGate().ChangeId;
+        var ownedIds = work.Repositories.Where(repository => repository.IsProductOwned).Select(repository => repository.Id).ToArray();
+        var workspaceReport = workspace && ownedIds.Length > 0 ? documentation.CheckWorkspace(work.WorkspacePath, changeId, ownedIds) : null;
+        for (var index = 0; index < contexts.Count; index++)
+        {
+            var repository = work.Repositories[index];
+            if (!repository.IsProductOwned) continue;
+            var report = workspaceReport ?? documentation.Check(repository.RepositoryPath, changeId: changeId);
+            var errors = CisDocumentationCompletion.BlockingErrors(report);
+            if (errors.Count > 0) contexts[index] = contexts[index] with { Errors = [.. contexts[index].Errors, .. errors] };
+        }
     }
 }

@@ -10,7 +10,8 @@ using Cis.Modules.Repository;
 
 namespace Cis.Modules.References;
 
-public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistrar, ICisBrdSourceEvidenceProvider
+public sealed partial class SourceEvidenceProjectionService : ICisSourceEvidenceRegistrar, ICisBrdSourceEvidenceProvider,
+    ICisConceptualModelAssessment
 {
     private const long MaximumPackageBytes = 32 * 1024 * 1024;
     private const long MaximumXmlBytes = 16 * 1024 * 1024;
@@ -45,25 +46,35 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             diagnostics.Add("ERROR: Assessment must be Unreviewed, Reference, Adopted, or Rejected.");
         if (string.IsNullOrWhiteSpace(request.Actor)) diagnostics.Add("ERROR: Actor is required.");
         if (string.IsNullOrWhiteSpace(request.Rationale)) diagnostics.Add("ERROR: Rationale is required.");
-        string? absolute; string? relative; string format; string digest;
+        string? relative; string format; string digest;
+        SuppliedHtmlWrapper? validatedWrapper = null;
         if (TryResolveDirectory(request.SourcePath, context.RepositoryPath, out var directory))
         {
             if (!TryResolveRepositorySource(context, directory!, out relative, out var graph, diagnostics))
                 return RegistrationError(diagnostics, context);
-            absolute = directory;
             format = "repository";
             digest = graph!.Build.Id;
         }
         else
         {
-            if (!TryResolveSource(context, request.SourcePath, out absolute, out relative, diagnostics))
+            if (!TryResolveSource(context, request.SourcePath, out var absolute, out relative, diagnostics))
                 return RegistrationError(diagnostics, context);
             format = Format(absolute!);
-            digest = ShaFile(absolute!);
+            if (format == "html-wrapper")
+            {
+                try { validatedWrapper = SuppliedHtmlDocumentReader.ReadWithDigest(absolute!); }
+                catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    diagnostics.Add($"ERROR: Could not project the supplied HTML wrapper. {exception.Message}");
+                    return RegistrationError(diagnostics, context);
+                }
+            }
+            digest = validatedWrapper?.Digest ?? ShaFile(absolute!);
         }
         if (diagnostics.Count > 0) return RegistrationError(diagnostics, context);
         var id = StableId(context.RepositoryId, relative!);
         var entries = ReadRegistry(context, diagnostics).ToList();
+        if (diagnostics.Count > 0) return RegistrationError(diagnostics, context);
         var existing = entries.FindIndex(item => item.Id == id);
         if (existing >= 0)
         {
@@ -82,19 +93,33 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
                 request.Assessment, request.Actor.Trim(), UtcNow(), request.Rationale.Trim()));
         }
 
-        if (!EnsureCatalog(context, diagnostics)) return RegistrationError(diagnostics, context);
-        WriteRegistry(context, entries);
-        var built = Build(context.RepositoryPath, id);
-        var state = built.Sources.FirstOrDefault();
-        diagnostics.AddRange(built.Diagnostics);
+        var entry = entries.Single(item => item.Id == id);
+        var catalogUpdated = false;
+        SourceEvidenceState state;
+        try
+        {
+            state = BuildOne(context, entry, diagnostics, validatedWrapper);
+            if (diagnostics.Any(item => item.StartsWith("ERROR:", StringComparison.Ordinal)))
+                return RegistrationError(diagnostics, context);
+            if (!EnsureCatalog(context, diagnostics, out catalogUpdated))
+                return RegistrationError(diagnostics, context);
+            WriteRegistry(context, entries);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            diagnostics.Add($"ERROR: Could not complete source registration for {id}: {exception.Message}");
+            if (catalogUpdated)
+                diagnostics.Add($"WARNING: The documentation catalog was updated at {Relative(context, context.CatalogPath)}.");
+            return RegistrationError(diagnostics, context);
+        }
         return new CisSourceEvidenceRegistration(
-            diagnostics.Any(item => item.StartsWith("ERROR:", StringComparison.Ordinal)) ? "invalid" : state?.Status ?? "registered",
+            state.Status,
             id,
             relative,
-            entries.Single(item => item.Id == id).RegisteredDigest,
-            state?.DetectedDigest,
+            entry.RegisteredDigest,
+            state.DetectedDigest,
             Relative(context, RegistryPath(context)),
-            state?.ProjectionPath,
+            state.ProjectionPath,
             diagnostics.Distinct(StringComparer.Ordinal).ToArray());
     }
 
@@ -110,7 +135,6 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         var status = Status(repositoryPath, registration.SourceId);
         return status with
         {
-            Status = registration.Status,
             RegistryPath = registration.RegistryPath,
             Diagnostics = registration.Diagnostics.Concat(status.Diagnostics).Distinct(StringComparer.Ordinal).ToArray(),
             Applied = true,
@@ -172,7 +196,7 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         if (index < 0) diagnostics.Add($"ERROR: Source evidence '{sourceId}' is not registered.");
         if (diagnostics.Count > 0) return new SourceEvidenceResult("invalid", context.RepositoryPath,
             Relative(context, RegistryPath(context)), [], diagnostics, false);
-        var current = InspectOne(context, entries[index], diagnostics);
+        var current = InspectOne(context, entries[index], diagnostics, validateWrapper: true);
         if (current.DetectedDigest is null) return new SourceEvidenceResult("invalid", context.RepositoryPath,
             Relative(context, RegistryPath(context)), [current], diagnostics, false);
         if (!yes) return new SourceEvidenceResult("confirmation-required", context.RepositoryPath,
@@ -185,9 +209,20 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             RegisteredAtUtc = UtcNow(),
             Rationale = reason.Trim(),
         };
-        if (!EnsureCatalog(context, diagnostics))
-            return new SourceEvidenceResult("collision", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
-        WriteRegistry(context, entries);
+        var catalogUpdated = false;
+        try
+        {
+            if (!EnsureCatalog(context, diagnostics, out catalogUpdated))
+                return new SourceEvidenceResult("collision", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
+            WriteRegistry(context, entries);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            diagnostics.Add($"ERROR: Could not accept source evidence {sourceId}: {exception.Message}");
+            if (catalogUpdated)
+                diagnostics.Add($"WARNING: The documentation catalog was updated at {Relative(context, context.CatalogPath)}.");
+            return new SourceEvidenceResult("invalid", context.RepositoryPath, Relative(context, RegistryPath(context)), [current], diagnostics, false);
+        }
         var accepted = current with { RegisteredDigest = current.DetectedDigest, Status = "current", MaterialToBrd = false };
         return new SourceEvidenceResult("accepted", context.RepositoryPath, Relative(context, RegistryPath(context)),
             [accepted], diagnostics, true);
@@ -209,9 +244,10 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         }).ToArray();
     }
 
-    private SourceEvidenceState BuildOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics)
+    private SourceEvidenceState BuildOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics,
+        SuppliedHtmlWrapper? validatedWrapper = null)
     {
-        string currentDigest;
+        string? currentDigest = null;
         Projection projection;
         if (entry.Format == "repository")
         {
@@ -228,8 +264,20 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
                 diagnostics.Add($"ERROR: Registered source is missing or unsafe: {entry.Id} {entry.SourcePath}");
                 return State(entry, null, "missing", true, null, diagnostics);
             }
-            currentDigest = ShaFile(source);
-            try { projection = Extract(source, entry); }
+            try
+            {
+                if (entry.Format == "html-wrapper")
+                {
+                    var wrapper = validatedWrapper ?? SuppliedHtmlDocumentReader.ReadWithDigest(source);
+                    currentDigest = wrapper.Digest;
+                    projection = RenderSuppliedHtml(wrapper.Documents, entry);
+                }
+                else
+                {
+                    currentDigest = ShaFile(source);
+                    projection = Extract(source, entry);
+                }
+            }
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or XmlException)
             {
                 diagnostics.Add($"ERROR: Could not project {entry.Id}: {exception.Message}");
@@ -237,6 +285,11 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             }
         }
         var projectionDirectory = ProjectionDirectory(context, entry.Id);
+        if (!IsSafeProjection(context, projectionDirectory))
+        {
+            diagnostics.Add($"ERROR: Local projection files for {entry.Id} are unsafe.");
+            return State(entry, currentDigest, "invalid", true, null, diagnostics);
+        }
         Directory.CreateDirectory(projectionDirectory);
         var mapPath = Path.Combine(projectionDirectory, "source-map.json");
         var manifestPath = Path.Combine(projectionDirectory, "manifest.json");
@@ -269,15 +322,19 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             status = currentDigest == entry.RegisteredDigest ? "current" : "changed",
             materialToBrd = material,
             builtAtUtc = UtcNow(),
-            extractor = "cis-source-evidence/2",
+            extractor = entry.Format == "html-wrapper" ? "cis-source-evidence/html-wrapper/1" : "cis-source-evidence/2",
             contentDigest = ShaText(projection.Markdown),
             sourceMapDigest = ShaFile(mapPath),
+            projectionLimitations = projection.Limitations,
         });
+        var limitations = projection.Limitations ?? [];
+        diagnostics.AddRange(limitations.Select(item => $"WARNING: {entry.Id} {item}"));
         return State(entry, currentDigest, currentDigest == entry.RegisteredDigest ? "current" : "changed",
-            material && currentDigest != entry.RegisteredDigest, Relative(context, projectionDirectory), []);
+            material && currentDigest != entry.RegisteredDigest, Relative(context, projectionDirectory), limitations);
     }
 
-    private SourceEvidenceState InspectOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics)
+    private SourceEvidenceState InspectOne(CisRepositoryContext context, SourceEvidenceEntry entry, List<string> diagnostics,
+        bool validateWrapper = false)
     {
         string detected;
         if (entry.Format == "repository")
@@ -300,15 +357,34 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
                 diagnostics.Add($"ERROR: Registered source is missing or unsafe: {entry.Id} {entry.SourcePath}");
                 return State(entry, null, "missing", true, null, diagnostics);
             }
-            detected = ShaFile(source);
+            try
+            {
+                detected = validateWrapper && entry.Format == "html-wrapper"
+                    ? SuppliedHtmlDocumentReader.ReadWithDigest(source).Digest
+                    : ShaFile(source);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                diagnostics.Add($"ERROR: Could not inspect {entry.Id}: {exception.Message}");
+                return State(entry, null, "invalid", true, null, diagnostics);
+            }
         }
         var projection = ProjectionDirectory(context, entry.Id);
+        if (!IsSafeProjection(context, projection))
+        {
+            diagnostics.Add($"ERROR: Local projection files for {entry.Id} are unsafe.");
+            return State(entry, detected, "invalid", true, null, diagnostics);
+        }
         var diffPath = Path.Combine(projection, "diff.json");
         var manifestPath = Path.Combine(projection, "manifest.json");
+        var projectionCurrent = (entry.Format == "html-wrapper" || detected != entry.RegisteredDigest)
+            && File.Exists(manifestPath) && ReadManifestDigest(manifestPath) == detected;
+        var limitations = entry.Format == "html-wrapper" && projectionCurrent ? ReadProjectionLimitations(manifestPath) : [];
+        diagnostics.AddRange(limitations.Select(item => $"WARNING: {entry.Id} {item}"));
         var material = false;
         if (detected != entry.RegisteredDigest)
         {
-            if (!File.Exists(manifestPath) || ReadManifestDigest(manifestPath) != detected)
+            if (!projectionCurrent)
                 diagnostics.Add($"WARNING: Projection for {entry.Id} is stale. Run `cis references source build --id {entry.Id}`.");
             else if (File.Exists(diffPath))
             {
@@ -317,13 +393,14 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             }
         }
         return State(entry, detected, detected == entry.RegisteredDigest ? "current" : "changed", material,
-            Directory.Exists(projection) ? Relative(context, projection) : null, []);
+            Directory.Exists(projection) ? Relative(context, projection) : null, limitations);
     }
 
-    private static Projection Extract(string path, SourceEvidenceEntry entry)
-        => Path.GetExtension(path).Equals(".docx", StringComparison.OrdinalIgnoreCase)
-            ? ExtractDocx(path, entry)
-            : ExtractText(path, entry);
+    private static Projection Extract(string path, SourceEvidenceEntry entry) => Format(path) switch
+    {
+        "docx" => ExtractDocx(path, entry),
+        _ => ExtractText(path, entry),
+    };
 
     private static Projection ExtractText(string path, SourceEvidenceEntry entry)
     {
@@ -570,7 +647,7 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         var output = new StringBuilder(); output.AppendLine("---"); output.AppendLine("type: source-evidence-projection");
         output.AppendLine("authority: derived"); output.AppendLine($"source_id: {entry.Id}");
         output.AppendLine($"source_path: {JsonSerializer.Serialize(entry.SourcePath)}"); output.AppendLine("---"); output.AppendLine();
-        output.AppendLine($"# Source projection: {Path.GetFileName(entry.SourcePath)}"); output.AppendLine();
+        output.AppendLine($"# Source projection: {SourceFileLabel(entry)}"); output.AppendLine();
         output.AppendLine("> Generated routing projection. The registered source file remains authoritative."); output.AppendLine(); return output;
     }
 
@@ -578,7 +655,8 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
     {
         var headings = Regex.Matches(projection.Markdown, "(?m)^#{1,6}\\s+(.+)$").Select(item => item.Groups[1].Value).Skip(1).Take(20).ToArray();
         var synopsis = projection.Anchors.FirstOrDefault()?.Text ?? "No paragraph summary available.";
-        return $"---\ntype: source-evidence-index-card\nauthority: derived\nsource_id: {entry.Id}\n---\n\n# {Path.GetFileName(entry.SourcePath)}\n\n" +
+        if (entry.Format == "html-wrapper") synopsis = SafeSourceText(synopsis);
+        return $"---\ntype: source-evidence-index-card\nauthority: derived\nsource_id: {entry.Id}\n---\n\n# {SourceFileLabel(entry)}\n\n" +
             $"- Source: `{entry.SourcePath}`\n- Format: {entry.Format}\n- Digest: `{digest}`\n- Paragraph anchors: {projection.Anchors.Count}\n\n" +
             $"## Routing synopsis\n\n{synopsis}\n\n## Sections\n\n" + (headings.Length == 0 ? "- Document body\n" : string.Join('\n', headings.Select(item => "- " + item)) + "\n");
     }
@@ -629,10 +707,13 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         { diagnostics.Add("ERROR: Linked source evidence is not accepted."); return false; }
         var name = Path.GetFileName(absolute); var extension = Path.GetExtension(name).ToLowerInvariant();
         if (name.StartsWith(".", StringComparison.Ordinal) || name.Contains("secret", StringComparison.OrdinalIgnoreCase)
-            || extension is not (".docx" or ".md" or ".txt"))
-        { diagnostics.Add("ERROR: Source evidence must be a non-secret .docx, .md, or .txt file."); return false; }
+            || extension is not (".docx" or ".md" or ".txt" or ".json"))
+        { diagnostics.Add("ERROR: Source evidence must be a non-secret .docx, .md, .txt, or supplied HTML .json file."); return false; }
         if (new FileInfo(absolute).Length > MaximumPackageBytes)
         { diagnostics.Add($"ERROR: Source evidence exceeds {MaximumPackageBytes} bytes."); return false; }
+        if (extension == ".json" && (CisPathSafety.IsUnderRoot(Path.Combine(context.RepositoryPath, ".cis", "local"), absolute)
+            || CisPathSafety.IsUnderRoot(Path.Combine(context.RepositoryPath, ".git"), absolute)))
+        { diagnostics.Add("ERROR: Supplied HTML wrappers must be authored source files outside generated cache and Git directories."); return false; }
         relative = Relative(context, absolute); return true;
     }
 
@@ -724,15 +805,17 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         WriteAtomic(RegistryPath(context), builder.ToString());
     }
 
-    private bool EnsureCatalog(CisRepositoryContext context, List<string> diagnostics)
+    private bool EnsureCatalog(CisRepositoryContext context, List<string> diagnostics, out bool updated)
     {
+        updated = false;
         if (!File.Exists(context.CatalogPath))
         {
             diagnostics.Add("ERROR: Documentation catalog is missing: " + Relative(context, context.CatalogPath));
             return false;
         }
         var path = Relative(context, RegistryPath(context));
-        var merge = _catalogMerger.Merge(context.RepositoryId, File.ReadAllText(context.CatalogPath),
+        var current = File.ReadAllText(context.CatalogPath);
+        var merge = _catalogMerger.Merge(context.RepositoryId, current,
             [new CatalogArtifactEntry($"{context.RepositoryId}:reference:source-evidence", path,
                 "source-evidence-registry", "active", "canonical")]);
         if (merge.Collisions.Count > 0)
@@ -740,8 +823,11 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
             diagnostics.AddRange(merge.Collisions.Select(item => "ERROR: " + item));
             return false;
         }
-        if (!string.Equals(merge.Content, File.ReadAllText(context.CatalogPath), StringComparison.Ordinal))
-            WriteAtomic(context.CatalogPath, merge.Content);
+        if (!string.Equals(merge.Content, current, StringComparison.Ordinal))
+        {
+            WriteAtomic(context.CatalogPath, merge.Content, expectedContent: current);
+            updated = true;
+        }
         return true;
     }
 
@@ -768,22 +854,42 @@ public sealed class SourceEvidenceProjectionService : ICisSourceEvidenceRegistra
         => new("invalid", null, null, null, null, context is null ? null : Relative(context, RegistryPath(context)), null, errors.ToArray());
     private static string RegistryPath(CisRepositoryContext context) => CisProductDocumentPaths.Resolve(context.DocumentationPath, "references", RegistryFileName);
     private static string ProjectionDirectory(CisRepositoryContext context, string id) => Path.Combine(context.RepositoryPath, ".cis", "local", "references", id);
+    private static bool IsSafeProjection(CisRepositoryContext context, string directory)
+        => CisPathSafety.IsUnderRoot(Path.Combine(context.RepositoryPath, ".cis", "local", "references"), directory)
+           && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, directory)
+           && new[] { "content.md", "source-map.json", "index-card.md", "diff.json", "manifest.json" }
+               .All(name => !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, Path.Combine(directory, name)));
+    private static string SourceFileLabel(SourceEvidenceEntry entry)
+        => entry.Format == "html-wrapper" ? SafeSourceText(Path.GetFileName(entry.SourcePath)) : Path.GetFileName(entry.SourcePath);
     private static string StableId(string repositoryId, string path) => "BRD-SRC-" + Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(repositoryId + "\u001f" + path.Replace('\\', '/'))))[..12].ToLowerInvariant();
-    private static string Format(string path) => Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch { "md" => "markdown", var value => value };
+    private static string Format(string path) => Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch
+    { "md" => "markdown", "json" => "html-wrapper", var value => value };
     private static string Slug(string value) { var slug = Regex.Replace(value.Trim().ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-'); return slug.Length == 0 ? "section" : slug; }
     private static string Unique(string value, ISet<string> used) { var candidate = value; var suffix = 2; while (!used.Add(candidate)) candidate = value + "-" + suffix++; return candidate; }
     private static string Cell(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
     private static string Relative(CisRepositoryContext context, string path) => Path.GetRelativePath(context.RepositoryPath, path).Replace('\\', '/');
-    private static string ShaFile(string path) => "sha256:" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+    private static string ShaFile(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return "sha256:" + Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
     private static string ShaText(string value) => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     private string UtcNow() => _clock().ToUniversalTime().ToString("O");
     private static string? TryRepository(string path) { try { return Path.GetFullPath(path); } catch { return null; } }
     private static void WriteJson<T>(string path, T value) => WriteAtomic(path, JsonSerializer.Serialize(value, JsonOptions));
-    private static void WriteAtomic(string path, string content)
+    private static void WriteAtomic(string path, string content, string? expectedContent = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temporary, content.Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false)); File.Move(temporary, path, true);
+        try
+        {
+            File.WriteAllText(temporary, content.Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
+            if (expectedContent is not null && !string.Equals(File.ReadAllText(path), expectedContent, StringComparison.Ordinal))
+                throw new IOException("The documentation catalog changed during publication. Retry against the current catalog.");
+            File.Move(temporary, path, true);
+        }
+        finally { File.Delete(temporary); }
     }
-    private sealed record Projection(string Markdown, IReadOnlyList<SourceEvidenceAnchor> Anchors);
+    private sealed record Projection(string Markdown, IReadOnlyList<SourceEvidenceAnchor> Anchors,
+        IReadOnlyList<string>? Limitations = null, ConceptualProjection? ConceptualModel = null);
 }

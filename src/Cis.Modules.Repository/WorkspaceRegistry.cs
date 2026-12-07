@@ -30,6 +30,9 @@ public sealed class WorkspaceRegistry : ICisWorkspaceRegistry
     public CisWorkspaceResolution Resolve(string workspacePath)
         => Read(workspacePath, requireConfiguration: true);
 
+    public CisWorkspaceResolution ResolveForMaintenance(string workspacePath)
+        => Read(workspacePath, requireConfiguration: true, retainUnavailableParticipants: true);
+
     internal CisWorkspaceResolution ReadForImport(string workspacePath)
         => Read(workspacePath, requireConfiguration: false);
 
@@ -73,7 +76,7 @@ public sealed class WorkspaceRegistry : ICisWorkspaceRegistry
         File.Move(temporaryPath, path, overwrite: true);
     }
 
-    private CisWorkspaceResolution Read(string workspacePath, bool requireConfiguration)
+    private CisWorkspaceResolution Read(string workspacePath, bool requireConfiguration, bool retainUnavailableParticipants = false)
     {
         var errors = new List<string>();
         if (!TryResolveWorkspace(workspacePath, errors, out var resolvedWorkspace))
@@ -188,6 +191,12 @@ public sealed class WorkspaceRegistry : ICisWorkspaceRegistry
             var resolution = _repositoryResolver.Resolve(repositoryPath);
             if (!resolution.IsSuccess || resolution.Context is null)
             {
+                if (retainUnavailableParticipants && role == "participant")
+                {
+                    repositories.Add(new(entry.Id.Trim(), repositoryPath, Normalize(entry.DocumentationRoot),
+                        role, participation, relationship, components));
+                    continue;
+                }
                 errors.AddRange(resolution.Errors.Select(error => $"Workspace repository '{entry.Id}': {error}"));
                 continue;
             }

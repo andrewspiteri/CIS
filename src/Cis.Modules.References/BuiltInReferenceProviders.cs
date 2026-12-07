@@ -1,6 +1,10 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using Cis.Abstractions;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cis.Modules.References;
 
@@ -77,26 +81,19 @@ internal sealed class ConfigurationReferenceProvider : BuiltInReferenceProvider
             (DotNetValue, m => (m.Groups["key"].Value, m.Groups["key"].Value, Aliases(m.Groups["key"].Value))),
             (EnvironmentValue, m => (m.Groups["key"].Value, m.Groups["key"].Value, Aliases(m.Groups["key"].Value))),
         };
-        if (source.RelativePath.EndsWith(".cis/repository.yml", StringComparison.OrdinalIgnoreCase)
-            || Path.GetFileName(source.RelativePath).StartsWith("appsettings", StringComparison.OrdinalIgnoreCase)
+        if (Path.GetFileName(source.RelativePath).StartsWith("appsettings", StringComparison.OrdinalIgnoreCase)
             || Path.GetFileName(source.RelativePath).Contains("config", StringComparison.OrdinalIgnoreCase))
         {
             patterns.Add((YamlRoot, m => (m.Groups["key"].Value, m.Groups["key"].Value, Aliases(m.Groups["key"].Value))));
             if (source.RelativePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    using var document = JsonDocument.Parse(source.Content);
-                    return FlattenJson(source, document.RootElement, null)
-                        .Concat(Match(source, patterns.ToArray())).DistinctBy(Key).ToArray();
-                }
-                catch (JsonException) { }
+                using var document = JsonDocument.Parse(source.Content, new JsonDocumentOptions
+                    { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                return FlattenJson(source, document.RootElement, null)
+                    .Concat(Match(source, patterns.ToArray())).DistinctBy(Key).ToArray();
             }
         }
-        var matches = Match(source, patterns.ToArray());
-        if (source.RelativePath.EndsWith(".cis/repository.yml", StringComparison.OrdinalIgnoreCase))
-            return matches.Where(item => item.Identity is "schema_version" or "documentation_root").ToArray();
-        return matches;
+        return Match(source, patterns.ToArray());
     }
 
     private IReadOnlyList<CisReferenceObservation> FlattenJson(CisReferenceSourceFile source, JsonElement element, string? prefix)
@@ -106,7 +103,8 @@ internal sealed class ConfigurationReferenceProvider : BuiltInReferenceProvider
         foreach (var property in element.EnumerateObject())
         {
             var key = string.IsNullOrWhiteSpace(prefix) ? property.Name : $"{prefix}:{property.Name}";
-            result.Add(new(Kind, key, key, source.RelativePath, null, Aliases(key, property.Name)));
+            result.Add(new(Kind, key, key, source.RelativePath, null, Aliases(key, property.Name),
+                new Dictionary<string, string> { ["valueKind"] = property.Value.ValueKind.ToString() }));
             result.AddRange(FlattenJson(source, property.Value, key));
         }
         return result;
@@ -166,13 +164,79 @@ internal sealed class ProjectionReferenceProvider : TypeReferenceProvider
 internal sealed class WorkflowStateReferenceProvider : BuiltInReferenceProvider
 {
     private static readonly Regex Stable = new("(?<![A-Za-z0-9_-])(?<key>(?:WF|STATE)-[A-Z0-9][A-Z0-9_-]*)(?![A-Za-z0-9_-])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Enum = new("\\benum\\s+(?<name>[A-Za-z_][A-Za-z0-9_]*(?:State|Status))\\b", RegexOptions.Compiled);
     public override string Kind => "workflow-state-dictionary";
     public override string Description => "Workflow and lifecycle state identities.";
     public override IReadOnlyList<CisReferenceObservation> Discover(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
-        => Match(source,
-            (Stable, m => (m.Groups["key"].Value, m.Groups["key"].Value, Aliases(m.Groups["key"].Value))),
-            (Enum, m => (m.Groups["name"].Value, m.Groups["name"].Value, Aliases(m.Groups["name"].Value))));
+        => Discover(source, out _);
+
+    internal IReadOnlyList<CisReferenceObservation> Discover(CisReferenceSourceFile source, out string? limitation)
+    {
+        var observations = Match(source,
+            (Stable, match => (match.Groups["key"].Value, match.Groups["key"].Value, Aliases(match.Groups["key"].Value)))).ToList();
+        var workflowNames = new HashSet<string>(StringComparer.Ordinal);
+        var repeatedName = false;
+        limitation = null;
+        if (source.Content.Contains("enum", StringComparison.Ordinal))
+        {
+            if (source.RelativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                var tree = CSharpSyntaxTree.ParseText(source.Content);
+                var root = tree.GetRoot();
+                var trivia = root.DescendantTrivia().ToArray();
+                var unresolved = WorkflowStateCSharpConditionals.UnresolvedRanges(trivia, source.Content.Length);
+                foreach (var declaration in root.DescendantNodes().OfType<EnumDeclarationSyntax>()
+                    .Where(declaration => IsWorkflow(declaration.Identifier.ValueText)))
+                {
+                    if (unresolved.Any(range => range.OverlapsWith(declaration.Span)))
+                        limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
+                    if (declaration.ContainsDiagnostics)
+                    {
+                        limitation ??= "A C# workflow enum declaration could not be interpreted.";
+                        continue;
+                    }
+                    var line = 1 + tree.GetLineSpan(declaration.Identifier.Span).StartLinePosition.Line;
+                    Observe(declaration.Identifier.ValueText, declaration.Members.Select(member => member.Identifier.ValueText), line);
+                }
+                if (trivia.Where(item => item.RawKind == (int)SyntaxKind.DisabledTextTrivia
+                        && unresolved.Any(range => range.OverlapsWith(item.Span))).Any(ContainsWorkflowEnum))
+                    limitation = "Workflow enum coverage depends on unresolved C# preprocessor symbols.";
+            }
+            else
+            {
+                var declarations = WorkflowStateScriptEnums.Discover(source.Content, out limitation);
+                foreach (var declaration in declarations)
+                {
+                    var line = 1 + source.Content.AsSpan(0, declaration.Position).Count('\n');
+                    Observe(declaration.Name, declaration.Members, line);
+                }
+            }
+        }
+        if (repeatedName)
+            limitation ??= "More than one workflow declaration has the same name within one source file.";
+        return observations.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
+
+        void Observe(string workflow, IEnumerable<string> members, int line)
+        {
+            if (!workflowNames.Add(workflow)) repeatedName = true;
+            foreach (var state in members.Distinct(StringComparer.Ordinal))
+            {
+                var identity = workflow + "." + state;
+                observations.Add(new(Kind, identity, workflow, source.RelativePath, line, Aliases(identity),
+                    new Dictionary<string, string>(StringComparer.Ordinal) { ["workflow"] = workflow, ["state"] = state }));
+            }
+        }
+    }
+
+    private static bool ContainsWorkflowEnum(Microsoft.CodeAnalysis.SyntaxTrivia trivia)
+    {
+        var source = trivia.ToString();
+        return source.Contains("enum", StringComparison.Ordinal)
+            && CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>()
+                .Any(declaration => IsWorkflow(declaration.Identifier.ValueText));
+    }
+
+    private static bool IsWorkflow(string name)
+        => name.EndsWith("State", StringComparison.Ordinal) || name.EndsWith("Status", StringComparison.Ordinal);
 }
 
 internal sealed class StableLiteralReferenceProvider : BuiltInReferenceProvider
@@ -193,7 +257,6 @@ internal sealed class StableLiteralReferenceProvider : BuiltInReferenceProvider
 
 internal sealed class PackageReferenceProvider : BuiltInReferenceProvider
 {
-    private static readonly Regex XmlPackage = new("<PackageReference\\s+Include=\"(?<name>[^\"]+)\"", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     public override string Kind => "package-catalogue";
     public override string Description => "Declared build and runtime package dependencies.";
     public override bool Supports(string relativePath)
@@ -206,27 +269,59 @@ internal sealed class PackageReferenceProvider : BuiltInReferenceProvider
     public override IReadOnlyList<CisReferenceObservation> Discover(CisReferenceDiscoveryContext context, CisReferenceSourceFile source)
     {
         var component = Component(source.RelativePath, source.Content);
-        var result = Match(source, (XmlPackage, m =>
+        if (!source.RelativePath.EndsWith("package.json", StringComparison.OrdinalIgnoreCase))
+            return DiscoverMsBuild(source, component);
+        var result = new List<CisReferenceObservation>();
+        using var document = JsonDocument.Parse(source.Content);
+        foreach (var section in new[] { "dependencies", "devDependencies", "peerDependencies", "optionalDependencies" })
         {
-            var package = m.Groups["name"].Value;
-            return ($"{package}@{component}", package, Aliases($"{package}@{component}"));
+            if (!document.RootElement.TryGetProperty(section, out var dependencies) || dependencies.ValueKind != JsonValueKind.Object) continue;
+            result.AddRange(dependencies.EnumerateObject().Select(item => new CisReferenceObservation(
+                Kind, $"{item.Name}@{component}", item.Name, source.RelativePath, null, Aliases($"{item.Name}@{component}"),
+                DependencyProperties(section, item.Value.ToString()))));
         }
-        )).ToList();
-        if (!source.RelativePath.EndsWith("package.json", StringComparison.OrdinalIgnoreCase)) return result;
-        try
-        {
-            using var document = JsonDocument.Parse(source.Content);
-            foreach (var section in new[] { "dependencies", "devDependencies", "peerDependencies", "optionalDependencies" })
-            {
-                if (!document.RootElement.TryGetProperty(section, out var dependencies) || dependencies.ValueKind != JsonValueKind.Object) continue;
-                result.AddRange(dependencies.EnumerateObject().Select(item => new CisReferenceObservation(
-                    Kind, $"{item.Name}@{component}", item.Name, source.RelativePath, null, Aliases($"{item.Name}@{component}"),
-                    new Dictionary<string, string> { ["dependencyClass"] = section, ["version"] = item.Value.ToString() })));
-            }
-        }
-        catch (JsonException) { }
-        return result.DistinctBy(Key).OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
+        return result.OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    private IReadOnlyList<CisReferenceObservation> DiscoverMsBuild(CisReferenceSourceFile source, string component)
+    {
+        using var input = new StringReader(source.Content);
+        using var reader = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        var document = XDocument.Load(reader, LoadOptions.SetLineInfo);
+        return document.Descendants().Where(element => element.Name.LocalName == "PackageReference")
+            .Select(element => (Element: element, Package: element.Attribute("Include")?.Value)).Where(item => !string.IsNullOrWhiteSpace(item.Package))
+            .Select(item =>
+            {
+                var package = item.Package!;
+                var identity = $"{package}@{component}";
+                var version = item.Element.Attribute("VersionOverride")?.Value ?? item.Element.Attribute("Version")?.Value
+                    ?? item.Element.Elements().FirstOrDefault(element => element.Name.LocalName == "Version")?.Value;
+                var groupCondition = item.Element.Parent?.Attribute("Condition")?.Value;
+                var itemCondition = item.Element.Attribute("Condition")?.Value;
+                var condition = !string.IsNullOrWhiteSpace(groupCondition) && !string.IsNullOrWhiteSpace(itemCondition)
+                    ? JsonSerializer.Serialize(new[] { groupCondition, itemCondition })
+                    : !string.IsNullOrWhiteSpace(groupCondition) ? groupCondition : itemCondition;
+                var properties = DependencyProperties("PackageReference", version);
+                if (!string.IsNullOrWhiteSpace(condition)) properties["conditionDigest"] = DigestValue(condition);
+                return new CisReferenceObservation(Kind, identity, package, source.RelativePath,
+                    ((IXmlLineInfo)item.Element).LineNumber, Aliases(identity), properties);
+            }).ToArray();
+    }
+
+    private static Dictionary<string, string> DependencyProperties(string dependencyClass, string? version)
+    {
+        var properties = new Dictionary<string, string> { ["dependencyClass"] = dependencyClass };
+        if (string.IsNullOrWhiteSpace(version)) return properties;
+        if (version.Length <= 128 && version.All(character => char.IsAsciiLetterOrDigit(character)
+                 || ".-_+~^<>=* !|()$[],".Contains(character)))
+            properties["version"] = version;
+        else
+            properties["versionDigest"] = DigestValue(version);
+        return properties;
+    }
+
+    private static string DigestValue(string value)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     private static string Component(string relativePath, string content)
     {

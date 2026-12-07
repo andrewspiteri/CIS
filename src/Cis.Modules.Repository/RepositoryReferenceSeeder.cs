@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Cis.Abstractions;
 
 namespace Cis.Modules.Repository;
 
@@ -89,7 +90,8 @@ internal static partial class RepositoryReferenceSeeder
 
     public static IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<string>>> Seed(
         string repositoryPath,
-        RepositoryClassification classification)
+        RepositoryClassification classification,
+        CisSchemaReferenceDiscovery? schema = null)
     {
         var files = EnumerateFiles(repositoryPath).ToArray();
         var seeds = new Dictionary<string, IReadOnlyList<IReadOnlyList<string>>>(StringComparer.Ordinal)
@@ -111,6 +113,16 @@ internal static partial class RepositoryReferenceSeeder
             ["traceability-matrix"] = SeedTraceability(classification),
         };
         EnrichTypeScriptBehavior(repositoryPath, files, classification, seeds);
+        if (schema is not null)
+        {
+            foreach (var family in schema.Observations.Where(CisSchemaReferenceRows.IsPhysical)
+                         .GroupBy(observation => observation.Kind, StringComparer.Ordinal))
+            {
+                var rows = family.OrderBy(observation => observation.Identity, StringComparer.Ordinal)
+                    .Select(CisSchemaReferenceRows.Render);
+                seeds[family.Key] = seeds.GetValueOrDefault(family.Key, []).Concat(rows).ToArray();
+            }
+        }
         return seeds;
     }
 
@@ -276,7 +288,7 @@ internal static partial class RepositoryReferenceSeeder
         return ConsolidateApiRows(rows);
     }
 
-    private static bool IsExpressSource(string path)
+    internal static bool IsExpressSource(string path)
     {
         var extension = Path.GetExtension(path);
         if (!extension.Equals(".ts", StringComparison.OrdinalIgnoreCase)

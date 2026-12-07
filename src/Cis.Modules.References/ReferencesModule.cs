@@ -14,6 +14,7 @@ public sealed class ReferencesModule : ICisModule
 
     public void RegisterServices(IServiceCollection services)
     {
+        services.AddSingleton<ICisReferenceProvider, DeclaredApiReferenceProvider>();
         services.AddSingleton<ICisReferenceProvider, ConfigurationReferenceProvider>();
         services.AddSingleton<ICisReferenceProvider, PermissionReferenceProvider>();
         services.AddSingleton<ICisReferenceProvider, CommandReferenceProvider>();
@@ -27,11 +28,15 @@ public sealed class ReferencesModule : ICisModule
         services.AddSingleton<ICisReferenceProvider, ModuleOwnershipReferenceProvider>();
         services.AddSingleton<ICisReferenceProvider, DataReferenceProvider>();
         services.AddSingleton<ICisReferenceProvider, ErdReferenceProvider>();
+        services.AddSingleton<ICisSchemaReferenceProvider, PostgreSqlSchemaDiscovery>();
         services.AddSingleton<ReferenceGovernanceService>();
+        services.AddSingleton<ICisReferenceAssessment>(provider => provider.GetRequiredService<ReferenceGovernanceService>());
+        services.AddSingleton<ICisSchemaReferenceDiscovery>(provider => provider.GetRequiredService<ReferenceGovernanceService>());
         services.AddSingleton<DocumentationCatalogMerger>();
         services.AddSingleton<SourceEvidenceProjectionService>();
         services.AddSingleton<ICisSourceEvidenceRegistrar>(provider => provider.GetRequiredService<SourceEvidenceProjectionService>());
         services.AddSingleton<ICisBrdSourceEvidenceProvider>(provider => provider.GetRequiredService<SourceEvidenceProjectionService>());
+        services.AddSingleton<ICisConceptualModelAssessment>(provider => provider.GetRequiredService<SourceEvidenceProjectionService>());
         services.AddSingleton<ICisRepositoryDoctorCheck, ReferenceDoctorCheck>();
     }
 
@@ -53,7 +58,7 @@ public sealed class ReferencesModule : ICisModule
         var source = new Command("source", "Register source documents and build deterministic Markdown routing projections.");
 
         var importCommand = new Command("import", "Register one source document or initialized repository and build its local projection.");
-        var file = new Option<string>("--file") { Required = true, Description = "A repository-owned .docx, .md, .txt, or initialized repository path." };
+        var file = new Option<string>("--file") { Required = true, Description = "A repository-owned .docx, .md, .txt, or UTF-8 .json wrapper with id, title and html fields, or an initialized repository path." };
         var assessment = new Option<string>("--assessment") { DefaultValueFactory = _ => "Reference", Description = "Unreviewed, Reference, Adopted, or Rejected." };
         var actor = new Option<string>("--actor") { Required = true }; var reason = new Option<string>("--reason") { Required = true };
         var importRepo = Repo(); var importFormat = Format();
@@ -114,7 +119,7 @@ public sealed class ReferencesModule : ICisModule
 
     private static Command Diff(ReferenceGovernanceService service)
     {
-        var command = new Command("diff", "Compare governed references and source identities with a Git baseline.");
+        var command = new Command("diff", "Compare governed references and semantic source facts with a Git baseline without writing files.");
         var baseline = new Option<string>("--base") { Description = "Required Git commit, branch, or tag baseline.", Required = true };
         var repo = Repo(); var format = Format(); command.Options.Add(baseline); command.Options.Add(repo); command.Options.Add(format);
         command.SetAction(parse => Render(service.Diff(parse.GetValue(repo)!, parse.GetValue(baseline)!), parse.GetValue(format)!, "diff"));
@@ -124,7 +129,7 @@ public sealed class ReferencesModule : ICisModule
     private static Command Reconcile(ReferenceGovernanceService service)
     {
         var command = new Command("reconcile", "Add reviewed source identities to supported canonical reference tables without replacing existing rows.");
-        var kind = new Option<string[]>("--kind") { Description = "Optional supported kind; repeat as needed.", Arity = ArgumentArity.ZeroOrMore, AllowMultipleArgumentsPerToken = true };
+        var kind = new Option<string[]>("--kind") { Description = "Optional supported kind; repeat as needed. Select data-dictionary or erd explicitly for additive physical schema entries.", Arity = ArgumentArity.ZeroOrMore, AllowMultipleArgumentsPerToken = true };
         var yes = new Option<bool>("--yes") { Description = "Confirm the exact additive reconciliation." };
         var repo = Repo(); var format = Format(); command.Options.Add(kind); command.Options.Add(yes); command.Options.Add(repo); command.Options.Add(format);
         command.SetAction(parse => Render(service.Reconcile(parse.GetValue(repo)!, parse.GetValue(kind) ?? [], parse.GetValue(yes)), parse.GetValue(format)!, "reconcile"));

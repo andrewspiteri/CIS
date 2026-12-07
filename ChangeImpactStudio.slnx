@@ -75,5 +75,7 @@
   <Folder Name="/tools/">
     <Project Path="tools/Cis.MSTestAdapterCompat/Runtime/Cis.MSTestAdapterCompat.Runtime.csproj" />
     <Project Path="tools/Cis.MSTestAdapterCompat/Tool/Cis.MSTestAdapterCompat.Tool.csproj" />
+    <Project Path="tools/Cis.ProcessSafety.NativeFixture/Cis.ProcessSafety.NativeFixture.csproj" />
+    <Project Path="tools/Cis.Testing.NativeFixture/Cis.Testing.NativeFixture.csproj" />
   </Folder>
 </Solution>

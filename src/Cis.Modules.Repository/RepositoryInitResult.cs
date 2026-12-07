@@ -1,3 +1,5 @@
+using Cis.Abstractions;
+
 namespace Cis.Modules.Repository;
 
 public sealed record RepositoryInitResult(
@@ -21,6 +23,7 @@ public sealed record RepositoryInitResult(
     public RepositoryImportAssessment? ImportAssessment { get; init; }
     public IReadOnlyList<RepositoryImportPreview> ImportPreviews { get; init; } = [];
     public string? ImportPlanHash { get; init; }
+    public CisDocumentationMaintenanceReport? DocumentationMaintenance { get; init; }
 
     public int ExitCode => Errors.Count > 0
         ? 2

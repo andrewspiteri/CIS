@@ -10,6 +10,32 @@ namespace Cis.Modules.Agent.Tests;
 public sealed partial class AgentExecutionTests
 {
     [Fact]
+    public void NativeWork_CleanAuthorityReportsMissingOwnershipWithoutCreatingAccounting()
+    {
+        using var repository = AgentRepository.Create();
+        AdoptWorkControl(repository);
+        ICisNativeWorkController native = new AgentService(new CisRepositoryContextResolver());
+        var statePath = Path.Combine(repository.Path, AgentService.RootPath);
+        Assert.False(Directory.Exists(statePath));
+
+        var inspected = native.Inspect(repository.Path);
+        var admission = native.Admit(new(repository.Path, "native/clean-authority", "mutation-qualification", 30));
+        foreach (var result in new[] { inspected, admission })
+        {
+            Assert.True(result.Required);
+            Assert.False(result.Allowed);
+            Assert.Null(result.Scope);
+            Assert.Contains(result.Errors, error => error.Contains("one unambiguous approved owner and controller", StringComparison.Ordinal));
+        }
+
+        var invalidParent = native.Admit(new(repository.Path, "native/clean-authority", "mutation-qualification", 30,
+            new(ParentExecutionId: "native/nonexistent-parent")));
+        Assert.False(invalidParent.Allowed);
+        Assert.Contains(invalidParent.Errors, error => error.Contains("not a live, verified ancestor/controller", StringComparison.Ordinal));
+        Assert.False(Directory.Exists(statePath));
+    }
+
+    [Fact]
     public void NativeWork_FailedCanaryRetainsOriginalRestorationBeforeAnyPilotPhase()
     {
         using var repository = AgentRepository.Create();

@@ -1,13 +1,20 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Cis.Abstractions;
 
-public sealed record CisRepositoryInput(string Path, string Digest);
+public sealed record CisRepositoryInput(string Path, string Digest)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetainedDocumentationBase64 { get; init; }
+}
 
 /// <summary>Content identity for repository execution inputs, including uncommitted and newly added files.</summary>
 public static class CisExecutionIdentity
 {
+    public const int MaximumRetainedDocumentationBytes = 1024 * 1024;
+
     public static string? CaptureIfAdopted(CisRepositoryContext context)
         => CisEngineeringPolicy.Read(context.RepositoryPath)?.RequireTaskCompletion == true ? Capture(context) : null;
 
@@ -21,14 +28,15 @@ public static class CisExecutionIdentity
 
     /// <summary>Retains bounded input hashes using the same exclusions as execution identity.</summary>
     public static IReadOnlyList<CisRepositoryInput> CaptureInputs(CisRepositoryContext context, bool includeDossiers = false,
-        IReadOnlyList<string>? excludedRepositoryRoots = null)
+        IReadOnlyList<string>? excludedRepositoryRoots = null, bool retainDocumentation = false)
     {
         var root = context.RepositoryPath;
         var excluded = (excludedRepositoryRoots ?? []).Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)))
             .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         if (excluded.Any(path => !CisPathSafety.IsUnderRoot(root, path)))
             throw new InvalidDataException("An excluded nested repository must remain below the inventory root.");
-        var dossierRoot = context.DocumentationRoot.TrimEnd('/', '\\').Replace('\\', '/') + "/changes/";
+        var documentationPrefix = context.DocumentationRoot.TrimEnd('/', '\\').Replace('\\', '/') + "/";
+        var dossierRoot = documentationPrefix + "changes/";
         if (CisPathSafety.IsReparsePoint(root)) throw new InvalidDataException("Execution repository root must not be a linked path.");
         var files = new List<string>();
         var outputs = new CisExecutionOutputs(root);
@@ -52,11 +60,26 @@ public static class CisExecutionIdentity
             }
         }
         var inputs = new List<CisRepositoryInput>();
+        var catalogPath = Path.GetRelativePath(root, context.CatalogPath).Replace('\\', '/');
+        long remainingDocumentation = 8 * MaximumRetainedDocumentationBytes;
         foreach (var relative in files.Order(StringComparer.Ordinal))
         {
             var path = Path.Combine(root, relative);
-            if (new FileInfo(path).Length > 128L * 1024 * 1024) throw new InvalidDataException($"Execution input exceeds 128 MiB: {relative}");
             using var stream = File.OpenRead(path);
+            var length = stream.Length;
+            if (length > 128L * 1024 * 1024) throw new InvalidDataException($"Execution input exceeds 128 MiB: {relative}");
+            if (retainDocumentation && length <= Math.Min(MaximumRetainedDocumentationBytes, remainingDocumentation)
+                && (relative == catalogPath || relative.StartsWith(documentationPrefix + "references/", StringComparison.Ordinal)
+                    && relative.EndsWith(".md", StringComparison.OrdinalIgnoreCase)))
+            {
+                var bytes = new byte[checked((int)length)];
+                stream.ReadExactly(bytes);
+                if (stream.ReadByte() != -1) throw new InvalidDataException($"An execution input changed while being captured: {relative}");
+                remainingDocumentation -= bytes.Length;
+                inputs.Add(new(relative, Convert.ToHexStringLower(SHA256.HashData(bytes)))
+                    { RetainedDocumentationBase64 = Convert.ToBase64String(bytes) });
+                continue;
+            }
             var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
             inputs.Add(new(relative, hash));
         }

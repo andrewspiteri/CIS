@@ -9,6 +9,46 @@ namespace Cis.Modules.Delivery.Tests;
 public sealed partial class DeliveryWorkflowTests
 {
     [Fact]
+    public void TaskCompletionAndChangeCloseRequireCurrentDocumentationEvenWithoutEngineeringDefaults()
+    {
+        using var repository = TemporaryRepository.Create();
+        var maintenance = new DocumentationReadinessFixture();
+        var (services, change, imported) = ImportProportionateCompletion(repository,
+            "| VALUE-001 | backend | Replace the direct in-memory value. | Replacement returns the previous value. |",
+            documentation: maintenance);
+        var metadata = ((ICisDocumentationChangeScopeReader)services.Changes).Read(repository.Path, change.Id);
+        Assert.True(metadata.Valid);
+        Assert.Equal(change.RelativePath, metadata.EvidenceRoot);
+        var task = Assert.Single(imported.WorkItems);
+        var transition = new PlanTaskTransitionRequest(repository.Path, change.Id, task.Id, "InProgress",
+            "Synthetic implementer", "Verify the final documentation gate against the scoped change.");
+        Assert.Equal(0, services.Plans.TransitionTask(transition).ExitCode);
+        CompleteProportionateProtocolEvidence(services, change, task);
+
+        var blockedTask = services.Plans.TransitionTask(transition with { Status = "Complete" });
+        Assert.Contains(blockedTask.Errors, error => error.Contains("CIS-DOC-MAINT-005", StringComparison.Ordinal));
+        Assert.False(blockedTask.Applied);
+        maintenance.Ready = true;
+        var completedTask = services.Plans.TransitionTask(transition with { Status = "Complete" });
+        Assert.Equal(0, completedTask.ExitCode);
+
+        maintenance.Ready = false;
+        var blockedClose = services.Changes.Close(repository.Path, change.Id);
+        Assert.Equal("blocked", blockedClose.Status);
+        Assert.Contains(blockedClose.Errors, error => error.Contains("CIS-DOC-MAINT-005", StringComparison.Ordinal));
+        Assert.False(blockedClose.Applied);
+        maintenance.Ready = true;
+        Assert.Equal("closed", services.Changes.Close(repository.Path, change.Id).Status);
+        Assert.Equal(4, maintenance.Checks.Count);
+        Assert.All(maintenance.Checks, check =>
+        {
+            Assert.Equal(repository.Path, check.Repository);
+            Assert.Equal(change.BaselineKind == "git" ? change.Baseline : null, check.Base);
+            Assert.Equal(change.Id, check.Change);
+        });
+    }
+
+    [Fact]
     public void ProportionateCompletion_OneBackendTaskCompletesItsOwnChecksWithoutOverheadTasks()
     {
         using var repository = TemporaryRepository.Create();
@@ -171,10 +211,10 @@ public sealed partial class DeliveryWorkflowTests
     }
 
     private static (Services Services, ChangeDossier Change, PlanResult Imported) ImportProportionateCompletion(
-        TemporaryRepository repository, string requirements, bool engineering = false)
+        TemporaryRepository repository, string requirements, bool engineering = false, ICisDocumentationMaintenance? documentation = null)
     {
         if (!engineering) repository.Write(".cis/engineering-defaults.json", "{\"schemaVersion\":1,\"requireTaskCompletion\":false,\"additionalGates\":[]}");
-        var services = CreateServices(engineering: engineering);
+        var services = CreateServices(engineering: engineering, documentation: documentation);
         var change = Assert.IsType<ChangeDossier>(services.Changes.Create(new ChangeCreateRequest(repository.Path,
             "Bounded local behavior", "Complete only the accepted local behavior and its required checks.", [new ChangeRoot("orders-api", "component")])).Change);
         foreach (var finding in services.Impacts.Analyse(new(repository.Path, change.Id, [], 1, 100, false)).Findings)
@@ -196,5 +236,40 @@ public sealed partial class DeliveryWorkflowTests
         File.WriteAllText(path, File.ReadAllText(path).Replace("- [ ]", "- [x]", StringComparison.Ordinal)
             .Replace("| TODO | TODO | Not run | Record exact reproducible evidence. |",
                 "| Scoped protocol | Isolated completion fixture | Passed | Product and release qualification are separate. |", StringComparison.Ordinal));
+    }
+
+    private sealed class DocumentationReadinessFixture : ICisDocumentationMaintenance
+    {
+        public bool Ready { get; set; }
+        public bool PublicationReady { get; set; }
+        public List<(string Repository, string? Base, string? Change)> Checks { get; } = [];
+        public List<(string Workspace, string? Change, IReadOnlyList<string>? Repositories)> WorkspaceChecks { get; } = [];
+        public List<(string Workspace, string Change)> WorkspacePublications { get; } = [];
+
+        public CisDocumentationMaintenanceReport Check(string repositoryPath, string? baseRevision = null, string? changeId = null)
+        {
+            Checks.Add((repositoryPath, baseRevision, changeId));
+            return Report("repository", Ready);
+        }
+
+        public CisDocumentationMaintenanceReport CheckWorkspace(string workspacePath, string? changeId = null,
+            IReadOnlyList<string>? repositoryIds = null)
+        {
+            WorkspaceChecks.Add((workspacePath, changeId, repositoryIds));
+            return Report("workspace", Ready);
+        }
+
+        public CisDocumentationMaintenanceReport CheckWorkspacePublication(string workspacePath, string changeId)
+        {
+            WorkspacePublications.Add((workspacePath, changeId));
+            return Report("workspace", PublicationReady);
+        }
+
+        private static CisDocumentationMaintenanceReport Report(string scope, bool ready)
+        {
+            IReadOnlyList<CisDocumentationMaintenanceDiagnostic> diagnostics = ready ? []
+                : [new("CIS-DOC-MAINT-005", "fixture", "docs/cis/references/example.md", "The maintained reference is stale.", "Refresh its source facts.")];
+            return new("check", "checked", scope, false, ready, ready ? 0 : 5, null, [], diagnostics, [], []);
+        }
     }
 }

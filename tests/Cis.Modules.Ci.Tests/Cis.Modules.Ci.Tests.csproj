@@ -6,5 +6,5 @@
     <ProjectReference Include="..\..\src\Cis.Modules.Repository\Cis.Modules.Repository.csproj" />
     <ProjectReference Include="..\..\src\Cis.Host\Cis.Host.csproj" />
   </ItemGroup>
-  <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /><PackageReference Include="xunit.v3" /><PackageReference Include="xunit.runner.visualstudio" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /><PackageReference Include="xunit.v3.mtp-off" /><PackageReference Include="xunit.runner.visualstudio" /></ItemGroup>
 </Project>

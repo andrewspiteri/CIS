@@ -41,10 +41,70 @@ public sealed class CisProcessSafetyTests
         Assert.True(result.GetProperty("outputTruncated").GetBoolean());
     }
 
-    private static async Task<JsonDocument> RunFixture(string mode)
+    [Fact]
+    public void TimeoutStopsTheOwnedChildBeforeItCompletes()
+    {
+        var result = CisProcessSafety.Run(StartFixture("finish-delayed"), TimeSpan.FromMilliseconds(100),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.True(result.SafelyStopped);
+        Assert.Null(result.ExitCode);
+        Assert.Empty(result.StandardOutput);
+    }
+
+    [Fact]
+    public void CancellationReportsOwnedStartAndStopsTheChild()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var observed = 0;
+        var result = CisProcessSafety.Run(StartFixture("finish-delayed"), TimeSpan.FromSeconds(10), processStarted: process =>
+        {
+            observed = process.Id;
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+                Assert.True(CisProcessSafety.IsSameOrDescendant(process.Id, Environment.ProcessId));
+            Assert.False(CisProcessSafety.IsSameOrDescendant(process.Id, 0));
+            cancellation.Cancel();
+        }, cancellationToken: cancellation.Token);
+
+        Assert.True(observed > 1);
+        Assert.True(result.Cancelled);
+        Assert.False(result.TimedOut);
+        Assert.True(result.SafelyStopped);
+        Assert.Null(result.ExitCode);
+        Assert.Empty(result.StandardOutput);
+    }
+
+    [Fact]
+    public void StartCallbackFailureRethrowsAfterStoppingTheChild()
+    {
+        var failure = new InvalidOperationException("Controlled start callback failure.");
+        Process? child = null;
+        try
+        {
+            var observed = Assert.Throws<InvalidOperationException>(() =>
+                CisProcessSafety.Run(StartFixture("finish-delayed"), TimeSpan.FromSeconds(10), processStarted: process =>
+                {
+                    child = Process.GetProcessById(process.Id);
+                    throw failure;
+                }, cancellationToken: TestContext.Current.CancellationToken));
+
+            Assert.Same(failure, observed);
+            Assert.NotNull(child);
+            Assert.True(child.HasExited, "The owned process was still running after the start callback failed.");
+        }
+        finally
+        {
+            child?.Dispose();
+        }
+    }
+
+    private static ProcessStartInfo StartFixture(string mode)
     {
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-        var fixture = Path.Combine(AppContext.BaseDirectory, "process-safety-fixture", "Cis.ProcessSafety.NativeFixture.dll");
+        // The fixture uses the same helper DLL as the test host, including coverage instrumentation.
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Cis.ProcessSafety.NativeFixture.dll");
         var start = new ProcessStartInfo(dotnet)
         {
             RedirectStandardOutput = true,
@@ -54,7 +114,12 @@ public sealed class CisProcessSafetyTests
         };
         start.ArgumentList.Add(fixture);
         start.ArgumentList.Add(mode);
-        using var process = new Process { StartInfo = start };
+        return start;
+    }
+
+    private static async Task<JsonDocument> RunFixture(string mode)
+    {
+        using var process = new Process { StartInfo = StartFixture(mode) };
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Assert.True(process.Start());
         var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);

@@ -74,8 +74,42 @@ public sealed class PathAndArchiveSafetyTests
         Assert.False(CisPathSafety.TryResolveUnderRoot(root, Path.GetFullPath(Path.Combine(root, "file.txt")), out _));
         Assert.False(CisPathSafety.TryResolveUnderRoot("\0", "file.txt", out _));
         Assert.False(CisPathSafety.IsUnderRoot("\0", root));
+    }
+
+    [Fact]
+    public void ResolveUnderRoot_AppliesPlatformRulesToColons()
+    {
+        var root = TemporaryRoot("cis-path-tests");
+        var accepted = CisPathSafety.TryResolveUnderRoot(root, "docs/notes:review.md", out var resolved);
         if (OperatingSystem.IsWindows())
-            Assert.False(CisPathSafety.TryResolveUnderRoot(root, "safe:file.txt", out _));
+        {
+            Assert.False(accepted);
+            Assert.Empty(resolved);
+        }
+        else
+        {
+            Assert.True(accepted);
+            Assert.Equal(Path.Combine(Path.GetFullPath(root), "docs", "notes:review.md"), resolved);
+        }
+    }
+
+    [Fact]
+    public void ReparseChecksFailClosedForMissingDirectory()
+    {
+        var missing = TemporaryRoot("cis-missing-tree");
+        Assert.True(CisPathSafety.ContainsReparsePointInTree(missing));
+        Assert.True(CisPathSafety.IsReparsePoint(missing));
+    }
+
+    [Fact]
+    public void ReparseChecksFailClosedForOverlongLinuxPath()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var root = Path.GetTempPath();
+        var path = Path.Combine(root, new string('a', 5000));
+        Assert.Throws<PathTooLongException>(() => File.GetAttributes(path));
+        Assert.True(CisPathSafety.ContainsReparsePoint(root, path));
     }
 
     [Fact]
@@ -156,7 +190,7 @@ public sealed class PathAndArchiveSafetyTests
     }
 
     [Fact]
-    public void ProcessRunner_BoundsOutputAndTerminatesTimeouts()
+    public void ProcessRunner_BoundsOutput()
     {
         var output = Command("for /L %i in (1,1,500) do @echo 1234567890", "for i in $(seq 1 500); do echo 1234567890; done");
         var bounded = CisProcessSafety.Run(output, TimeSpan.FromSeconds(10), maximumCharactersPerStream: 128,
@@ -164,39 +198,6 @@ public sealed class PathAndArchiveSafetyTests
         Assert.Equal(0, bounded.ExitCode);
         Assert.True(bounded.OutputTruncated);
         Assert.True(bounded.StandardOutput.Length <= 128);
-
-        // A shell read blocks on this owned, open pipe without relying on an
-        // external network command or a timing-dependent delay utility.
-        var slow = Command("set /p waiting=", "read waiting");
-        slow.RedirectStandardInput = true;
-        var stopwatch = Stopwatch.StartNew();
-        var timed = CisProcessSafety.Run(slow, TimeSpan.FromMilliseconds(100), cancellationToken: TestContext.Current.CancellationToken);
-        stopwatch.Stop();
-        Assert.True(timed.TimedOut);
-        Assert.Null(timed.ExitCode);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(3), $"Timed-out process took {stopwatch.Elapsed} to terminate.");
-    }
-
-    [Fact]
-    public void ProcessRunner_ReportsOwnedStartAndStopsControlledCancellation()
-    {
-        var command = Command("set /p waiting=", "read waiting");
-        command.RedirectStandardInput = true;
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        var observed = 0;
-        var result = CisProcessSafety.Run(command, TimeSpan.FromSeconds(10), processStarted: process =>
-        {
-            observed = process.Id;
-            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
-                Assert.True(CisProcessSafety.IsSameOrDescendant(process.Id, Environment.ProcessId));
-            Assert.False(CisProcessSafety.IsSameOrDescendant(process.Id, 0));
-            cancellation.Cancel();
-        }, cancellationToken: cancellation.Token);
-        Assert.True(observed > 1);
-        Assert.True(result.Cancelled);
-        Assert.False(result.TimedOut);
-        Assert.True(result.SafelyStopped);
-        Assert.Null(result.ExitCode);
     }
 
     [Fact]
@@ -335,16 +336,20 @@ public sealed class PathAndArchiveSafetyTests
                 CisArchiveSafety.ExtractZip(duplicate, Path.Combine(basis, "duplicate-output"), 2, 16));
             Assert.Contains("duplicate", duplicateException.Message, StringComparison.OrdinalIgnoreCase);
 
-            var symbolic = Path.Combine(basis, "symbolic.zip");
-            using (var archive = ZipFile.Open(symbolic, ZipArchiveMode.Create))
+            foreach (var attributes in new[] { unchecked((int)0xA0000000), (int)FileAttributes.ReparsePoint })
             {
-                var entry = archive.CreateEntry("linked");
-                entry.ExternalAttributes = 0xA000 << 16;
-                Write(entry, "target");
+                var name = $"symbolic-{attributes:X8}";
+                var symbolic = Path.Combine(basis, name + ".zip");
+                using (var archive = ZipFile.Open(symbolic, ZipArchiveMode.Create))
+                {
+                    var entry = archive.CreateEntry("linked");
+                    entry.ExternalAttributes = attributes;
+                    Write(entry, "target");
+                }
+                var symbolicException = Assert.Throws<InvalidDataException>(() =>
+                    CisArchiveSafety.ExtractZip(symbolic, Path.Combine(basis, name), 1, 16));
+                Assert.Contains("symbolic-link", symbolicException.Message, StringComparison.Ordinal);
             }
-            var symbolicException = Assert.Throws<InvalidDataException>(() =>
-                CisArchiveSafety.ExtractZip(symbolic, Path.Combine(basis, "symbolic-output"), 1, 16));
-            Assert.Contains("symbolic-link", symbolicException.Message, StringComparison.Ordinal);
 
             var existingArchive = Path.Combine(basis, "existing.zip");
             using (var archive = ZipFile.Open(existingArchive, ZipArchiveMode.Create))
@@ -419,6 +424,32 @@ public sealed class PathAndArchiveSafetyTests
         {
             Directory.Delete(basis, true);
         }
+    }
+
+    [Fact]
+    public void ArchiveExtraction_AcceptsTheExactAggregateLimitAcrossSeveralChunks()
+    {
+        var basis = TemporaryRoot("cis-archive-tests");
+        Directory.CreateDirectory(basis);
+        try
+        {
+            var archivePath = Path.Combine(basis, "multiple-chunks.zip");
+            var first = new string('a', 81_921);
+            const string second = "last";
+            using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+            {
+                Write(archive.CreateEntry("first.txt", CompressionLevel.Optimal), first);
+                Write(archive.CreateEntry("second.txt", CompressionLevel.Optimal), second);
+                archive.CreateEntry("empty.txt");
+            }
+
+            var output = Path.Combine(basis, "output");
+            CisArchiveSafety.ExtractZip(archivePath, output, 3, first.Length + second.Length);
+            Assert.Equal(first, File.ReadAllText(Path.Combine(output, "first.txt")));
+            Assert.Equal(second, File.ReadAllText(Path.Combine(output, "second.txt")));
+            Assert.Equal(0, new FileInfo(Path.Combine(output, "empty.txt")).Length);
+        }
+        finally { Directory.Delete(basis, true); }
     }
 
     private static void Write(ZipArchiveEntry entry, string value)

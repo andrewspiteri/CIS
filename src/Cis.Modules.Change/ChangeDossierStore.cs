@@ -5,10 +5,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cis.Abstractions;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 
 namespace Cis.Modules.Change;
 
-public sealed partial class ChangeDossierStore
+public sealed partial class ChangeDossierStore : ICisDocumentationChangeScopeReader
 {
     private const string CreationInputsFileName = "creation-inputs.json";
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -21,13 +23,15 @@ public sealed partial class ChangeDossierStore
     private readonly IReadOnlyList<IChangeReadinessCheck> _readinessChecks;
     private readonly ICisWorkspaceRegistry? _workspaceRegistry;
     private readonly IReadOnlyList<IChangeDocumentApplicabilitySource> _documentApplicabilitySources;
+    private readonly Func<ICisDocumentationMaintenance?>? _documentation;
 
     public ChangeDossierStore(
         ICisRepositoryContextResolver resolver,
         Func<DateTimeOffset>? clock = null,
         IEnumerable<IChangeReadinessCheck>? readinessChecks = null,
         ICisWorkspaceRegistry? workspaceRegistry = null,
-        IEnumerable<IChangeDocumentApplicabilitySource>? documentApplicabilitySources = null)
+        IEnumerable<IChangeDocumentApplicabilitySource>? documentApplicabilitySources = null,
+        Func<ICisDocumentationMaintenance?>? documentation = null)
     {
         _resolver = resolver;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
@@ -35,6 +39,7 @@ public sealed partial class ChangeDossierStore
         _workspaceRegistry = workspaceRegistry;
         _documentApplicabilitySources = (documentApplicabilitySources
             ?? _readinessChecks.OfType<IChangeDocumentApplicabilitySource>()).ToArray();
+        _documentation = documentation;
     }
 
     public ChangeResult Create(ChangeCreateRequest request)
@@ -97,6 +102,10 @@ public sealed partial class ChangeDossierStore
             relativePath,
             roots,
             repositoryBaselines);
+
+        try { _ = CatalogWithChangeEntries(context, change, File.ReadAllText(context.CatalogPath), includeProspectiveProposal: true); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        { return Failure([$"Cannot register the new change in the documentation catalog: {error.Message}"]); }
 
         Directory.CreateDirectory(dossierPath);
         Directory.CreateDirectory(Path.Combine(dossierPath, "agent-tasks"));
@@ -208,13 +217,14 @@ public sealed partial class ChangeDossierStore
             "changes",
             changeId,
             "proposal.md");
-        if (!File.Exists(proposalPath))
+        if (!File.Exists(proposalPath) || CisPathSafety.ContainsReparsePoint(resolution.Context.RepositoryPath, proposalPath))
         {
             return null;
         }
 
         var metadata = ReadFrontMatter(proposalPath);
         if (!metadata.TryGetValue("change_id", out var id)
+            || !string.Equals(id, changeId, StringComparison.OrdinalIgnoreCase)
             || !metadata.TryGetValue("title", out var title)
             || !metadata.TryGetValue("outcome", out var outcome)
             || !metadata.TryGetValue("status", out var status)
@@ -293,6 +303,17 @@ public sealed partial class ChangeDossierStore
         if (string.Equals(change.Status, "Closed", StringComparison.OrdinalIgnoreCase))
         {
             return new ChangeResult("unchanged", change, [change], [], Applied: false);
+        }
+
+        if (_documentation?.Invoke() is { } documentation)
+        {
+            var workspaceScoped = change.RepositoryBaselines is { Count: > 1 }
+                || File.Exists(Path.Combine(change.RepositoryPath, ".cis/workspace.yml"));
+            var report = workspaceScoped
+                ? documentation.CheckWorkspacePublication(change.RepositoryPath, change.Id)
+                : documentation.Check(change.RepositoryPath, change.BaselineKind == "git" ? change.Baseline : null, change.Id);
+            var errors = CisDocumentationCompletion.BlockingErrors(report);
+            if (errors.Count > 0) return new ChangeResult("blocked", change, [change], errors, Applied: false);
         }
 
         var proposalPath = AbsoluteDossierFile(change, "proposal.md");
@@ -545,7 +566,8 @@ public sealed partial class ChangeDossierStore
                 ?? throw new InvalidDataException($"Repository context is unavailable: {repository.Id}");
             baselines.Add(new ChangeRepositoryBaseline(repository.Id,
                 isAuthority ? authorityBaselineKind : "graph", isAuthority ? authorityBaseline : graph!.BuildId,
-                CreationInputs: CisExecutionIdentity.CaptureInputs(participantContext, includeDossiers: true, excludedRepositoryRoots: nestedRoots)));
+                CreationInputs: CisExecutionIdentity.CaptureInputs(participantContext, includeDossiers: true, excludedRepositoryRoots: nestedRoots,
+                    retainDocumentation: isAuthority)));
         }
 
         return baselines;
@@ -859,6 +881,14 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
     private static void RegisterCatalogEntries(CisRepositoryContext context, ChangeDossier change)
     {
         var catalog = File.ReadAllText(context.CatalogPath);
+        var updated = CatalogWithChangeEntries(context, change, catalog);
+        if (updated != catalog) File.WriteAllText(context.CatalogPath, updated);
+    }
+
+    private static string CatalogWithChangeEntries(CisRepositoryContext context, ChangeDossier change, string catalog,
+        bool includeProspectiveProposal = false, string? onlyPath = null)
+    {
+        var known = CatalogRegistrations(catalog);
         var additions = new StringBuilder();
         foreach (var (file, type, suffix) in new[]
         {
@@ -872,15 +902,23 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
             ("verification.md", "verification-record", "verification"),
         })
         {
-            if (!File.Exists(AbsoluteDossierFile(change, file))) continue;
+            var path = $"{change.RelativePath}/{file}";
+            if (onlyPath is not null && onlyPath != path
+                || !(includeProspectiveProposal && file == "proposal.md") && !File.Exists(AbsoluteDossierFile(change, file)))
+                continue;
             var stableId = $"{context.RepositoryId}:change:{change.Id.ToLowerInvariant()}:{suffix}";
-            if (catalog.Contains($"id: {stableId}", StringComparison.Ordinal))
+            var existing = known.Where(item => item.Id.Equals(stableId, StringComparison.OrdinalIgnoreCase)
+                || item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (existing.Length != 0)
             {
+                if (existing.Length != 1 || !existing[0].Id.Equals(stableId, StringComparison.OrdinalIgnoreCase)
+                    || !existing[0].Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"The catalog has a conflicting registration for {stableId}.");
                 continue;
             }
 
             additions.AppendLine($"  - id: {stableId}");
-            additions.AppendLine($"    path: {change.RelativePath}/{file}");
+            additions.AppendLine($"    path: {path}");
             additions.AppendLine($"    type: {type}");
             additions.AppendLine("    status: draft");
             additions.AppendLine("    authority: canonical");
@@ -888,10 +926,42 @@ Rejected PNG files are removed. Preserve their manifest hashes and review eviden
 
         if (additions.Length > 0)
         {
-            var separator = catalog.EndsWith('\n') ? string.Empty : Environment.NewLine;
-            File.WriteAllText(context.CatalogPath, catalog + separator + additions);
+            var newline = catalog.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            var rows = additions.ToString().ReplaceLineEndings(newline);
+            var emptyDocuments = EmptyCatalogDocuments().Match(catalog);
+            return emptyDocuments.Success
+                ? catalog[..emptyDocuments.Index] + "documents:" + emptyDocuments.Groups["comment"].Value + newline
+                    + rows + catalog[(emptyDocuments.Index + emptyDocuments.Length)..]
+                : catalog + (catalog.EndsWith('\n') ? string.Empty : newline) + rows;
         }
+        return catalog;
     }
+
+    private static IReadOnlyList<(string Id, string Path)> CatalogRegistrations(string catalog)
+    {
+        try
+        {
+            using var reader = new StringReader(catalog);
+            var yaml = new YamlStream();
+            yaml.Load(reader);
+            if (yaml.Documents.Count != 1 || yaml.Documents[0].RootNode is not YamlMappingNode root
+                || !root.Children.TryGetValue(new YamlScalarNode("documents"), out var documents))
+                throw new InvalidDataException("The documentation catalog has no documents list.");
+            if (documents is YamlScalarNode { Value: null or "" }) return [];
+            if (documents is not YamlSequenceNode entries)
+                throw new InvalidDataException("The documentation catalog documents value must be a sequence.");
+            return entries.Children.OfType<YamlMappingNode>()
+                .Select(entry => (Scalar(entry, "id"), Scalar(entry, "path").Replace('\\', '/'))).ToArray();
+        }
+        catch (YamlException exception) { throw new InvalidDataException("The documentation catalog is invalid YAML.", exception); }
+
+        static string Scalar(YamlMappingNode node, string key)
+            => node.Children.TryGetValue(new YamlScalarNode(key), out var field) && field is YamlScalarNode { Value: { } value }
+                ? value.Trim() : "";
+    }
+
+    [GeneratedRegex(@"(?m)^documents:[ \t]*\[[ \t]*\](?<comment>[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|\z)", RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyCatalogDocuments();
 
     private static Dictionary<string, string> ReadFrontMatter(string path)
     {

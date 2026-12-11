@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "changeId": "CIS-0008",
+  "resolutions": [
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-docs-refresh"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "13f00afd84187e105ed04766eedf5a3b5503c5a49c7fb34fb5af53228844e3ed",
+      "documentContentDigest": "3b0c1707b2a78850108fd91d247b523feff4f637f7e722de0f28599555fbedd8",
+      "rationale": "The command guide defines native catalog format version 2, its required structural facts, per-layout selection, and source-digest verification. It retains the existing instructions for SQL export version 1.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_docs_refresh.md",
+          "locator": "#use-a-native-catalog-export",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    }
+  ],
+  "history": [],
+  "repositoryId": "change-impact-studio",
+  "comparisonBase": "a1c8a876e30f387a20e6690286e7a18a0abb22b8"
+}

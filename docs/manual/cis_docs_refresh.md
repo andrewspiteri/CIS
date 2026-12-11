@@ -69,6 +69,22 @@ Select the export as the target's ordered input in `.cis/schema-targets.json`. C
 
 Run `cis docs refresh --repo <path> --dry-run --format json` and inspect coverage for the ERD and data dictionary. Apply the reviewed plan hash and run `--check` to verify the generated artifacts.
 
+### Use a native catalog export
+
+When the effective schema has PostgreSQL partitions, attached indexes, domains or enums, a version-2 export can carry the native catalog facts directly. Provision each declared target in a disposable database using its exact installer and settings. Collect schema metadata only. Record the PostgreSQL version and capture procedure in `generator` and bind every applicable repository source and target input in `sourceDigests`. Include the capture procedure in that basis when it is a repository file.
+
+Use the same `format: "export"` binding and `*.schema-export.json` extension. Each native catalog export is the sole schema input for its target and includes `schemaVersion: 2`, `target`, `generator`, `sourceDigests` and `catalog`. Bind multiple selected layouts as separate targets. Use a distinct export for each target, including layouts that use the same schema and table names.
+
+| Catalog row | Required facts |
+| --- | --- |
+| `tables` | Each row has `schema`, `name`, and complete `columns`, `constraints`, and `indexes` arrays. Include the native `partitionKey` on a partitioned table. On a partition include `parentSchema`, `parentTable`, and `partitionBound`. |
+| Columns | Record `name`, the formatted PostgreSQL `type`, and boolean `nullable`. When present, include `default`, `generated`, `identity` (`always` or `by default`), and `collation`. |
+| Constraints | Record `name`, `kind`, ordered `columns` and native `definition`. Kinds are `primary-key`, `unique`, `foreign-key`, `check`, `not-null`, `exclusion`, and `constraint-trigger`. For a foreign key include `referencedSchema`, `referencedTable`, ordered `referencedColumns`, the native actions and the match mode. Set `notValid` for an unvalidated constraint. |
+| Indexes | Record `name`, ordered direct key `columns`, native `definition`, and boolean `unique`, `partial`, `valid` and `hasExpressions`. Include `parentSchema` and `parentIndex` for an attached index. Include a constraint's index even when both share a name. |
+| `types` | Each row has `schema`, `name`, and `kind`. A `domain` has `baseType`, boolean `nullable`, optional `default`, and `constraints` with names, definitions and `notValid` when applicable. An `enum` has its ordered `labels`. |
+
+Project tables and types from the selected owned schemas and retain any table or index endpoints needed to resolve their declared relationships. Keep empty inventories explicit. CIS checks the export's structure, relationships and source digests offline. Rerun the capture against the selected target when the bound sources or deployment inputs change.
+
 ## Authored dispositions
 
 Preview with `--change <id> --format json` and inspect the `authored-impact` obligation. Use the reported `artifactIds` to cover the affected documents. Copy `semanticDigest` to each resolution's `sourceBasisDigest` and `sourceDigest` to `documentContentDigest`. Include the actual actor, a rationale tied to the changed behavior, and evidence with repository, path, and locator. Evidence must resolve to files in the current Git source scope or the retained baseline and cover at least one affected source or document. Locators can use a line range such as `L12-L16`, a Markdown anchor, or exact text in the file. For a deleted file, set `revision` to the repository's full retained change baseline and cite a locator in that revision.

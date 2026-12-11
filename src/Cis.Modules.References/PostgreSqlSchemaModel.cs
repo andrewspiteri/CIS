@@ -15,6 +15,11 @@ internal readonly record struct PostgreSqlLocation(string Path, int Line)
     public string Evidence => $"{Path}:{Line}";
 }
 
+internal sealed record PostgreSqlCatalogType(string Kind, string? BaseType, bool? Nullable, string? Default,
+    IReadOnlyList<string> Labels, IReadOnlyList<PostgreSqlCatalogTypeConstraint> Constraints, PostgreSqlLocation Source);
+
+internal sealed record PostgreSqlCatalogTypeConstraint(string Name, string Definition, bool NotValid);
+
 internal sealed class PostgreSqlColumn(string name, string type, PostgreSqlLocation source)
 {
     public string Name { get; set; } = name;
@@ -23,6 +28,7 @@ internal sealed class PostgreSqlColumn(string name, string type, PostgreSqlLocat
     public string? Default { get; set; }
     public string? Generated { get; set; }
     public bool IsIdentity { get; set; }
+    public string? Identity { get; set; }
     public string? Collation { get; set; }
     public PostgreSqlLocation Source { get; set; } = source;
 
@@ -43,6 +49,9 @@ internal sealed class PostgreSqlConstraint(string kind, string? name, IReadOnlyL
     public string Match { get; set; } = "simple";
     public bool UniqueIndex { get; set; }
     public bool PartialIndex { get; set; }
+    public bool IndexValid { get; set; } = true;
+    public bool IndexHasExpressions { get; set; }
+    public PostgreSqlTableName? ParentIndex { get; set; }
     public bool NotValid { get; set; }
 
     // Column lists are replaced rather than mutated when a declaration changes.
@@ -54,8 +63,14 @@ internal sealed class PostgreSqlTable(PostgreSqlTableName name, PostgreSqlLocati
     public PostgreSqlTableName Name { get; set; } = name;
     public PostgreSqlLocation Source { get; set; } = source;
     public PostgreSqlTableName? RenamedFrom { get; set; }
+    public string? PartitionKey { get; set; }
+    public PostgreSqlTableName? PartitionParent { get; set; }
+    public string? PartitionBound { get; set; }
     public Dictionary<string, PostgreSqlColumn> Columns { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, PostgreSqlConstraint> Constraints { get; } = new(StringComparer.Ordinal);
+    // A native primary or unique key normally has an index with the same name as its constraint.
+    public Dictionary<string, PostgreSqlConstraint> Indexes { get; } = new(StringComparer.Ordinal);
+    public IEnumerable<PostgreSqlConstraint> KeysAndIndexes => Constraints.Values.Concat(Indexes.Values);
 
     public bool NotNull(string column) => Columns.TryGetValue(column, out var value) && value.NotNull;
 
@@ -95,9 +110,16 @@ internal sealed class PostgreSqlTable(PostgreSqlTableName name, PostgreSqlLocati
 
     public PostgreSqlTable Copy()
     {
-        var copy = new PostgreSqlTable(Name, Source) { RenamedFrom = RenamedFrom };
+        var copy = new PostgreSqlTable(Name, Source)
+        {
+            RenamedFrom = RenamedFrom,
+            PartitionKey = PartitionKey,
+            PartitionParent = PartitionParent,
+            PartitionBound = PartitionBound,
+        };
         foreach (var (name, column) in Columns) copy.Columns.Add(name, column.Copy());
         foreach (var (name, constraint) in Constraints) copy.Constraints.Add(name, constraint.Copy());
+        foreach (var (name, index) in Indexes) copy.Indexes.Add(name, index.Copy());
         return copy;
     }
 
@@ -144,18 +166,24 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
     private static partial Regex CredentialValue();
 
     public Dictionary<PostgreSqlTableName, PostgreSqlTable> Tables { get; private set; } = [];
+    public Dictionary<PostgreSqlTableName, PostgreSqlCatalogType> Types { get; private set; } = [];
 
     public PostgreSqlTable Table(PostgreSqlTableName name) => Tables.TryGetValue(name, out var table) ? table
         : throw new InvalidDataException("A SQL declaration refers to a table absent from the selected target.");
 
     public bool HasRelationName(string schema, string name)
         => Tables.ContainsKey(new(schema, name)) || Tables.Values.Any(table => table.Name.Schema == schema
-            && table.Constraints.TryGetValue(name, out var constraint) && constraint.Kind is "index" or "primary-key" or "unique");
+            && (table.Indexes.ContainsKey(name) || table.Constraints.TryGetValue(name, out var constraint)
+                && constraint.Kind is "index" or "primary-key" or "unique"));
 
     public PostgreSqlSchemaModel Copy()
-        => new(repositoryId, target) { Tables = Tables.ToDictionary(item => item.Key, item => item.Value.Copy()) };
+        => new(repositoryId, target) { Tables = Tables.ToDictionary(item => item.Key, item => item.Value.Copy()), Types = new(Types) };
 
-    public void Commit(PostgreSqlSchemaModel model) => Tables = model.Tables;
+    public void Commit(PostgreSqlSchemaModel model)
+    {
+        Tables = model.Tables;
+        Types = model.Types;
+    }
 
     public IEnumerable<(PostgreSqlTable Table, PostgreSqlConstraint ForeignKey)> References(PostgreSqlTableName name)
         => Tables.Values.SelectMany(table => table.Constraints.Values
@@ -164,14 +192,27 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
 
     public IEnumerable<CisReferenceCoverageFinding> Validate()
     {
+        var indexNames = new HashSet<PostgreSqlTableName>();
         foreach (var table in Tables.Values)
         {
             if (table.Constraints.Values.Count(item => item.Kind == "primary-key") > 1)
                 yield return Finding("A table has more than one primary key.", table.Source);
-            foreach (var constraint in table.Constraints.Values)
+            if (!HasValidPartitionParent(table))
+                yield return Finding("A table partition has an unresolved parent, bound or ancestry in the selected target.", table.Source);
+            foreach (var index in table.Indexes.Values)
+            {
+                var name = new PostgreSqlTableName(table.Name.Schema, index.Name!);
+                if (!indexNames.Add(name) || Tables.ContainsKey(name))
+                    yield return Finding("An index name conflicts with a relation in the selected target.", index.Source);
+            }
+            foreach (var constraint in table.KeysAndIndexes)
             {
                 if (constraint.Columns.Any(column => !table.Columns.ContainsKey(column)))
                     yield return Finding("A constraint refers to a source column absent from the selected target.", constraint.Source);
+                if (constraint.Kind == "not-null" && !constraint.Columns.All(table.NotNull))
+                    yield return Finding("A named nullability constraint disagrees with its column in the selected target.", constraint.Source);
+                if (constraint.ParentIndex is { } parent && !HasCompatibleParentIndex(table, constraint, parent))
+                    yield return Finding("An index attachment does not resolve to an index on the partition parent.", constraint.Source);
                 if (constraint.ReferencedTable is not { } targetName) continue;
                 if (!Tables.TryGetValue(targetName, out var referenced))
                 {
@@ -181,7 +222,7 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
 
                 if (constraint.ReferencedColumns.Count == 0)
                     constraint.ReferencedColumns = referenced.Constraints.Values.FirstOrDefault(item => item.Kind == "primary-key")?.Columns ?? [];
-                var matchingKey = referenced.Constraints.Values.Any(item => IsUnique(item)
+                var matchingKey = referenced.KeysAndIndexes.Any(item => IsUnique(item)
                     && item.Columns.Count == constraint.ReferencedColumns.Count
                     && item.Columns.ToHashSet(StringComparer.Ordinal).SetEquals(constraint.ReferencedColumns));
                 if (constraint.Columns.Count != constraint.ReferencedColumns.Count || !matchingKey
@@ -191,6 +232,28 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
         }
     }
 
+    private bool HasValidPartitionParent(PostgreSqlTable table)
+    {
+        if (table.PartitionParent is null) return table.PartitionBound is null;
+        if (string.IsNullOrWhiteSpace(table.PartitionBound)) return false;
+        var ancestors = new HashSet<PostgreSqlTableName> { table.Name };
+        var parentName = table.PartitionParent;
+        while (parentName is { } name)
+        {
+            if (!ancestors.Add(name) || !Tables.TryGetValue(name, out var parent)
+                || string.IsNullOrWhiteSpace(parent.PartitionKey)) return false;
+            parentName = parent.PartitionParent;
+        }
+        return true;
+    }
+
+    private bool HasCompatibleParentIndex(PostgreSqlTable table, PostgreSqlConstraint index, PostgreSqlTableName name)
+        => table.PartitionParent is { } parentName && parentName.Schema == name.Schema
+            && Tables.TryGetValue(parentName, out var parent) && parent.Indexes.TryGetValue(name.Table, out var parentIndex)
+            && index.UniqueIndex == parentIndex.UniqueIndex && index.PartialIndex == parentIndex.PartialIndex
+            && index.IndexHasExpressions == parentIndex.IndexHasExpressions
+            && index.Columns.SequenceEqual(parentIndex.Columns, StringComparer.Ordinal);
+
     public IEnumerable<CisReferenceObservation> Observations()
     {
         foreach (var table in Tables.Values.OrderBy(table => table.Name.Qualified, StringComparer.Ordinal))
@@ -198,6 +261,16 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
             var tableIdentity = TableIdentity(table.Name);
             var tableProperties = Properties(table.Name, "table");
             if (table.RenamedFrom is { } renamedFrom) tableProperties["renamedFrom"] = TableIdentity(renamedFrom);
+            AddIfPresent(tableProperties, "partitionKey", PublicExpression(table.PartitionKey, ContainsCredential(table.PartitionKey)));
+            if (table.PartitionParent is { } partitionParent)
+            {
+                tableProperties["partitionParent"] = partitionParent.Qualified;
+                tableProperties["partitionParentIdentity"] = TableIdentity(partitionParent);
+                var sensitiveBound = ContainsCredential(table.PartitionBound)
+                    || Tables.TryGetValue(partitionParent, out var parent) && parent.Columns.Keys.Any(column =>
+                        IsSensitiveColumn(column) && DefinitionUses(parent.PartitionKey, column));
+                AddIfPresent(tableProperties, "partitionBound", PublicExpression(table.PartitionBound, sensitiveBound));
+            }
             tableProperties["physicalRelationshipCount"] = table.Constraints.Values.Count(item => item.Kind == "foreign-key")
                 .ToString(System.Globalization.CultureInfo.InvariantCulture);
             yield return Observe("erd", tableIdentity, table.Name.Qualified, table.Source, tableProperties, table.Name.Qualified);
@@ -216,10 +289,11 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                 AddIfPresent(properties, "default", PublicExpression(column.Default, sensitive));
                 AddIfPresent(properties, "generated", PublicExpression(column.Generated, sensitive));
                 AddIfPresent(properties, "collation", column.Collation);
+                AddIfPresent(properties, "identity", column.Identity);
                 yield return Observe("data-dictionary", identity, displayName, column.Source, properties, displayName);
             }
 
-            foreach (var item in table.Constraints.Values.OrderBy(item => item.Kind, StringComparer.Ordinal).ThenBy(item => item.Name, StringComparer.Ordinal))
+            foreach (var item in table.KeysAndIndexes.OrderBy(item => item.Kind, StringComparer.Ordinal).ThenBy(item => item.Name, StringComparer.Ordinal))
             {
                 var name = item.Name!;
                 var identity = tableIdentity + "/" + item.Kind + "/" + Part(name);
@@ -237,6 +311,9 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                 {
                     properties["unique"] = item.UniqueIndex ? "true" : "false";
                     properties["partial"] = item.PartialIndex ? "true" : "false";
+                    if (!item.IndexValid) properties["indexValid"] = "false";
+                    if (item.IndexHasExpressions) properties["indexHasExpressions"] = "true";
+                    if (item.ParentIndex is { } parentIndex) properties["parentIndex"] = parentIndex.Qualified;
                 }
                 if (item.ReferencedTable is { } referenced)
                 {
@@ -251,7 +328,7 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                     properties["minimum"] = required && !item.NotValid ? "1" : "0";
                     properties["maximum"] = "1";
                     properties["inverseMinimum"] = "0";
-                    var unique = table.Constraints.Values.Any(key => IsUnique(key) && key.Columns.Count > 0
+                    var unique = table.KeysAndIndexes.Any(key => IsUnique(key) && key.Columns.Count > 0
                         && key.Columns.All(item.Columns.Contains));
                     properties["inverseMaximum"] = unique ? "1" : "many";
                     yield return Observe("erd", identity, displayName, item.Source, properties, displayName);
@@ -259,11 +336,40 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
                 yield return Observe("data-dictionary", identity, displayName, item.Source, properties, displayName);
             }
         }
+        foreach (var (name, type) in Types.OrderBy(item => item.Key.Qualified, StringComparer.Ordinal))
+        {
+            var objectIdentity = TableIdentity(name) + "/type";
+            var properties = TypeProperties(name, type.Kind, objectIdentity);
+            AddIfPresent(properties, "baseType", type.BaseType);
+            if (type.Nullable is { } nullable) properties["nullable"] = nullable ? "true" : "false";
+            var sensitive = IsSensitiveColumn(name.Table) || ContainsCredential(type.Default) || type.Labels.Any(ContainsCredential);
+            if (sensitive) properties["sensitive"] = "yes";
+            AddIfPresent(properties, "default", PublicExpression(type.Default, sensitive));
+            if (type.Labels.Count > 0)
+            {
+                var labels = string.Join(", ", type.Labels.Select(label => "'" + label.Replace("'", "''", StringComparison.Ordinal) + "'"));
+                properties["enumLabels"] = PublicExpression(labels, sensitive)!;
+            }
+            yield return Observe("data-dictionary", objectIdentity, name.Qualified, type.Source, properties, name.Qualified);
+
+            foreach (var check in type.Constraints.OrderBy(item => item.Name, StringComparer.Ordinal))
+            {
+                var identity = objectIdentity + "/check/" + Part(check.Name);
+                var displayName = name.Qualified + "." + PostgreSqlTokens.Quote(check.Name);
+                var constraint = TypeProperties(name, "domain-check", objectIdentity);
+                constraint["name"] = check.Name;
+                var sensitiveCheck = ContainsCredential(check.Definition) || sensitive && HasStringLiteral(check.Definition);
+                if (sensitiveCheck) constraint["sensitive"] = "yes";
+                constraint["definition"] = PublicExpression(check.Definition, sensitiveCheck)!;
+                if (check.NotValid) constraint["validation"] = "not valid";
+                yield return Observe("data-dictionary", identity, displayName, type.Source, constraint, displayName);
+            }
+        }
     }
 
     private static bool IsUnique(PostgreSqlConstraint item)
         => item.Kind is "primary-key" or "unique"
-           || item.Kind == "index" && item.UniqueIndex && !item.PartialIndex;
+           || item.Kind == "index" && item.UniqueIndex && !item.PartialIndex && !item.IndexHasExpressions && item.IndexValid;
 
     internal static bool DefinitionUses(string? definition, string column)
         => definition is not null && PostgreSqlTokens.Read(definition, 1)
@@ -289,6 +395,17 @@ internal sealed partial class PostgreSqlSchemaModel(string repositoryId, string 
             ["schema"] = name.Schema,
             ["table"] = name.Table,
             ["tableIdentity"] = TableIdentity(name),
+        };
+
+    private Dictionary<string, string> TypeProperties(PostgreSqlTableName name, string kind, string identity)
+        => new(StringComparer.Ordinal)
+        {
+            ["factKind"] = kind,
+            ["target"] = target,
+            ["schema"] = name.Schema,
+            ["table"] = name.Table,
+            ["schemaObjectIdentity"] = identity,
+            ["name"] = name.Table,
         };
 
     private string TableIdentity(PostgreSqlTableName name)

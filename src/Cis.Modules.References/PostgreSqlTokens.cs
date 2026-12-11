@@ -92,7 +92,8 @@ internal static partial class PostgreSqlTokens
         else if (!tokens[command].Is("alter") && !tokens[command].Is("drop"))
             return -1;
 
-        return kind < tokens.Count && (tokens[kind].Is("table") || tokens[kind].Is("schema") || tokens[kind].Is("index"))
+        return kind < tokens.Count && (tokens[kind].Is("table") || tokens[kind].Is("schema") || tokens[kind].Is("index")
+            || tokens[kind].Is("domain") || tokens[kind].Is("type"))
             ? kind : -1;
     }
 

@@ -8,7 +8,8 @@ public static class CisSchemaReferenceRows
     private const string EncodedColumnPrefix = "column:";
 
     public static bool IsPhysical(CisReferenceObservation observation)
-        => observation.Properties?.ContainsKey("tableIdentity") == true;
+        => observation.Properties is { } properties
+           && (properties.ContainsKey("tableIdentity") || properties.ContainsKey("schemaObjectIdentity"));
 
     public static IReadOnlyList<string> Headers(string kind) => kind switch
     {
@@ -25,7 +26,7 @@ public static class CisSchemaReferenceRows
         var properties = observation.Properties ?? throw new ArgumentException("Expected a physical schema fact.", nameof(observation));
         string Get(string name, string fallback = "") => properties.GetValueOrDefault(name, fallback);
         var type = Get("factKind");
-        var entity = Get("tableIdentity");
+        var entity = Get("tableIdentity", Get("schemaObjectIdentity"));
         var target = Get("target");
         var evidence = observation.Line is null ? observation.SourcePath : $"{observation.SourcePath}:{observation.Line}";
         if (observation.Kind == "erd")
@@ -40,8 +41,11 @@ public static class CisSchemaReferenceRows
         {
             ("columns", "columns"), ("referencedTable", "references"), ("referencedColumns", "referenced columns"),
             ("onDelete", "on delete"), ("onUpdate", "on update"), ("default", "default"),
-            ("generated", "generated"), ("collation", "collation"), ("definition", "definition"),
+            ("generated", "generated"), ("identity", "identity"), ("collation", "collation"), ("definition", "definition"),
             ("match", "match"), ("validation", "validation"), ("unique", "unique"), ("partial", "partial"),
+            ("baseType", "base type"), ("enumLabels", "enum labels"), ("partitionKey", "partition key"),
+            ("partitionParent", "partition parent"), ("partitionBound", "partition bound"),
+            ("parentIndex", "parent index"), ("indexValid", "index valid"), ("indexHasExpressions", "index has expressions"),
         }.Where(item => !string.IsNullOrEmpty(Get(item.Item1))).Select(item => $"{item.Item2}: {Get(item.Item1)}"));
         var field = type switch
         {

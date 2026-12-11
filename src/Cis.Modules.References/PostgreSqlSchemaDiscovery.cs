@@ -14,6 +14,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
     private static readonly JsonSerializerOptions BindingJson = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
     };
 
     internal static IReadOnlySet<string> DeclaredBasisPaths(IReadOnlyList<CisReferenceSourceFile> sources)
@@ -40,7 +41,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
                 try
                 {
                     var export = ReadJson<SchemaExport>(file.Content);
-                    if (export.SchemaVersion == 1 && export.Target == target.Id && export.SourceDigests is { Count: > 0 and <= 1000 })
+                    if (export.SchemaVersion is 1 or 2 && export.Target == target.Id && export.SourceDigests is { Count: > 0 and <= 1000 })
                         result.UnionWith(export.SourceDigests.Keys.Where(path => IsExportBasisPath(path, binding.Path)));
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidDataException)
@@ -138,6 +139,8 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
         foreach (var (identifier, value) in target.SchemaIdentifiers ?? [])
             replacements[identifier.ToLowerInvariant()] = value;
         var parser = new PostgreSqlSchemaParser(model, schema, replacements, ordered: true);
+        var targetFindingsBefore = findings.Count;
+        IEnumerable<string>? nativeSources = null;
         foreach (var binding in target.Sources)
         {
             var path = binding.Path;
@@ -174,9 +177,19 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
                         if (export is not null)
                         {
                             var findingsBefore = findings.Count;
-                            parser.Apply(export.Sql, path, 1, findings);
-                            if (findings.Count == findingsBefore)
-                                verifiedExportSources.UnionWith(export.SourceDigests.Keys);
+                            if (export.Catalog is { } catalog)
+                            {
+                                if (target.Sources.Length != 1)
+                                    throw new InvalidDataException("A native PostgreSQL catalog export must be the target's sole schema input.");
+                                PostgreSqlCatalogExport.Apply(catalog, model, schema, new(path, 1));
+                                nativeSources = export.SourceDigests.Keys;
+                            }
+                            else
+                            {
+                                parser.Apply(export.Sql!, path, 1, findings);
+                                if (findings.Count == findingsBefore)
+                                    verifiedExportSources.UnionWith(export.SourceDigests.Keys);
+                            }
                         }
                         break;
                     }
@@ -191,6 +204,8 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
             }
         }
         Finish(model, BindingsPath, observations, findings);
+        if (nativeSources is not null && findings.Count == targetFindingsBefore)
+            verifiedExportSources.UnionWith(nativeSources);
     }
 
     private static SchemaExport? ReadExport(string target, string content, string exportPath,
@@ -198,10 +213,15 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
         List<CisReferenceCoverageFinding> findings)
     {
         var export = ReadJson<SchemaExport>(content);
-        if (export.SchemaVersion != 1 || export.Target != target
-            || string.IsNullOrWhiteSpace(export.Generator) || string.IsNullOrWhiteSpace(export.Sql)
+        var supportedPayload = export.SchemaVersion switch
+        {
+            1 => export.Catalog is null && !string.IsNullOrWhiteSpace(export.Sql),
+            2 => export.Catalog is not null && export.Sql is null,
+            _ => false,
+        };
+        if (!supportedPayload || export.Target != target || string.IsNullOrWhiteSpace(export.Generator)
             || export.SourceDigests is not { Count: > 0 and <= 1000 })
-            throw new InvalidDataException("The selected schema export lacks its version, target, generator, ordered SQL or source basis.");
+            throw new InvalidDataException("The selected schema export lacks its version, target, generator, expected payload or source basis.");
         if (export.SourceDigests.Keys.Any(path => !IsExportBasisPath(path, exportPath)))
             throw new InvalidDataException("The schema export contains an unsafe or recursive input path.");
         var findingsBefore = findings.Count;
@@ -260,7 +280,7 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
     private static bool ValidId(string? value) => value is { Length: > 0 and <= 128 }
         && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
-    private static bool ValidIdentifier(string? value) => value is { Length: > 0 }
+    internal static bool ValidIdentifier(string? value) => value is { Length: > 0 }
         && Encoding.UTF8.GetByteCount(value) <= 63 && !value.Any(char.IsControl);
 
     private static T ReadJson<T>(string text) where T : class
@@ -277,5 +297,6 @@ public sealed class PostgreSqlSchemaDiscovery : ICisSchemaReferenceProvider
     private sealed record TargetBindings(int SchemaVersion, TargetBinding[] Targets);
     private sealed record TargetBinding(string Id, string? DefaultSchema, Dictionary<string, string>? SchemaIdentifiers, SourceBinding[] Sources);
     private sealed record SourceBinding(string Path, string Format, string? Method, string? IdentifierHelper, string? SchemaArgument);
-    private sealed record SchemaExport(int SchemaVersion, string Target, string Generator, Dictionary<string, string> SourceDigests, string Sql);
+    private sealed record SchemaExport(int SchemaVersion, string Target, string Generator, Dictionary<string, string> SourceDigests,
+        string? Sql, PostgreSqlCatalogExport.Catalog? Catalog);
 }

@@ -193,11 +193,12 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
 
             var physicalEntries = family.CanonicalEntries.Where(entry => entry.PhysicalDigest is not null)
                 .GroupBy(EntryKey, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-            foreach (var observation in family.Observations.Where(item => item.CanonicalKey is not null
-                         && item.Properties?.ContainsKey("tableIdentity") == true))
+            foreach (var observation in family.Observations.Where(item => item.CanonicalKey is not null))
             {
                 if (!physicalEntries.TryGetValue(observation.CanonicalKey!, out var entry)) continue;
-                var cells = SchemaCells(AsObservation(observation));
+                var observed = AsObservation(observation);
+                if (!CisSchemaReferenceRows.IsPhysical(observed)) continue;
+                var cells = SchemaCells(observed);
                 if (PhysicalDigest(family.Kind, cells) == entry.PhysicalDigest) continue;
                 diagnostics.Add(Diagnostic("CIS-REF-DRIFT-003", "warning", family.Kind,
                     $"Physical schema properties changed for {observation.Identity}.", "Reconcile the affected row through cis docs refresh.",

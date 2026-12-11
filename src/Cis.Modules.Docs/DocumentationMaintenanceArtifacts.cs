@@ -11,6 +11,9 @@ internal sealed partial class DocumentationMaintenanceService
     private const string RegionStart = "<!-- cis:documentation-maintenance:v1 ";
     private const string RegionEnd = "<!-- cis:documentation-maintenance:end -->";
     private const string AdoptRegion = "<!-- cis:documentation-maintenance:adopt -->";
+    // Leave room for qualified labels within Mermaid's diagram text limit as well as its edge limit.
+    private const int MaximumDiagramRelationships = 125;
+    private const int MaximumDiagramTables = 250;
 
     private static bool HasManagedRegion(string? content) =>
         content?.Contains(RegionStart, StringComparison.Ordinal) == true
@@ -89,10 +92,9 @@ internal sealed partial class DocumentationMaintenanceService
         if (facts.Length == 0)
             result.Append("No observed facts remain in the selected source scope.\n\n");
 
-        if (family.Kind == "erd" && facts.All(fact => Property(fact, "factKind") != "foreign-key"))
-            result.Append("No physical foreign keys were found in the selected source scope.\n\n");
-
         var physical = facts.Where(CisSchemaReferenceRows.IsPhysical).ToArray();
+        if (family.Kind == "erd" && physical.Length == 0)
+            result.Append("No physical foreign keys were found in the selected source scope.\n\n");
         var schemaHeaders = physical.Length > 0 ? CisSchemaReferenceRows.Headers(family.Kind) : [];
         IReadOnlyList<string> Qualified(IEnumerable<string> cells)
             => includeRepository ? cells.Append(repoId).ToArray() : cells.ToArray();
@@ -136,27 +138,70 @@ internal sealed partial class DocumentationMaintenanceService
                 TableRow(result, Qualified([group.Key, group.First().DisplayName, "Draft", group.First().SourcePath]));
         }
 
-        if (family.Kind == "erd") AppendPhysicalDiagram(result, facts);
+        if (family.Kind == "erd") AppendPhysicalDiagrams(result, physical);
         return result.Append('\n').ToString();
     }
 
-    private static void AppendPhysicalDiagram(StringBuilder result, IReadOnlyList<CisReferenceObservation> facts)
+    private static void AppendPhysicalDiagrams(StringBuilder result, IReadOnlyList<CisReferenceObservation> facts)
     {
-        var entities = facts.Where(fact => Property(fact, "factKind") == "table").ToArray();
-        if (entities.Length == 0) return;
-        var ids = entities.Select((fact, index) => (Key: Property(fact, "tableIdentity"), Id: $"table{index + 1}"))
-            .DistinctBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Id, StringComparer.Ordinal);
-        result.Append("\n### Physical schema diagram\n\n```mermaid\nflowchart LR\n");
-        foreach (var (key, id) in ids)
-            result.Append("    ").Append(id).Append("[\"").Append(DiagramLabel(key)).Append("\"]\n");
-        foreach (var fact in facts.Where(item => Property(item, "factKind") == "foreign-key"))
+        foreach (var target in facts.GroupBy(fact => Property(fact, "target"), StringComparer.Ordinal))
         {
-            if (ids.TryGetValue(Property(fact, "tableIdentity"), out var source)
-                && ids.TryGetValue(Property(fact, "referencedTableIdentity"), out var target))
-                result.Append("    ").Append(source).Append(" --> ").Append(target).Append('\n');
+            var tables = target.Where(fact => Property(fact, "factKind") == "table").ToArray();
+            if (tables.Length == 0) continue;
+
+            var labels = tables.DistinctBy(fact => Property(fact, "tableIdentity"), StringComparer.Ordinal)
+                .ToDictionary(fact => Property(fact, "tableIdentity"),
+                    fact => DiagramLabel(Property(fact, "schema") + "." + Property(fact, "table")), StringComparer.Ordinal);
+            var foreignKeys = target.Where(fact => Property(fact, "factKind") == "foreign-key")
+                .Select(fact => new SchemaDiagramLink(Property(fact, "tableIdentity"), Property(fact, "referencedTableIdentity"), false))
+                .Where(link => labels.ContainsKey(link.From) && labels.ContainsKey(link.To)).Distinct().ToArray();
+            var partitions = tables.Select(fact => new SchemaDiagramLink(Property(fact, "tableIdentity"), Property(fact, "partitionParentIdentity"), true))
+                .Where(link => labels.ContainsKey(link.To)).Distinct().ToArray();
+            var links = partitions.Concat(foreignKeys).ToArray();
+            result.Append("\n### Physical schema diagram for selected target `").Append(Cell(target.Key)).Append("`\n\n");
+            if (foreignKeys.Length == 0)
+                result.Append("No physical foreign keys were found in this schema target.\n\n");
+            if (partitions.Length > 0)
+                result.Append("Dashed arrows connect partitions to their parent tables.\n\n");
+
+            if (links.Length <= MaximumDiagramRelationships && labels.Count <= MaximumDiagramTables)
+            {
+                AppendDiagram(result, labels, labels.Keys, links);
+                continue;
+            }
+
+            var displayed = new HashSet<string>(StringComparer.Ordinal);
+            var page = 0;
+            foreach (var relationships in links.Chunk(MaximumDiagramRelationships))
+            {
+                var endpoints = relationships.SelectMany(link => new[] { link.From, link.To }).Distinct(StringComparer.Ordinal).ToArray();
+                displayed.UnionWith(endpoints);
+                result.Append("\n#### Relationships ").Append(++page).Append("\n\n");
+                AppendDiagram(result, labels, endpoints, relationships);
+            }
+            page = 0;
+            foreach (var isolated in labels.Keys.Where(table => !displayed.Contains(table)).Chunk(MaximumDiagramTables))
+            {
+                result.Append("\n#### Tables without relationships ").Append(++page).Append("\n\n");
+                AppendDiagram(result, labels, isolated, []);
+            }
         }
+    }
+
+    private static void AppendDiagram(StringBuilder result, IReadOnlyDictionary<string, string> labels,
+        IEnumerable<string> tables, IReadOnlyList<SchemaDiagramLink> links)
+    {
+        var ids = tables.Select((key, index) => (Key: key, Id: $"table{index + 1}"))
+            .ToDictionary(item => item.Key, item => item.Id, StringComparer.Ordinal);
+        result.Append("```mermaid\nflowchart LR\n");
+        foreach (var (key, id) in ids)
+            result.Append("    ").Append(id).Append("[\"").Append(labels[key]).Append("\"]\n");
+        foreach (var link in links)
+            result.Append("    ").Append(ids[link.From]).Append(link.IsPartition ? " -.-> " : " --> ").Append(ids[link.To]).Append('\n');
         result.Append("```\n");
     }
+
+    private readonly record struct SchemaDiagramLink(string From, string To, bool IsPartition);
 
     private static string DiagramLabel(string label)
         => new(label.Select(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'

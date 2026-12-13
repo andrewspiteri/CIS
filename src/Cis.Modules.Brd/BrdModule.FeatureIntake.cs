@@ -8,7 +8,7 @@ public sealed partial class BrdModule
 {
     private static Command CreateFeatureWizardCommand(FeatureIntakeService service)
     {
-        var root = new Command("wizard", "Review a proposed feature against its product baseline in resumable pages.");
+        var root = new Command("wizard", "Review a proposed feature and its applicable prerequisites in resumable pages.");
         root.Subcommands.Add(CreateFeatureSourceUpdateCommand(service));
         root.Subcommands.Add(CreateFeatureScreensCommand(service));
         root.Subcommands.Add(CreateFeatureArchitectureCommand(service));
@@ -65,14 +65,21 @@ public sealed partial class BrdModule
             return 0;
         });
         root.Subcommands.Add(list);
-        foreach (var operation in new[] { "status", "save" })
+        foreach (var operation in new[] { "status", "save", "scope" })
         {
-            var command = new Command(operation, operation == "status" ? "Report feature pages and exact next steps." : "Save reviewed answers for one feature page.");
+            var command = new Command(operation, operation switch
+            {
+                "status" => "Report feature pages and exact next steps.",
+                "scope" => "Record or withdraw the reviewed feature scope and its exact prerequisites.",
+                _ => "Save reviewed answers for one feature page."
+            });
             var workspace = WorkspaceOption(); var format = FormatOption();
             var slug = new Option<string>("--slug") { Required = operation == "status" };
-            var input = new Option<string>("--input") { Required = operation == "save" };
+            var input = new Option<string>("--input") { Required = operation != "status" };
+            var preview = new Option<bool>("--preview") { Description = "Evaluate the proposed scope and carry-forward without recording a decision." };
             command.Options.Add(workspace); command.Options.Add(format);
             command.Options.Add(operation == "status" ? slug : input);
+            if (operation == "scope") command.Options.Add(preview);
             command.SetAction(parse =>
             {
                 var selected = GetFormat(parse.GetValue(format)); if (selected is null) return 2;
@@ -85,9 +92,12 @@ public sealed partial class BrdModule
                     {
                         var file = parse.GetValue(input)!;
                         if (new FileInfo(file).Length > 1_048_576) throw new InvalidDataException("Feature answers exceed 1 MiB.");
-                        var answers = JsonSerializer.Deserialize<CisFeatureWizardAnswer>(File.ReadAllText(file), JsonOptions)
-                            ?? throw new InvalidDataException("Feature answers are missing.");
-                        result = service.SaveWizard(target, answers);
+                        var text = File.ReadAllText(file);
+                        result = operation == "scope"
+                            ? service.SaveScope(target, JsonSerializer.Deserialize<CisFeatureScopeRequest>(text, JsonOptions)
+                                ?? throw new InvalidDataException("Feature scope is missing."), parse.GetValue(preview))
+                            : service.SaveWizard(target, JsonSerializer.Deserialize<CisFeatureWizardAnswer>(text, JsonOptions)
+                                ?? throw new InvalidDataException("Feature answers are missing."));
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -96,6 +106,12 @@ public sealed partial class BrdModule
                 else
                 {
                     Console.WriteLine($"status={result.Status};exitCode={result.ExitCode};reviewed={result.Reviewed};applied={result.Applied}");
+                    if (result.ScopeReadiness is { } scope)
+                    {
+                        Console.WriteLine($"productBaselineCurrent={result.BaselineCurrent};scopedReviewReady={scope.ReviewReady};scopedPlanningReady={scope.PlanningReady};scopedExecutionReady={scope.ExecutionReady};scopedActivationReady={scope.ActivationReady}");
+                        foreach (var finding in scope.Findings)
+                            Console.WriteLine($"prerequisite={Clean(finding.Id)};owner={Clean(finding.Owner)};stage={finding.Stage};evidence={Clean(finding.Evidence)};reason={Clean(finding.Message)}");
+                    }
                     foreach (var page in result.Pages) Console.WriteLine($"page={page.Id};status={page.Status};attention={Clean(string.Join("; ", page.Attention))}");
                     foreach (var error in result.Errors) Console.WriteLine("error=" + Clean(error));
                 }

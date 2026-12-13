@@ -155,9 +155,7 @@ public sealed partial class FeatureIntakeService
             ["future-candidate"] = draft.Story.FutureCandidate.ToString(),
             ["title"] = DeliveryMeaning(draft.Story.Title),
             ["narrative"] = DeliveryMeaning(draft.Story.Narrative),
-            ["acceptance"] = JsonSerializer.Serialize(draft.Story.Acceptance.Select(DeliveryMeaning), Json),
-            ["request"] = DeliveryMeaning(FeatureRequestMaterial(state)),
-            ["constraints"] = DeliverySourceBoundaries(state.Source, legacy: true)
+            ["acceptance"] = JsonSerializer.Serialize(draft.Story.Acceptance.Select(DeliveryMeaning), Json)
         };
         if (draft.ParentId is { } parentId)
         {
@@ -172,6 +170,17 @@ public sealed partial class FeatureIntakeService
                 basis["shared task contract/" + reference] = prerequisite is null ? "missing" : StoryTaskContractJson(prerequisite).GetRawText();
             }
         }
+        if (draft.ScopedRequirementIds is { } requirementIds)
+        {
+            basis["scoped requirement IDs"] = JsonSerializer.Serialize(requirementIds, Json);
+            basis["scoped feature review and planning"] = ScopedStoryBasis(state, "planning", requirementIds) ?? "missing";
+            var repository = input.Repositories.SingleOrDefault(item => SamePath(item.RepositoryPath, state.Record.Plan.RepositoryPath));
+            basis["feature ownership"] = DeliveryRepositoryIdentity(repository);
+            return basis;
+        }
+
+        basis["request"] = DeliveryMeaning(FeatureRequestMaterial(state));
+        basis["constraints"] = DeliverySourceBoundaries(state.Source, legacy: true);
         var terms = DeliveryWords(draft.Story.Title + " " + draft.Story.Narrative + " " + string.Join(' ', draft.Story.Acceptance));
         var work = state.Review.RepositoryWork ?? [];
         var selectedWork = work.Where(item => item.Id == storyId || DeliveryWords(item.Title + " " + item.Scope).Overlaps(terms))

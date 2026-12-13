@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { escapeHtml: h, nonce, resolveWithin } = require('./security');
 const { createActionPanel, studioDocument } = require('./webview');
-const { STEPS, navigation, renderReviewPage, wizardScript, hasUnsavedChanges } = require('./feature-wizard');
+const { STEPS, navigation, renderReviewPage, wizardScript, hasUnsavedChanges, reviewBasisReady } = require('./feature-wizard');
 const { REVIEW_STYLES, renderReviewText } = require('./feature-review-text');
 const { STORY_STYLES, moveStory } = require('./feature-stories');
 const { reconciledDrafts, deliveryScript, DELIVERY_STYLES } = require('./feature-delivery');
@@ -17,7 +17,7 @@ const ACTIONS = new Set(['choose-source', 'choose-repository', 'preview', 'apply
   'features-home', 'open-feature', 'add-repository-work', 'remove-repository-work',
   'reimport-source', 'apply-source-update', 'cancel-source-update', 'compare-source', 'open-linked-brd', 'open-source-history', 'save-continue', 'use-suggestion',
   'generate-screens', 'open-feature-screen', 'save-feature-screen', 'review-feature-screen',
-  'generate-architecture', 'open-feature-diagram', 'save-feature-diagram', 'move-story', 'reconcile-delivery', 'use-delivery-assessment', 'save-delivery-decision', 'open-delivery-evidence', 'discard-delivery-decision']);
+  'generate-architecture', 'open-feature-diagram', 'save-feature-diagram', 'move-story', 'reconcile-delivery', 'use-delivery-assessment', 'save-delivery-decision', 'open-delivery-evidence', 'discard-delivery-decision', 'open-scoped-story']);
 
 function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refresh, storage, initialSlug, initialPage, createNew = false }) {
   const model = { root, repositories: [], loading: true, busy: false,
@@ -75,7 +75,7 @@ function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refres
   }
   async function loadWizard(selectedSlug) {
     const result = await cli.query(['brd', 'feature', 'wizard', 'status', '--slug', selectedSlug, '--workspace', root],
-      { repository: false, acceptStructuredFailure: true });
+      { repository: false, acceptStructuredFailure: true, cache: false });
     if (result.errors?.length || result._process?.failed) throw new Error((result.errors || ['Feature status could not be read.']).join('\n'));
     if (model.selectedSlug !== selectedSlug) {
       model.featureScreens = undefined;
@@ -111,6 +111,8 @@ function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refres
       throw new Error('Save each edited story decision, or discard its draft, before saving the delivery page. Your edits are retained.');
     if (model.page === 'review' && model.wizard.pages.some(page => page.id !== 'review' && hasUnsavedChanges(model, page)))
       throw new Error('Save or discard the unsaved feature-page edits before recording the final review.');
+    if (model.page === 'review' && model.wizard.scopeReadiness && !reviewBasisReady(model.wizard))
+      throw new Error('Resolve the applicable feature review prerequisites and refresh status before recording the final review.');
     const actor = model.draft.actor || await actorIdentity(); if (!actor) return false;
     assertAuthority();
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cis-feature-review-'));
@@ -236,7 +238,7 @@ function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refres
     if (['navigate', 'remember', 'save-page', 'refresh', 'resume', 'new-feature', 'open-document', 'product-wizard', 'start-approved-feature', 'discard-edits',
       'features-home', 'open-feature', 'add-repository-work', 'remove-repository-work',
       'reimport-source', 'apply-source-update', 'cancel-source-update', 'compare-source', 'open-linked-brd', 'open-source-history', 'save-continue', 'use-suggestion', 'generate-screens', 'open-feature-screen', 'review-feature-screen',
-      'generate-architecture', 'open-feature-diagram', 'save-feature-diagram', 'move-story', 'reconcile-delivery', 'use-delivery-assessment', 'save-delivery-decision', 'open-delivery-evidence', 'discard-delivery-decision'].includes(command)
+      'generate-architecture', 'open-feature-diagram', 'save-feature-diagram', 'move-story', 'reconcile-delivery', 'use-delivery-assessment', 'save-delivery-decision', 'open-delivery-evidence', 'discard-delivery-decision', 'open-scoped-story'].includes(command)
       || ['open-source', 'open-request'].includes(command) && value?.startsWith('{')) {
       try {
         if (typeof value !== 'string' || value.length > 1_048_576) throw new Error('Feature wizard input is too large.');
@@ -369,6 +371,14 @@ function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refres
         const target = repository && resolveWithin(repository.repositoryPath || repository.path, evidence.path);
         if (!target || !fs.existsSync(target)) throw new Error('The code reference is unavailable. Refresh its evidence.');
         await vscode.window.showTextDocument(vscode.Uri.file(target), { preview: false });
+      }
+      else if (command === 'open-scoped-story') {
+        if (model.page !== 'delivery' || !model.wizard?.scopeReadiness)
+          throw new Error('Open Delivery and acceptance for this scoped feature first.');
+        const story = model.featureDelivery?.stories?.find(story => story.id === message.target);
+        if (!story) throw new Error('This story is no longer available. Refresh the story breakdown.');
+        assertAuthority();
+        await vscode.commands.executeCommand('cis.featureStory', { root, slug: model.selectedSlug, storyId: story.id });
       }
       else if (command === 'save-delivery-decision') {
         const story = model.featureDelivery?.stories?.find(s => s.id === message.target);
@@ -512,6 +522,8 @@ function openFeatureIntake(vscode, { cli, authority, root, actorIdentity, refres
       } else if (command === 'product-wizard') await vscode.commands.executeCommand('cis.definitionWizard');
       else if (command === 'start-approved-feature') {
         if (!model.wizard?.reviewed) throw new Error('Complete the feature-definition review first.');
+        if (model.wizard.scopeReadiness)
+          throw new Error('Open Delivery and acceptance to continue through this feature’s story list.');
         const backlog = await cli.query(['brd', 'backlog', 'status', '--workspace', root], { repository: false, acceptStructuredFailure: true });
         if (backlog.validation?.effectiveStatus !== 'Active' || backlog.validation?.current !== true || !backlog.items?.length)
           throw new Error('There is no Active, current backlog outcome to continue. Open the product wizard and reconcile the proposed feature scope into its delivery map.');
@@ -651,7 +663,9 @@ function renderFeatureIntake(webview, model, scriptNonce) {
     ${(model.requests || []).length ? `<details class="card"><summary>High-level features (${model.requests.length})</summary><div class="feature-saved">${model.requests.map(request => `<button type="button" class="secondary" data-wizard-action="open-feature" data-value="${h(request.slug)}" ${request.slug === model.selectedSlug ? 'aria-current="true"' : ''}>${h(request.title)}</button>`).join('')}</div></details>` : ''}
     ${model.notice ? `<p class="notice" role="status">${h(model.notice)}</p>` : ''}
     ${model.busy ? '<p role="status">CIS is working. Your current page and answers are retained.</p>' : ''}
-    ${model.wizard && !model.wizard.baselineCurrent ? '<section class="notice warning"><strong>Product baseline needs attention</strong><p>You can draft the feature now. Final review needs a current, activated product baseline.</p><button type="button" class="secondary" data-wizard-action="product-wizard">Open product wizard</button></section>' : ''}
+    ${model.wizard && !model.wizard.baselineCurrent ? model.wizard.scopeReadiness
+      ? '<section class="notice"><strong>Product baseline needs attention</strong><p>Whole-product readiness is evaluated separately from this feature.</p></section>'
+      : '<section class="notice warning"><strong>Product baseline needs attention</strong><p>You can draft the feature now. Final review needs a current, activated product baseline.</p><button type="button" class="secondary" data-wizard-action="product-wizard">Open product wizard</button></section>' : ''}
     ${model.page !== 'foundation' && model.error ? `<p class="notice warning" role="alert">${h(model.error)}</p>` : ''}
     <div class="wizard-layout">${navigation(model)}<div class="feature-page">${!model.wizard || model.page === 'foundation' ? foundation : renderReviewPage(model)}</div></div>`;
   const script = `<script nonce="${scriptNonce}">

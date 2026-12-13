@@ -48,7 +48,7 @@ public sealed partial class FeatureIntakeService
         var stories = page == "delivery" ? SuggestStories(state.Source) : null;
         var fields = QuestionsFor(page).Select(question => new CisFeatureWizardField(question.Id, question.Label,
             stories?.GetValueOrDefault(question.Id) ?? SuggestAnswer(state, page, question), saved?.Answers.GetValueOrDefault(question.Id), !legacyNarrative)).ToList();
-        if (page == "technical" && !legacyNarrative)
+        if (page == "technical" && !legacyNarrative && state.Review.Scope is null)
         {
             for (var i = 0; i < fields.Count; i++)
             {
@@ -101,6 +101,13 @@ public sealed partial class FeatureIntakeService
                 + "- Components: show the responsibilities inside the feature's implementation repository and its integration adapters.\n"
                 + "- Dynamic views: show the main customer journey, asynchronous handoffs and important failure paths.\n\n"
                 + "Identify the existing views to update and any new views needed before implementation.";
+        if (state.Review.Scope?.Decision is { } scope)
+        {
+            var roots = scope.Obligations.Where(item => item.ActivationTrigger is null && item.Pages.Contains(page, StringComparer.Ordinal));
+            var material = ScopeClosure(scope, roots).Where(item => item.Stage == "review")
+                .Select(item => state.ScopeEvidence.GetValueOrDefault(item.Id)?.Text).OfType<string>();
+            return BoundExcerpt(string.Join("\n\n", material), 3000);
+        }
         excerpt = BaselineExcerpt(state, page, question);
         if (excerpt.Length > 0) return (state.Baseline is { Active: true } ? "Approved product direction:\n\n" : "Product direction awaiting approval or reconciliation:\n\n") + excerpt;
         // Some BRDs keep delivery/technical parameters as bullets rather than sections.

@@ -42,8 +42,36 @@ public sealed record CisFeatureWizardResult(string Status, CisFeatureIntakePlan?
     public IReadOnlyList<CisFeatureBrdSource> SourceBrds { get; init; } = [];
     public string Description { get; init; } = "";
     public string PlanningContext { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CisFeatureScopeReadiness? ScopeReadiness { get; init; }
     public int ExitCode => Errors.Count == 0 ? 0 : 5;
 }
+
+public sealed record CisFeatureScopeRequest(string Slug, string Actor, string ExpectedRevision,
+    IReadOnlyList<string>? Capabilities, IReadOnlyList<CisFeatureScopeObligation>? Obligations)
+{
+    public bool Withdraw { get; init; }
+    public string? Reason { get; init; }
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+public sealed record CisFeatureScopeObligation(string Id, string OwnerRepositoryId, string Stage,
+    IReadOnlyList<string> Pages, IReadOnlyList<string> DependsOn, string Reason)
+{
+    public string? EvidenceRepositoryId { get; init; }
+    public string? Path { get; init; }
+    public string? Heading { get; init; }
+    public string? Row { get; init; }
+    public string? ActivationTrigger { get; init; }
+    public bool RequireActive { get; init; }
+    public bool PlanWork { get; init; }
+}
+
+public sealed record CisFeatureScopeFinding(string Id, string Owner, string Evidence, string Stage, string Message);
+
+public sealed record CisFeatureScopeReadiness(bool ReviewReady, bool PlanningReady, bool ExecutionReady,
+    bool ActivationReady, string Actor, DateTimeOffset RecordedAt, IReadOnlyList<string> Capabilities,
+    IReadOnlyList<CisFeatureScopeFinding> Findings);
 public sealed record CisFeatureWizardAnswer(string Slug, string Page, Dictionary<string, string> Answers, string Actor, string ExpectedRevision)
 {
     public IReadOnlyList<CisFeatureRepositoryWork>? RepositoryWork { get; init; }

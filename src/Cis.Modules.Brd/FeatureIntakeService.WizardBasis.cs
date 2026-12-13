@@ -23,12 +23,14 @@ public sealed partial class FeatureIntakeService
             plan.DocumentationRoot,
             plan.BacklogItemId,
             repositories = state.Workspace.Repositories.Where(repo => SamePath(repo.RepositoryPath, plan.RepositoryPath)
-                || plan.IntegrationRepositories.Contains(repo.Id, StringComparer.Ordinal)).OrderBy(repo => repo.Id, StringComparer.Ordinal)
+                || state.Review.Scope is null && plan.IntegrationRepositories.Contains(repo.Id, StringComparer.Ordinal)).OrderBy(repo => repo.Id, StringComparer.Ordinal)
                 .Select(DeliveryRepositoryIdentity)
         });
         Add("authored feature request scope", FeatureRequestMaterial(state));
         if (pageId == "review")
         {
+            if (state.Review.Scope?.Decision is { } scope)
+                Add("reviewed capability and applicability boundary", new { scope.Grant, scope.Capabilities, scope.Obligations });
             foreach (var page in ReviewPages)
             {
                 foreach (var entry in PageBasis(state, page.Id)) basis[page.Title + ": " + entry.Key] = entry.Value;
@@ -57,16 +59,28 @@ public sealed partial class FeatureIntakeService
         if (pageId == "delivery")
             Add("business decision scope and prerequisites", DecisionContexts(state.Source).OrderBy(item => item.Subject, StringComparer.Ordinal).ThenBy(item => item.Context, StringComparer.Ordinal)
                 .Select(item => new { item.Subject, item.Context }));
-        foreach (var source in SourceBrds(plan).Where(source => source.Path != plan.SourcePath).OrderBy(source => source.Path, StringComparer.Ordinal))
+        foreach (var source in SourceBrds(plan).Where(source => state.Review.Scope is null && source.Path != plan.SourcePath).OrderBy(source => source.Path, StringComparer.Ordinal))
         {
             var absolute = Path.Combine(state.Authority.RepositoryPath, source.Path);
             Add("supporting BRD " + source.Title, ReviewSourceMaterial(File.ReadAllText(absolute), terms));
         }
-        foreach (var relative in definition.Documents)
+        if (state.Review.Scope?.Decision is { } scoped)
         {
-            var path = Cis.Abstractions.CisProductDocumentPaths.Resolve(Path.Combine(state.Authority.RepositoryPath, state.Authority.DocumentationRoot), relative);
-            Add("product baseline " + relative, File.Exists(path) ? relative == "specs/business-requirements.md"
-                ? BrdDocumentDigest.Compute(File.ReadAllText(path)) : ReviewDocumentMaterial(File.ReadAllText(path)) : "missing");
+            var roots = scoped.Obligations.Where(item => item.ActivationTrigger is null && item.Pages.Contains(pageId, StringComparer.Ordinal));
+            var items = ScopeClosure(scoped, roots).Where(item => item.Stage == "review");
+            foreach (var item in items)
+                Add("scoped prerequisite " + item.Id, new { item, Evidence = state.ScopeEvidence.GetValueOrDefault(item.Id)?.Digest,
+                    Issue = state.ScopeEvidence.GetValueOrDefault(item.Id)?.Issue,
+                    Owner = state.Workspace.Repositories.SingleOrDefault(repository => repository.Id == item.OwnerRepositoryId) });
+        }
+        else
+        {
+            foreach (var relative in definition.Documents)
+            {
+                var path = CisProductDocumentPaths.Resolve(Path.Combine(state.Authority.RepositoryPath, state.Authority.DocumentationRoot), relative);
+                Add("product baseline " + relative, File.Exists(path) ? relative == "specs/business-requirements.md"
+                    ? BrdDocumentDigest.Compute(File.ReadAllText(path)) : ReviewDocumentMaterial(File.ReadAllText(path)) : "missing");
+            }
         }
         // A saved upstream conclusion is part of the downstream contract; its
         // actor, timestamp and serialization history are not that conclusion.
@@ -110,8 +124,10 @@ public sealed partial class FeatureIntakeService
             return review.Binding == state.Binding || review.Binding == state.LegacyBinding ? null
                 : "This saved page has a legacy whole-feature basis whose compatibility cannot be established. Its answers and original reviewer are retained; review and save this page to establish its current basis.";
         var current = PageBasis(state, pageId);
-        var changed = review.Basis.Keys.Concat(current.Keys).Distinct(StringComparer.Ordinal)
-            .Where(key => review.Basis.GetValueOrDefault(key) != current.GetValueOrDefault(key)).Order(StringComparer.Ordinal).ToArray();
+        var carry = state.Review.Scope?.Carries.GetValueOrDefault(pageId);
+        var previous = carry is not null && carry.ReviewHash == ScopeHash(review) ? carry.Basis : review.Basis;
+        var changed = previous.Keys.Concat(current.Keys).Distinct(StringComparer.Ordinal)
+            .Where(key => previous.GetValueOrDefault(key) != current.GetValueOrDefault(key)).Order(StringComparer.Ordinal).ToArray();
         return changed.Length == 0 ? null : "Changed " + string.Join("; ", changed)
             + ". Retained answers and their review history remain available; review and save this page against the changed basis.";
     }

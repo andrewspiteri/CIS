@@ -27,7 +27,7 @@ function decisionEditor(result, story, drafts, busy) {
     <div class="actions"><button type="button" data-wizard-action="save-delivery-decision" data-value="${h(story.id)}" ${busy ? 'disabled' : ''}>Save story decision</button>${drafts[story.id] ? `<button type="button" class="secondary" data-wizard-action="discard-delivery-decision" data-value="${h(story.id)}" ${busy ? 'disabled' : ''}>Discard story draft</button>` : ''}</div></div></details>`;
 }
 
-function deliveryAssessment(result, { busy = false, drafts = {}, focus } = {}) {
+function deliveryAssessment(result, { busy = false, drafts = {}, focus, showStoryLinks = false } = {}) {
   const current = result?.status === 'current';
   const hasEvidence = (result?.stories || []).length > 0;
   return `<section class="card feature-delivery-assessment"><h2>Story breakdown</h2>
@@ -47,6 +47,7 @@ function deliveryAssessment(result, { busy = false, drafts = {}, focus } = {}) {
       <details><summary>Requirement checks (${s.requirements?.length || 0})</summary><p>Links identify related code to trace, not satisfied requirements. A requirement without a link has no supporting code established by this search; it may still exist elsewhere.</p><ol>${(s.requirementChecks?.length ? s.requirementChecks : (s.requirements || []).map(requirement => ({requirement,evidenceIds:[]}))).map(check => `<li><p>${h(check.requirement)}</p><p class="muted">${check.evidenceIds?.length ? 'Related code to inspect: ' + check.evidenceIds.map(id => result.evidence?.find(e => e.id === id)).filter(Boolean).map(e => `<button type="button" class="link" data-wizard-action="open-delivery-evidence" data-value="${h(e.id)}">${h(e.repositoryId)} · ${h(e.path)} ↗</button>`).join(', ') : 'No supporting code established'}</p></li>`).join('')}</ol></details>
       ${s.conflict ? `<p class="notice warning"><strong>Scope conflict:</strong> ${h(s.conflict)}</p>` : ''}
       <details><summary>Code leads and possible integration points</summary>${(s.evidenceIds || []).map(id => result.evidence?.find(e => e.id === id)).filter(Boolean).map(e => `<p><strong>${e.kind === 'capability-candidate' ? 'Capability candidate' : 'Possible integration point'}</strong> — ${h(e.summary || 'Review this code against the requirements before proposing reuse.')}</p><p><button type="button" class="link" data-wizard-action="open-delivery-evidence" data-value="${h(e.id)}">${h(e.repositoryId)} · ${h(e.path)} ↗</button></p><details><summary>View code excerpt</summary><pre>${h(e.excerpt)}</pre></details>`).join('') || '<p>No relevant excerpt was found in the bounded search. This does not prove that the capability is absent.</p>'}</details>
+      ${showStoryLinks ? `<div class="actions"><button type="button" data-wizard-action="open-scoped-story" data-value="${h(s.id)}" ${busy ? 'disabled' : ''}>Open story and tasks</button></div>` : ''}
       ${decisionEditor(result, s, drafts, busy)}
     </details></li>`).join('')}</ol>` : ''}</section>`;
 }

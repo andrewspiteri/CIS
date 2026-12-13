@@ -14,6 +14,23 @@ const STEPS = [
   ['experience', 'Experience direction and UI impact'], ['delivery', 'Delivery and acceptance'], ['review', 'Review and next steps'],
 ];
 
+function reviewBasisReady(wizard) {
+  return wizard.scopeReadiness?.reviewReady ?? wizard.baselineCurrent;
+}
+
+function renderScopeReadiness(scope) {
+  const stages = [
+    ['Definition review', scope.reviewReady], ['Planning', scope.planningReady],
+    ['Execution', scope.executionReady], ['Capability activation', scope.activationReady],
+  ];
+  const findings = scope.findings || [];
+  return `<section class="card readiness"><h3>Feature scope readiness</h3>
+    <ul>${stages.map(([label, ready]) => `<li>${label} · ${ready ? 'Ready' : 'Needs attention'}</li>`).join('')}</ul>
+    ${findings.length ? `<h4>Applicable prerequisites</h4><ul>${findings.map(finding => `<li><strong>${h(finding.message)}</strong>
+      <div class="muted">${h(finding.stage)} · ${h(finding.id)}${finding.owner ? ` · Owner ${h(finding.owner)}` : ''}${finding.evidence ? ` · Evidence ${h(finding.evidence)}` : ''}</div></li>`).join('')}</ul>` : ''}
+    ${stages.some(([, ready]) => !ready) ? '<p>Review the affected prerequisites with their owners. To record a reviewed scope change, run <code>cis brd feature wizard scope --input &lt;json&gt;</code>, then refresh status.</p>' : ''}</section>`;
+}
+
 function hasUnsavedChanges(model, page) {
   const fields = page?.fields || [];
   return (page?.id === 'delivery' && Object.keys(model.deliveryDrafts || {}).length > 0)
@@ -60,8 +77,12 @@ function renderReviewPage(model) {
       <details class="feature-answer-editor" ${!value || edited && !storyGroup ? 'open' : ''}><summary>${storyGroup ? 'Edit user stories' : f.inherited ? 'Propose a feature-specific change' : value ? 'Edit answer' : 'Enter answer'}</summary><label class="muted" for="answer-${h(f.id)}">${storyGroup ? 'Edit the prefilled stories and acceptance outlines. Use the card buttons to move stories between MVP and Post-MVP, then save this page to keep the changes.' : value ? 'Review and edit the prefilled text. Saving records your reviewed answer.' : 'Proposed answer'}</label><textarea id="answer-${h(f.id)}" name="${h(f.id)}" aria-labelledby="label-${h(f.id)}" rows="6" maxlength="24000">${h(value)}</textarea></details></article>`;
   };
   const documents = current.documents.filter(document => document.exists);
-  const unsaved = model.wizard.pages.filter(page => page.id !== 'review' && hasUnsavedChanges(model, page));
-  const cannotFinish = current.id === 'review' && (!model.wizard.baselineCurrent || model.wizard.pages.some(page => page.id !== 'review' && !page.complete) || unsaved.length > 0);
+  const precedingPages = model.wizard.pages.filter(page => page.id !== 'review');
+  const unsaved = precedingPages.filter(page => hasUnsavedChanges(model, page));
+  const unfinished = precedingPages.some(page => !page.complete);
+  const scope = model.wizard.scopeReadiness;
+  const reviewReady = reviewBasisReady(model.wizard);
+  const cannotFinish = current.id === 'review' && (!reviewReady || unfinished || unsaved.length > 0);
   const previous = STEPS[Math.max(0, STEPS.findIndex(([id]) => id === current.id) - 1)];
   const next = STEPS[STEPS.findIndex(([id]) => id === current.id) + 1];
   const completed = model.wizard.pages.filter(page => page.complete && !hasUnsavedChanges(model, page)).length;
@@ -71,22 +92,23 @@ function renderReviewPage(model) {
     <div class="feature-review-progress"><span>${completed} of ${STEPS.length} steps ready</span><span>·</span><span>${inheritsDirection ? 'Inherited direction and feature changes' : questions.length ? `${questions.length} ${structured ? 'review questions' : 'business decisions'}` : 'Narrative review'}</span></div>
     ${current.id === 'business' && !questions.length ? '<p>No open business decisions were found in the imported BRD. Review the business narrative, then save and continue to technical direction.</p>' : ''}
     ${inheritsDirection ? '<p>Approved product direction is inherited below. Review any remaining questions and add feature-specific changes where needed. You do not need to repeat settled decisions.</p>' : structured ? '<p>Review the suggested text for each topic, edit where needed, then save and continue. Suggestions are recorded only when you save.</p>' : ''}
-    ${current.status === 'Inherited' ? '<p>This step uses the current approved technical direction. No new technical decision is recorded.</p>' : current.attention.length ? `<h3>What needs attention</h3><ul>${current.attention.map(item => `<li>${h(item)}</li>`).join('')}</ul>` : current.complete && model.wizard.baselineCurrent && !hasUnsavedChanges(model, current) ? '<p>This page is reviewed against the current product baseline. Continue, or revise the saved answers.</p>' : '<p>No additional findings were reported. Review and save the answers; an empty findings list does not mean this step is complete.</p>'}</section>
+    ${current.status === 'Inherited' ? '<p>This step uses the current approved technical direction. No new technical decision is recorded.</p>' : current.attention.length ? `<h3>What needs attention</h3><ul>${current.attention.map(item => `<li>${h(item)}</li>`).join('')}</ul>` : current.complete && (scope || model.wizard.baselineCurrent) && !hasUnsavedChanges(model, current) ? `<p>This page is reviewed against ${scope ? 'the current feature scope' : 'the current product baseline'}. Continue, or revise the saved answers.</p>` : '<p>No additional findings were reported. Review and save the answers; an empty findings list does not mean this step is complete.</p>'}</section>
     <details class="card"><summary>BRD and product reference documents</summary><div class="actions"><button type="button" class="link" data-wizard-action="open-source">Current feature BRD ↗</button><button type="button" class="link" data-wizard-action="open-request">Feature request and saved review ↗</button>${documents.map(document => `<button type="button" class="link" data-wizard-action="open-document" data-value="${h(document.path)}">${h(document.title)} ↗</button>`).join('')}</div></details>
     ${questions.length ? `<section class="card"><h3>${inheritsDirection ? 'Inherited direction and feature questions' : 'Questions in this step'}</h3><div class="feature-question-index">${questions.map((question, index) => `<button type="button" class="link" data-question-target="${h(question.id)}">${index + 1}. ${h(question.label)}</button>`).join('')}</div></section>` : ''}
-    ${current.id === 'review' ? `<section class="card"><h3>Feature review summary</h3><div class="review-summary">${model.wizard.pages.filter(page => page.id !== 'review').map(page => `<button type="button" class="secondary review-page" data-wizard-action="navigate" data-value="${page.id}"><strong>${h(page.title)}</strong><span>${h(page.status)}</span></button>`).join('')}</div><p>Recording this review concludes the proposed feature definition. The high-level backlog and feature specification retain their own approval gates. Recording this review does not authorize implementation.</p></section>` : ''}
-    ${current.id === 'review' && !model.wizard.baselineCurrent ? '<p class="notice warning">The product baseline is not current. Refresh status and review the changed product context before recording the feature review.</p>' : ''}
-    ${current.id === 'review' && model.wizard.pages.some(page => page.id !== 'review' && !page.complete) ? '<p class="notice warning">Complete and save every preceding step before recording the final review.</p>' : ''}
+    ${current.id === 'review' ? `<section class="card"><h3>Feature review summary</h3><div class="review-summary">${precedingPages.map(page => `<button type="button" class="secondary review-page" data-wizard-action="navigate" data-value="${page.id}"><strong>${h(page.title)}</strong><span>${h(page.status)}</span></button>`).join('')}</div><p>Recording this review concludes the proposed feature definition. The high-level backlog and feature specification retain their own approval gates. Recording this review does not authorize implementation.</p></section>` : ''}
+    ${scope && (current.id === 'review' || current.id === 'delivery') ? renderScopeReadiness(scope) : ''}
+    ${current.id === 'review' && !scope && !reviewReady ? '<p class="notice warning">The product baseline is not current. Refresh status and review the changed product context before recording the feature review.</p>' : ''}
+    ${current.id === 'review' && unfinished ? '<p class="notice warning">Complete and save every preceding step before recording the final review.</p>' : ''}
     ${current.id === 'review' && unsaved.length ? `<p class="notice warning">Save or discard the unsaved changes in ${h(unsaved.map(page => page.title).join(', '))} before recording the review.</p>` : ''}
     ${current.id === 'architecture' ? architectureGallery(model.featureArchitecture, { busy: model.busy, dirty: hasUnsavedChanges(model, current) }) : ''}
     ${current.id === 'experience' ? gallery(model.featureScreens, { busy: model.busy, dirty: hasUnsavedChanges(model, current), drafts: model.screenDrafts }) : ''}
     <form id="feature-review-form" class="source-review feature-review-form"><fieldset ${model.busy ? 'disabled' : ''}><legend>${current.id === 'review' ? 'Review conclusion' : 'Proposed feature direction'}</legend><div class="wizard-questions feature-questions">
-      ${ownership ? field(ownership, 0) : ''}${current.id === 'delivery' ? deliveryAssessment(model.featureDelivery, { busy: model.busy, drafts: model.deliveryDrafts, focus: model.deliveryFocus }) : ''}
+      ${ownership ? field(ownership, 0) : ''}${current.id === 'delivery' ? deliveryAssessment(model.featureDelivery, { busy: model.busy, drafts: model.deliveryDrafts, focus: model.deliveryFocus, showStoryLinks: Boolean(scope) }) : ''}
       ${stories.length ? `<section class="feature-delivery-stories"><h2>Required user stories</h2><p>Foundation is required regardless of release scope. MVP completes the first release. Post-MVP captures later delivery. Review the suggested categories and acceptance outlines; future candidates remain uncommitted until you decide to include them.</p><p class="muted">The BRD contains the full requirements behind each outline. These lists describe feature scope; delivery and backlog approvals remain separate.</p>${stories.map(story => field(story, 0)).join('')}</section>` : ''}
       ${!structured && summary ? field(summary, 0) : ''}${questions.map((question, index) => field(question, index + 1)).join('')}
       ${structured && summary ? `<details><summary>${h(summary.label)}</summary>${field(summary, 0)}</details>` : ''}</div></fieldset></form>
     ${current.id === 'delivery' ? renderRepositoryWork(model) : ''}
-    ${current.id === 'review' || current.id === 'delivery' ? `<section class="card"><h3>Next step: story breakdown</h3><p>Generate the story breakdown, then review each story's acceptance criteria, proposed work and automatically identified repository links. A story can have zero, one or several links. After reviewing the stories, continue through backlog and feature-specification approval.</p><div class="actions"><button type="button" data-wizard-action="navigate" data-value="delivery" ${model.busy ? 'disabled' : ''}>Review story breakdown</button><button type="button" class="secondary" data-wizard-action="start-approved-feature" ${model.wizard.reviewed ? '' : 'disabled'}>Continue with an approved backlog outcome</button></div></section>` : ''}
+    ${scope ? current.id === 'review' ? `<section class="card"><h3>Continue in Delivery and acceptance</h3><p>Open a story to review its requirements and prepare draft tasks. Each story shows its own approval and execution prerequisites.</p><button type="button" data-wizard-action="navigate" data-value="delivery" ${model.busy ? 'disabled' : ''}>Review story breakdown</button></section>` : '' : current.id === 'review' || current.id === 'delivery' ? `<section class="card"><h3>Next step: story breakdown</h3><p>Generate the story breakdown, then review each story's acceptance criteria, proposed work and automatically identified repository links. A story can have zero, one or several links. After reviewing the stories, continue through backlog and feature-specification approval.</p><div class="actions"><button type="button" data-wizard-action="navigate" data-value="delivery" ${model.busy ? 'disabled' : ''}>Review story breakdown</button><button type="button" class="secondary" data-wizard-action="start-approved-feature" ${model.wizard.reviewed ? '' : 'disabled'}>Continue with an approved backlog outcome</button></div></section>` : ''}
     <footer class="feature-review-actions"><span class="muted">${next ? `Next: ${h(next[1])}. Incomplete answers are saved and remain on this step for review.` : 'Record the final review when all preceding steps are complete.'}</span><button type="submit" form="feature-review-form" ${model.busy || cannotFinish ? 'disabled' : ''}>${primary}</button>${next ? `<button type="button" class="secondary" data-wizard-action="save-page" ${model.busy ? 'disabled' : ''}>Save without leaving</button>` : ''}<button type="button" class="secondary" data-wizard-action="navigate" data-value="${previous[0]}" ${model.busy ? 'disabled' : ''}>Back</button>${next ? `<button type="button" class="secondary" data-wizard-action="navigate" data-value="${next[0]}" ${model.busy ? 'disabled' : ''}>View next step →</button>` : ''}<button type="button" class="secondary" data-wizard-action="refresh" ${model.busy ? 'disabled' : ''}>Refresh status</button>${hasUnsavedChanges(model, current) ? '<button type="button" class="secondary" data-wizard-action="discard-edits">Discard unsaved edits</button>' : ''}</footer>`;
 }
 
@@ -120,4 +142,4 @@ function wizardScript(page) {
     }));`;
 }
 
-module.exports = { STEPS, navigation, renderReviewPage, wizardScript, hasUnsavedChanges };
+module.exports = { STEPS, navigation, renderReviewPage, wizardScript, hasUnsavedChanges, reviewBasisReady };

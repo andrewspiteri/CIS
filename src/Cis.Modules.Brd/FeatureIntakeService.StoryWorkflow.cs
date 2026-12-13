@@ -10,6 +10,8 @@ public sealed partial class FeatureIntakeService
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool NeedsVerificationRenewal { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? ScopedExecutionBasis { get; init; }
         public IReadOnlyList<CisStoryCompletionContext> CompletionContexts { get; init; } = [];
         public CisStoryExecutionResult? Execution { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -61,6 +63,7 @@ public sealed partial class FeatureIntakeService
 
     private bool StoryScopeMatches(StoryPlanRecord record, WizardState state, DeliveryInput input, string storyId)
     {
+        if (StoryReadinessFindings(state, input, storyId, "planning").Count != 0) return false;
         if (record.Basis is null) return !StoryHasExternalPrerequisites(input, storyId, record.Plan.Tasks)
             && record.ScopeHash == LegacyStoryScopeHash(state, input, storyId);
         if (record.ScopeHash != DeliveryBasisHash(record.Basis)) return false;
@@ -115,7 +118,8 @@ public sealed partial class FeatureIntakeService
             basis["task ownership/" + id] = DeliveryRepositoryIdentity(input.Repositories.FirstOrDefault(repository => repository.Id == id));
         var owners = tasks.SelectMany(task => task.RepositoryIds).ToHashSet(StringComparer.Ordinal);
         var work = state.Review.RepositoryWork ?? [];
-        var pending = new Queue<string>(work.Where(item => owners.Contains(item.RepositoryId)).Select(item => item.Id));
+        var scoped = StoryScopedRequirementIds(input, storyId) is not null;
+        var pending = new Queue<string>(work.Where(item => scoped ? item.Id == storyId : owners.Contains(item.RepositoryId)).Select(item => item.Id));
         var included = new HashSet<string>(StringComparer.Ordinal);
         while (pending.TryDequeue(out var id))
         {
@@ -129,11 +133,32 @@ public sealed partial class FeatureIntakeService
             foreach (var task in tasks)
                 foreach (var item in StoryTaskPrerequisiteBasis(state, input, storyId, task))
                     basis["task prerequisite contract/" + task.Id + "/" + item.Key] = item.Value;
+        if (scoped)
+        {
+            basis[StoryBoundaryBasisKey] = basis["scoped feature review and planning"];
+            return basis;
+        }
         return WithStoryDeliveryBoundaries(state, basis);
     }
 
+    private static IReadOnlyList<string>? StoryScopedRequirementIds(DeliveryInput input, string storyId, CisFeatureStoryTask? task = null)
+    {
+        var ids = input.Drafts.SingleOrDefault(item => item.Id == storyId)?.ScopedRequirementIds;
+        return ids is null || task is null ? ids : task.RequirementNumbers.Where(number => number > 0 && number <= ids.Count)
+            .Select(number => ids[number - 1]).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static IReadOnlyList<string> StoryReadinessFindings(WizardState state, DeliveryInput input, string storyId,
+        string stage, CisFeatureStoryTask? task = null)
+        => StoryScopedRequirementIds(input, storyId, task) is { } ids ? ScopedStoryFindings(state, stage, ids) : [];
+
+    private static string? StoryExecutionBasis(WizardState state, DeliveryInput input, string storyId, CisFeatureStoryTask task)
+        => StoryScopedRequirementIds(input, storyId, task) is { } ids ? ScopedStoryBasis(state, "execution", ids) : null;
+
     private string StoryScopeReason(StoryPlanRecord record, WizardState state, DeliveryInput input, string storyId)
     {
+        var readiness = StoryReadinessFindings(state, input, storyId, "planning");
+        if (readiness.Count > 0) return string.Join(" ", readiness);
         if (record.Basis is null)
             return "The saved task plan has a legacy whole-feature basis whose compatibility cannot be established. Its approval and task history are retained; review a current task contract before further execution or completion.";
         var current = StoryBasisForRecordedContract(record.Basis, ApprovedStoryBasis(state, input, storyId, record.Plan.Tasks));
@@ -270,6 +295,9 @@ public sealed partial class FeatureIntakeService
         var currentProposal = record is not null && result.Status == "current" && result.Revision == StoryRevision(record);
         var historical = !pending && !approved && record is not null && !currentProposal;
         var retainedScopeReason = historical ? StoryScopeReason(record!, state, input, result.StoryId) : null;
+        var planningFindings = StoryReadinessFindings(state, input, result.StoryId, "planning");
+        if (planningFindings.Count > 0)
+            result = result with { Warnings = result.Warnings.Concat(planningFindings).Distinct(StringComparer.Ordinal).ToArray() };
         if (historical)
             result = result with
             {
@@ -288,13 +316,21 @@ public sealed partial class FeatureIntakeService
         }
         var progress = result.Tasks.Select(task =>
         {
+            var executionFindings = approved ? StoryReadinessFindings(state, input, result.StoryId, "execution", task) : [];
             var last = approved || historical ? record!.Events.LastOrDefault(item => item.TaskId == task.Id) : null;
+            var executionEvent = approved || historical
+                ? record!.Events.LastOrDefault(item => item.TaskId == task.Id && item.Execution is not null) : null;
+            var execution = executionEvent?.Execution;
             var remaining = task.DependsOn.Concat(input.Drafts.Single(item => item.Id == result.StoryId).SharedPrerequisiteTaskIds)
                 .Distinct(StringComparer.Ordinal).Where(id => !approved || !StoryTaskDependencyComplete(state, input, result.StoryId, record!, id, evaluation)).ToArray();
             var storyDependencies = input.Drafts.Single(item => item.Id == result.StoryId).StoryDependencies
                 .Where(id => !StoryOutcomeComplete(state, input, id, evaluation)).ToArray();
-            var status = last?.Status == "Complete" && (!approved || remaining.Length > 0 || storyDependencies.Length > 0)
-                ? "Needs review" : last?.Status ?? (approved ? remaining.Length == 0 ? "Ready" : "Blocked" : "Proposed");
+            var executionBasis = approved ? StoryExecutionBasis(state, input, result.StoryId, task) : null;
+            var scopedEvidence = last?.Status == "Complete" ? last : execution?.Applied == true ? executionEvent : null;
+            var scopedRenewal = scopedEvidence is not null && executionBasis is not null
+                && scopedEvidence.ScopedExecutionBasis != executionBasis;
+            var status = last?.Status == "Complete" && (!approved || remaining.Length > 0 || storyDependencies.Length > 0 || executionFindings.Count > 0)
+                ? "Needs review" : scopedRenewal ? "InProgress" : last?.Status ?? (approved ? remaining.Length == 0 ? "Ready" : "Blocked" : "Proposed");
             var deliveryBlock = StoryDeliveryBlock(result, task);
             var adopted = new[] { state.Authority }.Concat(state.Workspace.Repositories.Where(repository => task.RepositoryIds.Contains(repository.Id)))
                 .Any(repository => CisEngineeringPolicy.Read(repository.RepositoryPath)?.RequireTaskCompletion == true);
@@ -302,8 +338,7 @@ public sealed partial class FeatureIntakeService
             if (task.TaskTypeKey is not null && task.TaskTypeVersion is not null && task.Category is not null)
                 contractErrors.AddRange(taskContracts?.ValidateTaskType(state.Authority.RepositoryPath, task.TaskTypeKey, task.TaskTypeVersion, task.Category)
                     ?? ["Load the registered planning reader to reassess the retained typed task contract."]);
-            var execution = approved || historical ? record!.Events.LastOrDefault(item => item.TaskId == task.Id && item.Execution is not null)?.Execution : null;
-            var renewal = last?.NeedsVerificationRenewal == true;
+            var renewal = last?.NeedsVerificationRenewal == true || scopedRenewal;
             CisStoryWorkStatus? workStatus = null;
             var gateTask = task;
             if (approved || historical)
@@ -328,11 +363,12 @@ public sealed partial class FeatureIntakeService
             var completionGateErrors = taskContracts?.ValidateStoryTaskGate(state.Authority.RepositoryPath, gateTask, completing: true) ??
                 (task.ApprovalGate is not (null or "none") ? ["Resolve the exact canonical approval gate before completing this task."] : []);
             var reason = historical ? retainedScopeReason
-                : !approved ? result.Status == "current" ? "Approve the task plan before starting work." : "The plan needs regeneration and review."
-                : deliveryBlock ?? contractErrors.FirstOrDefault() ?? (storyDependencies.Length > 0 ? "Complete prerequisite story outcomes first: " + string.Join(", ", storyDependencies) + "."
+                : !approved ? planningFindings.FirstOrDefault() ?? (result.Status == "current" ? "Approve the task plan before starting work." : "The plan needs regeneration and review.")
+                : executionFindings.FirstOrDefault() ?? deliveryBlock ?? contractErrors.FirstOrDefault() ?? (storyDependencies.Length > 0 ? "Complete prerequisite story outcomes first: " + string.Join(", ", storyDependencies) + "."
                     : remaining.Length > 0 ? "Complete dependencies first: " + string.Join(", ", remaining) + "."
                     : gateErrors.FirstOrDefault());
-            return new CisFeatureStoryTaskProgress(task.Id, status, approved && status == "Ready" && reason is null,
+            var scopeWorkHold = StoryScopedRequirementIds(input, result.StoryId, task) is not null ? workHold : null;
+            return new CisFeatureStoryTaskProgress(task.Id, status, approved && status == "Ready" && reason is null && scopeWorkHold is null,
                 approved && status == "InProgress" && reason is null && completionGateErrors.Count == 0 && (execution is null || execution.Applied),
                 reason ?? workHold ?? (renewal ? "Retain the existing work and verify every criterion against the current contract. Record completion with current required evidence, or use scoped agent verification and review."
                     : status == "InProgress" ? completionGateErrors.FirstOrDefault() : null), last?.Evidence)
@@ -379,8 +415,14 @@ public sealed partial class FeatureIntakeService
             var record = ReadStoryRecord(state, storyId);
             var now = DateTimeOffset.UtcNow.ToString("O");
             IReadOnlyList<CisStoryCompletionContext> completionContexts = [];
+            CisFeatureStoryTask? changedTask = null;
+            string? executionBasis = null;
             if (operation == "approve")
             {
+                var findings = StoryReadinessFindings(state, input, storyId, "planning");
+                if (findings.Count > 0) return result with { Errors = findings };
+                if (StoryScopedRequirementIds(input, storyId) is not null && result.Tasks.Any(task => task.RepositoryIds.Count == 0))
+                    throw new InvalidDataException("Assign each scoped task to its approved feature repository before approving the task plan.");
                 if (result.PlanState != "Proposed")
                 {
                     if (record is not null && (result.PlanState is "Approved" or "Complete")
@@ -415,6 +457,7 @@ public sealed partial class FeatureIntakeService
                 if (record is null || result.PlanState != "Approved") throw new InvalidDataException("Approve the current task plan before starting work.");
                 var progress = result.TaskProgress.SingleOrDefault(task => task.Id == taskId)
                     ?? throw new InvalidDataException("Select a task from this story.");
+                changedTask = result.Tasks.Single(task => task.Id == taskId);
                 if (operation == "completion-context")
                 {
                     var contexts = StoryCompletion(state, input, result, taskId!, true);
@@ -424,6 +467,9 @@ public sealed partial class FeatureIntakeService
                         Errors = contexts.SelectMany(item => item.Errors.Select(error => item.RepositoryId + ": " + error)).ToArray()
                     };
                 }
+                var findings = StoryReadinessFindings(state, input, storyId, "execution", changedTask);
+                if (findings.Count > 0) return result with { Errors = findings };
+                executionBasis = StoryExecutionBasis(state, input, storyId, changedTask);
                 if (operation == "start" && !progress.CanStart)
                     throw new InvalidDataException(progress.BlockedReason ?? "Only a ready task can be started.");
                 if (operation == "complete" && (!progress.CanComplete || !criteriaVerified || !SingleLine(evidence, 4000)))
@@ -441,12 +487,15 @@ public sealed partial class FeatureIntakeService
                 {
                     Events = record.Events.Append(new StoryTaskEvent(taskId!, operation == "start" ? "InProgress" : "Complete", actor.Trim(), now,
                     operation == "complete" ? evidence!.Trim() : "")
-                    { CompletionContexts = completionContexts }).ToArray()
+                    { CompletionContexts = completionContexts, ScopedExecutionBasis = executionBasis }).ToArray()
                 };
             }
             var checkedResult = Story(workspacePath, slug, storyId, false);
+            var latestState = ReadWizard(workspacePath, slug);
             if (checkedResult.Errors.Count > 0 || checkedResult.PlanHash != expectedPlanHash || checkedResult.Revision != expectedRevision
-                || !StoryScopeMatches(record, ReadWizard(workspacePath, slug), input, storyId))
+                || !StoryScopeMatches(record, latestState, input, storyId)
+                || changedTask is not null && (StoryReadinessFindings(latestState, input, storyId, "execution", changedTask).Count > 0
+                    || StoryExecutionBasis(latestState, input, storyId, changedTask) != executionBasis))
                 throw new InvalidDataException("The story changed while saving. Refresh and retry.");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             if (operation == "approve" && File.Exists(path))

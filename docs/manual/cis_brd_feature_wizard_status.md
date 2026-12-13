@@ -11,7 +11,7 @@ cis:
 
 # `cis brd feature wizard status`
 
-Projects the eight feature-definition pages from the saved intake, reviewed answers and current product baseline.
+Projects the eight feature-definition pages from the saved intake, reviewed answers and applicable prerequisites.
 
 ```text
 cis brd feature wizard status --slug <feature-slug> --workspace <authority>
@@ -47,7 +47,22 @@ new questions are optional refinements for that legacy review, without fabricate
 The extension shows numbered question navigation, formatted answer previews and an
 **Edit answer** control. **Save and continue** advances only if the CLI reports the page
 complete. Partial answers remain on the current step, and **Save without leaving** saves
-in place. The final step still requires all preceding reviews and a current product baseline.
+in place. The final step requires current preceding reviews and either an applicable scoped
+review basis or, for the unscoped route, an Active and current product baseline.
+
+## Scoped readiness
+
+`baselineCurrent` continues to report aggregate product currency. When a reviewer has
+recorded a feature scope, `scopeReadiness` separately reports the readiness of review,
+planning, execution and activation. Findings identify the obligation, responsible
+repository, evidence locator and affected stage. Execution readiness describes inputs
+only. Plan approval, task authority, predecessor completion and verification retain
+their existing checks. Capability activation requires its own applicable qualification.
+
+Use the [scope review input](cis_brd_feature_wizard_save.md#record-scoped-applicability)
+to declare the enabled capabilities and their exact requirements. Scoped story candidates
+come from the selected requirements. Other registered repositories and product decisions
+contribute when a recorded requirement actually consumes their evidence.
 
 **Delivery and acceptance** starts with Foundation (required regardless of release scope),
 MVP (first release), and Post-MVP (later delivery). CIS prepares editable, capability-level

@@ -19,6 +19,9 @@ public sealed partial class FeatureIntakeService
             var taskProgress = result.TaskProgress.Single(item => item.Id == taskId);
             if (!taskProgress.CanExecute) return result with { Errors = [taskProgress.BlockedReason ?? "This task is not available for execution."] };
             var input = ReadDeliveryInput(state, false);
+            var findings = StoryReadinessFindings(state, input, storyId, "execution", task);
+            if (findings.Count > 0) return result with { Errors = findings };
+            var executionBasis = StoryExecutionBasis(state, input, storyId, task);
             var work = StoryWork(state, input, result, task, actor, previous: taskProgress.Execution,
                 responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray());
             if (StoryTaskSensitive(task) || new[] { result.Definition, work.Direction, work.Constraints }.Concat(result.Story!.Requirements).Any(DeliverySensitive))
@@ -40,21 +43,30 @@ public sealed partial class FeatureIntakeService
             Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
             using var held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var current = Story(workspacePath, slug, storyId, false);
-            if (current.PlanHash != expectedPlanHash || current.Revision != expectedRevision || !current.TaskProgress.Single(item => item.Id == taskId).CanExecute)
+            bool ScopeStillCurrent()
+            {
+                if (executionBasis is null) return true;
+                var latest = ReadWizard(workspacePath, slug);
+                return StoryReadinessFindings(latest, input, storyId, "execution", task).Count == 0
+                    && StoryExecutionBasis(latest, input, storyId, task) == executionBasis;
+            }
+            if (current.PlanHash != expectedPlanHash || current.Revision != expectedRevision
+                || !current.TaskProgress.Single(item => item.Id == taskId).CanExecute || !ScopeStillCurrent())
                 throw new InvalidDataException("Task progress changed before execution. Refresh and retry.");
             var path = StoryRecordPath(state, storyId);
             var record = ReadStoryRecord(state, storyId)!;
             record = record with
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"), "Agent execution requested.")
-                { Execution = new("running", selection, [], [], [], [], false), NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal }).ToArray()
+                { Execution = new("running", selection, [], [], [], [], false), NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal, ScopedExecutionBasis = executionBasis }).ToArray()
             };
             SaveStoryExecutionRecord(path, record);
             var runRevision = StoryRevision(record);
             bool StillCurrent()
             {
                 var read = Story(workspacePath, slug, storyId, false);
-                return read.Errors.Count == 0 && read.PlanHash == expectedPlanHash && read.Revision == runRevision && read.PlanState == "Approved";
+                return read.Errors.Count == 0 && read.PlanHash == expectedPlanHash && read.Revision == runRevision
+                    && read.PlanState == "Approved" && ScopeStillCurrent();
             }
             CisStoryExecutionResult executed;
             try { executed = storyExecutor.Execute(work, selection, allowRemote, StillCurrent, cancellation, progress); }
@@ -65,7 +77,7 @@ public sealed partial class FeatureIntakeService
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"),
                 executed.Applied ? "Implementation and secondary review finished; reviewed changes applied. Human completion remains pending." : "Execution outcome: " + executed.Status)
-                { Execution = executed, NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal && !executed.Applied }).ToArray()
+                { Execution = executed, NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal && !executed.Applied, ScopedExecutionBasis = executionBasis }).ToArray()
             };
             SaveStoryExecutionRecord(path, record);
             return Story(workspacePath, slug, storyId, false) with { Errors = executed.Errors };

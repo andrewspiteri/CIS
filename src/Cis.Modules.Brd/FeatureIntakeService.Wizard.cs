@@ -65,8 +65,12 @@ public sealed partial class FeatureIntakeService
                 var workErrors = ValidateRepositoryWork(state, answer.RepositoryWork);
                 if (workErrors.Count > 0) return WizardError(string.Join("\n", workErrors));
             }
-            if (answer.Page == "review" && (status.Pages.Any(page => page.Id != "review" && !page.Complete) || !status.BaselineCurrent))
-                return WizardError("Complete the feature pages and reconcile the current product baseline before recording the definition review.");
+            if (answer.Page == "review" && status.Pages.Any(page => page.Id != "review" && !page.Complete))
+                return WizardError("Complete the applicable feature pages before recording the definition review.");
+            if (answer.Page == "review" && !(status.ScopeReadiness?.ReviewReady ?? status.BaselineCurrent))
+                return WizardError(status.ScopeReadiness is { } scope
+                    ? string.Join("\n", scope.Findings.Where(item => item.Stage == "review").Select(ScopeFindingText))
+                    : "Record the reviewed feature scope, or activate the product baseline for an existing unscoped review.");
 
             var lockPath = Path.Combine(state.Authority.RepositoryPath, ".cis/local/feature-intake.lock");
             if (!SafeAbsolutePath(lockPath)) return WizardError("The feature lock uses an unsafe path.");
@@ -101,25 +105,17 @@ public sealed partial class FeatureIntakeService
                 values[answer.Page] = new(answers, answer.Actor.Trim(), now, state.Binding)
                 {
                     Basis = PageBasis(state with { Review = review }, answer.Page),
+                    ScopedStoryReviews = answer.Page == "review" && ScopedStoryRequirements(state) is { } requirements
+                        ? requirements.ToDictionary(item => item.Id, item => ScopedStoryBasis(state, "review", [item.Id])!, StringComparer.Ordinal) : null,
                     History = previous is null ? null : (previous.History ?? []).Append(new PageReviewAudit(previous.Answers,
                         previous.Actor, previous.SavedAt, previous.Binding)
-                    { Basis = previous.Basis }).ToArray()
+                    { Basis = previous.Basis, ScopedStoryReviews = previous.ScopedStoryReviews }).ToArray()
                 };
             // Retain the final human review as history. Its aggregate material
             // basis, rather than an incidental save timestamp, controls validity.
             if (screenReview is not null) review = review with { ScreenReviews = [.. review.ScreenReviews ?? [], screenReview] };
             if (deliveryReview is not null) review = review with { DeliveryReviews = [.. review.DeliveryReviews ?? [], deliveryReview] };
-            var content = state.Content;
-            var block = RenderReview(review, state.Record.Plan);
-            var start = content.IndexOf(ReviewStart, StringComparison.Ordinal);
-            if (start < 0) content = content.TrimEnd() + "\n\n" + block + "\n";
-            else
-            {
-                var end = content.IndexOf(ReviewEnd, start, StringComparison.Ordinal);
-                if (end < 0) return WizardError("The saved feature-review block is incomplete. Restore its end marker before saving.");
-                content = content[..start] + block + content[(end + ReviewEnd.Length)..];
-            }
-            content = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var content = ReplaceFeatureReview(state, review);
             var temporary = state.RequestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -186,7 +182,7 @@ public sealed partial class FeatureIntakeService
         inputs[Path.Combine(authority.RepositoryPath, ".cis/local/definition-wizard/session.json")] = FileHash(Path.Combine(authority.RepositoryPath, ".cis/local/definition-wizard/session.json"));
         var start = content.IndexOf(ReviewStart, StringComparison.Ordinal);
         var endReview = start < 0 ? -1 : content.IndexOf(ReviewEnd, start, StringComparison.Ordinal);
-        if (start >= 0 && (endReview < 0 || content[start..(endReview + ReviewEnd.Length)] != RenderReview(review, record.Plan).Replace("\r\n", "\n", StringComparison.Ordinal)))
+        if (start >= 0 && (endReview < 0 || content[start..(endReview + ReviewEnd.Length)] != RenderReview(review, record.Plan)))
             throw new InvalidDataException("The managed feature review was edited outside the wizard. Preserve those edits and restore the managed block before saving through the wizard.");
         var requestContext = start < 0 ? content.TrimEnd() : (content[..start] + content[(endReview + ReviewEnd.Length)..]).TrimEnd();
         var prefix = string.Join('|', documentHashes) + baseline?.BaselineHash;
@@ -200,8 +196,8 @@ public sealed partial class FeatureIntakeService
         }, Json);
         var binding = Hash(Encoding.UTF8.GetBytes(prefix + Hash(Encoding.UTF8.GetBytes(boundary)) + requestContext));
         var legacyBinding = Hash(Encoding.UTF8.GetBytes(prefix + inputs[workspace.ConfigurationPath] + requestContext));
-        return new(authority, workspace!, requestPath, content, record, review, Encoding.UTF8.GetString(source), binding, baseline, inputs, legacyBinding)
-        { PlanningContext = sourceContext };
+        return ReadScopeInputs(new(authority, workspace!, requestPath, content, record, review, Encoding.UTF8.GetString(source), binding, baseline, inputs, legacyBinding)
+        { PlanningContext = sourceContext });
     }
 
     private static CisFeatureWizardResult ProjectWizard(WizardState state)
@@ -239,16 +235,24 @@ public sealed partial class FeatureIntakeService
             pages.Add(new(definition.Id, definition.Title, attention.Count > 0 ? "Needs attention" : inherited ? "Inherited" : "Reviewed", attention.Count == 0, attention, fields, documents));
         }
         var current = state.Baseline is { Active: true };
+        var scope = state.Review.Scope?.Decision;
+        var reviewFindings = ScopeFindings(state, "review");
         var final = state.Review.Pages.GetValueOrDefault("review");
-        var reviewed = pages.All(page => page.Complete) && current && final is not null && PageBasisReason(final, state, "review") is null
+        var reviewed = pages.All(page => page.Complete) && (scope is null ? current : reviewFindings.Count == 0)
+            && final is not null && PageBasisReason(final, state, "review") is null
             && HasAnswer(final.Answers.GetValueOrDefault("summary"));
         var blockers = pages.Where(page => !page.Complete).Select(page => $"Review {page.Title.ToLowerInvariant()}.").ToList();
-        if (!current) blockers.Add("The product baseline needs activation or reconciliation. Open the product wizard to resolve its reported findings.");
+        if (scope is null && !current) blockers.Add("Record the applicable feature requirements and owner contracts through scoped readiness. The product baseline is inactive or stale for the unscoped route.");
+        blockers.AddRange(reviewFindings.Select(ScopeFindingText));
         if (final is not null && PageBasisReason(final, state, "review") is { } finalReason) blockers.Add(finalReason);
         if (blockers.Count == 0 && !reviewed) blockers.Add("Record your final review of the proposed feature definition.");
         pages.Add(new("review", "Review and next steps", reviewed ? "Reviewed" : "Needs attention", reviewed, blockers,
-            [new("summary", "Record the conclusion of your feature-definition review.", "The proposed feature scope and its business decisions, technical changes, architecture, integrations, UI impact and acceptance criteria have been reviewed. Product backlog approval and the governed feature specification remain the next delivery gates.", final?.Answers.GetValueOrDefault("summary"), true)], []));
-        var revision = Hash(Encoding.UTF8.GetBytes(state.Content + state.Binding));
+            [new("summary", "Record the conclusion of your feature-definition review.", scope is null
+                ? "The proposed feature scope and its business decisions, technical changes, architecture, integrations, UI impact and acceptance criteria have been reviewed. Product backlog approval and the governed feature specification remain the next delivery gates."
+                : "The feature scope, applicable prerequisites and definition pages have been reviewed. Prepare the selected feature stories. Story approval and task authority govern their delivery.", final?.Answers.GetValueOrDefault("summary"), true)], []));
+        var revision = Hash(Encoding.UTF8.GetBytes(state.Content + state.Binding
+            + (scope is null ? "" : ScopeHash(state.Inputs.OrderBy(item => item.Key, StringComparer.Ordinal)))));
+        var activationFindings = scope is null ? [] : ScopeFindings(state, "activation");
         return new("status", plan, revision, reviewed, current, pages, [], false)
         {
             RepositoryWork = state.Review.RepositoryWork ?? [],
@@ -256,6 +260,11 @@ public sealed partial class FeatureIntakeService
             SourceBrds = SourceBrds(plan),
             Description = FeatureDescription(state.Source),
             PlanningContext = state.PlanningContext,
+            ScopeReadiness = scope is null ? null : new(reviewFindings.Count == 0,
+                reviewed && ScopeFindings(state, "planning").Count == 0,
+                reviewed && ScopeFindings(state, "execution").Count == 0,
+                reviewed && activationFindings.Count == 0,
+                scope.Actor, scope.RecordedAt, scope.Capabilities, activationFindings),
             SourceHistory = (state.Record.SourceRevisions ?? []).Reverse().SelectMany(revision => new[]
             {
                 new CisFeatureWizardDocument($"BRD before {revision.UpdatedAt} ({revision.Actor})", revision.SourcePath, true),
@@ -339,13 +348,34 @@ public sealed partial class FeatureIntakeService
                 lines.AppendLine("<!-- Implementation evidence: " + string.Join("; ", decision.EvidenceHashes.Select(pair => pair.Key.Replace("--", "—", StringComparison.Ordinal) + " " + pair.Value)) + " -->\n");
             }
         }
+        if (review.Scope?.Decision is { } scope)
+        {
+            lines.AppendLine($"### Scoped readiness decision\n\n{(scope.Withdrawn ? "Withdrawn" : "Scope recorded")} by {scope.Actor} on {scope.RecordedAt:O}.\n");
+            if (scope.Reason is not null) lines.AppendLine(scope.Reason + "\n");
+            foreach (var capability in scope.Capabilities) lines.AppendLine("- " + capability);
+            lines.AppendLine();
+            foreach (var item in scope.Obligations)
+                lines.AppendLine($"- `{item.Id}` · {item.OwnerRepositoryId} · {item.Stage} · {item.Reason}"
+                    + (item.ActivationTrigger is null ? "" : $" Deferred until {item.ActivationTrigger}"));
+            lines.AppendLine();
+        }
         lines.AppendLine(ReviewData + JsonSerializer.Serialize(review, Json) + "\n-->");
         lines.Append(ReviewEnd);
-        return lines.ToString();
+        return lines.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static string ReplaceFeatureReview(WizardState state, FeatureReview review)
+    {
+        var block = RenderReview(review, state.Record.Plan);
+        var start = state.Content.IndexOf(ReviewStart, StringComparison.Ordinal);
+        if (start < 0) return state.Content.TrimEnd() + "\n\n" + block + "\n";
+        var end = state.Content.IndexOf(ReviewEnd, start, StringComparison.Ordinal);
+        if (end < 0) throw new InvalidDataException("Restore the incomplete feature review block before saving.");
+        return state.Content[..start] + block + state.Content[(end + ReviewEnd.Length)..];
     }
 
     private static CisFeatureWizardResult WizardError(string error) => new("blocked", null, null, false, false, [], [error], false);
-    private static string FileHash(string path) => SafeAbsolutePath(path) && File.Exists(path) ? Hash(File.ReadAllBytes(path)) : "missing";
+    private static string FileHash(string path) => SafeAbsolutePath(path) && File.Exists(path) ? DeliveryContentHash(path) : "missing";
     private static bool HasAnswer(string? answer) => !string.IsNullOrWhiteSpace(answer)
         && !Regex.IsMatch(answer.Trim(), @"^(?:tbd|todo|unknown|not decided|to be decided|to be confirmed|pending)[.!]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
         && !Regex.IsMatch(answer, @"(?im)^\s*(?:[-*+]\s+)?(?:TODO|TBD)\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
@@ -357,11 +387,15 @@ public sealed partial class FeatureIntakeService
         public string? InvalidatedReason { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyList<PageReviewAudit>? History { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string, string>? ScopedStoryReviews { get; init; }
     }
     private sealed record PageReviewAudit(Dictionary<string, string> Answers, string Actor, string SavedAt, string Binding)
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyDictionary<string, string>? Basis { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string, string>? ScopedStoryReviews { get; init; }
     }
     private sealed record FeatureReview(Dictionary<string, PageReview> Pages)
     {
@@ -375,10 +409,13 @@ public sealed partial class FeatureIntakeService
         public IReadOnlyList<CisFeatureStoryPlanning>? StoryPlanning { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IReadOnlyList<string>? DecisionChanges { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public FeatureScope? Scope { get; init; }
     }
     private sealed record WizardState(CisWorkspaceRepository Authority, CisWorkspace Workspace, string RequestPath, string Content,
         IntakeRecord Record, FeatureReview Review, string Source, string Binding, CisProductDefinitionAuthority? Baseline, Dictionary<string, string> Inputs, string LegacyBinding)
     {
         public string PlanningContext { get; init; } = "";
+        public IReadOnlyDictionary<string, ScopeEvidence> ScopeEvidence { get; init; } = new Dictionary<string, ScopeEvidence>();
     }
 }

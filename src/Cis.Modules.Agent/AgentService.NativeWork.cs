@@ -21,7 +21,7 @@ public sealed partial class AgentService : ICisNativeWorkController
     }
 
     private sealed record NativeWorkBinding(CisRepositoryContext Authority, CisAgentWorkIdentity? Identity,
-        string Actor, string? ParentExecutionId, bool Required, CisRepositoryContext Target);
+        string Actor, string? ParentExecutionId, bool Required, CisRepositoryContext Target, CisScopedStoryExecution? ScopedStory = null);
 
     public CisNativeWorkAdmission Inspect(string repositoryPath, CisNativeWorkOptions? association = null)
     {
@@ -104,6 +104,8 @@ public sealed partial class AgentService : ICisNativeWorkController
     {
         try
         {
+            var scopeErrors = ScopedNativeErrors(binding);
+            if (scopeErrors.Count > 0) return NativeHold(scopeErrors);
             var restoration = request.RecoveryOfExecutionId is not null || binding.ParentExecutionId is { } parentId
                 && _workLedger.NativeExecution(binding.Authority, parentId)?.Execution.RestorationOfExecutionId is not null;
             var stage = (restoration ? new CisAgentWorkStage("native-testing", binding.Target.RepositoryId, "native-restoration", binding.Target.RepositoryId)
@@ -195,18 +197,41 @@ public sealed partial class AgentService : ICisNativeWorkController
         { errors.Add("Native work needs one unambiguous approved owner and controller. Supply --change <id> --task <id> --actor <controller>, then resolve the existing allocation through cis agent work status/allocate; a profile timeout is not an allocation."); return null; }
         if (recovery is not null && (changeId != recovery.Value.Reference.ChangeId || taskId != recovery.Value.Reference.TaskId))
         { errors.Add("Native recovery cannot transfer to a different change or task."); return null; }
+        // The privilege follows an admitted, live parent and the canonical story record,
+        // never the caller's environment options. Restoration has its own exact recipe.
+        var stage = recovery is null && !retainedInspection ? parent?.Execution.Stage : null;
+        var scoped = stage?.ScopedStoryExecution;
+        if (scoped is not null)
+        {
+            if (parent is null || stage!.RepositoryId != target.RepositoryId || stage.ContractDigest != scoped.ContractDigest
+                || !changeId.Equals(parent.Value.Reference.ChangeId, StringComparison.OrdinalIgnoreCase)
+                || !taskId.Equals(parent.Value.Reference.TaskId, StringComparison.OrdinalIgnoreCase))
+            { errors.Add("Scoped native verification must use the live story parent's exact repository, contract and canonical change/task."); return null; }
+            errors.AddRange(ValidateScopedNativeStory(authority, target, changeId, taskId, scoped));
+            if (errors.Count > 0) return null;
+        }
         var identity = recovery is { } original
             ? new CisAgentWorkIdentity(authority.RepositoryId, original.Reference.ChangeId, original.Reference.TaskId,
                 original.Reference.OwnerTaskId == original.Reference.TaskId ? [] : [original.Reference.OwnerTaskId],
                 _workLedger.Read(authority, original.Reference.ChangeId, original.Reference.TaskId).Work?.AcceptedOutcomeReferences ?? [])
             : retainedInspection ? RetainedStorageIdentity(authority, changeId, taskId, errors)
-            : WorkIdentity(authority, changeId, taskId, errors, accountingOnly: true, nativeVerification: true);
+            : WorkIdentity(authority, changeId, taskId, errors, accountingOnly: true, nativeVerification: true, verifiedNativeScope: scoped);
         if (identity is null || errors.Count > 0) return null;
         if (parent is not null && (identity.ChangeId != parent.Value.Reference.ChangeId
             || identity.TaskId != parent.Value.Reference.TaskId && !identity.AncestorTaskIds.Contains(parent.Value.Reference.TaskId, StringComparer.Ordinal)))
         { errors.Add("The native association does not inherit the parent's canonical change/task owner."); return null; }
-        return new(authority, identity, actor ?? "", parentId, true, target);
+        return new(authority, identity, actor ?? "", parentId, true, target, scoped);
     }
+
+    private IReadOnlyList<string> ValidateScopedNativeStory(CisRepositoryContext authority, CisRepositoryContext target,
+        string changeId, string taskId, CisScopedStoryExecution execution)
+        => ScopedStoryVerification?.Invoke()?.Validate(authority.RepositoryPath, execution, new(changeId, taskId), target.RepositoryId)
+            ?? ["The scoped story authority verifier is unavailable. Resume in a CIS host that can verify the running story."];
+
+    private IReadOnlyList<string> ScopedNativeErrors(NativeWorkBinding binding)
+        => binding.ScopedStory is { } execution
+            ? ValidateScopedNativeStory(binding.Authority, binding.Target, binding.Identity!.ChangeId, binding.Identity.TaskId, execution)
+            : [];
 
     private bool NativeIsolatedTarget(CisRepositoryContext authority, CisRepositoryContext target,
         CisAgentWorkReference reference, CisAgentWorkExecution execution)
@@ -240,7 +265,8 @@ public sealed partial class AgentService : ICisNativeWorkController
         {
             NativeOperation = operation,
             RepositoryPath = binding.Target.RepositoryPath,
-            ContractDigest = round?.Context?.ContractDigest
+            ContractDigest = round?.Context?.ContractDigest ?? binding.ScopedStory?.ContractDigest,
+            ScopedStoryExecution = binding.ScopedStory
         };
     }
 
@@ -273,6 +299,8 @@ public sealed partial class AgentService : ICisNativeWorkController
                 { RecoveryBasis = stage.NativeRecoveryBasis }, internalChild: true);
         public void Launch()
         {
+            var scopeErrors = service.ScopedNativeErrors(binding);
+            if (scopeErrors.Count > 0) throw new InvalidDataException(string.Join("\n", scopeErrors));
             var result = service._workLedger.MarkLaunchIntent(binding.Authority, reference);
             if (result.ExitCode != 0) throw new InvalidDataException(result.Work?.HoldReason ?? "Native launch intent could not be retained.");
             launched = true;

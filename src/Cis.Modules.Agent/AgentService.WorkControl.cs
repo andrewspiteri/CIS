@@ -173,6 +173,7 @@ public sealed partial class AgentService
         string? BindingReason = null)
     {
         public string ContractDigest { get; init; } = "";
+        public CisScopedStoryExecution? ScopedExecution { get; init; }
         public string? ReflectionApproach { get; init; }
         public string? ScopeTitle { get; init; }
     }
@@ -239,9 +240,14 @@ public sealed partial class AgentService
             var maximum = work.Repositories.Select(repository => _resolver.Resolve(repository.RepositoryPath).Context)
                 .Where(participant => participant is not null).Select(participant => RuntimeCeiling(participant!))
                 .Append(RuntimeCeiling(context)).Min();
+            var contractDigest = CisStoryEngineeringContract.Digest(work);
+            if (work.ScopedExecution is { } scoped && (scoped.Slug != work.Slug || scoped.StoryId != work.StoryId
+                || scoped.TaskId != work.Task.Id || scoped.PlanHash != work.PlanHash || scoped.ContractDigest != contractDigest))
+                throw new InvalidDataException("The scoped execution does not match this story task's exact approved contract.");
             return new(context, identity, relationship, maximum, required, work.Actor, historical, bindingReason)
             {
-                ContractDigest = CisStoryEngineeringContract.Digest(work),
+                ContractDigest = contractDigest,
+                ScopedExecution = work.ScopedExecution,
                 ReflectionApproach = (work.Task.Validation ?? work.Task.Description) is { Length: <= 4000 } approach ? approach : null,
                 ScopeTitle = work.Task.Title is { Length: <= 4000 } title ? title : null
             };
@@ -371,7 +377,7 @@ public sealed partial class AgentService
         var admission = _workLedger.Admit(binding.Authority, binding.Identity, executionId, requestedSeconds,
             binding.MaximumRunSeconds, root.Reference.ExecutionId, root.Reference.LogicalAttemptId, CapturePreparationOwner(), true,
             new("story-task", binding.RelationshipId, stage, repositoryId, correctionRoundId)
-            { ContractDigest = binding.ContractDigest }, binding.Actor);
+            { ContractDigest = binding.ContractDigest, ScopedStoryExecution = binding.ScopedExecution }, binding.Actor);
         if (!admission.Admitted) { WorkDiagnostics(admission.Result, diagnostics); return null; }
         return new(this, binding.Authority, admission.Reference!, admission.TimeoutSeconds, diagnostics);
     }
@@ -461,7 +467,8 @@ public sealed partial class AgentService
     }
 
     private CisAgentWorkIdentity? WorkIdentity(CisRepositoryContext context, string changeId, string taskId,
-        List<string> diagnostics, bool accountingOnly = false, bool nativeVerification = false)
+        List<string> diagnostics, bool accountingOnly = false, bool nativeVerification = false,
+        CisScopedStoryExecution? verifiedNativeScope = null)
     {
         if (!WorkId(changeId) || !WorkId(taskId))
         { diagnostics.Add("ERROR: Work ownership requires safe canonical change and task identities."); return null; }
@@ -487,7 +494,8 @@ public sealed partial class AgentService
         if (taskPath is null) { diagnostics.Add("ERROR: No canonical approved task was found for work ownership: " + taskId); return null; }
         var bytes = 0;
         var task = ReadAuthorityArtifact(context, Relative(context.RepositoryPath, taskPath), ref bytes).Content;
-        ValidateTaskEligibility(context, changeId, task, diagnostics, accountingOnly: accountingOnly, nativeVerification: nativeVerification);
+        ValidateTaskEligibility(context, changeId, task, diagnostics, accountingOnly: accountingOnly,
+            nativeVerification: nativeVerification, verifiedNativeScope: verifiedNativeScope);
         var canonicalTask = (FrontMatter(task, "task_id") ?? Path.GetFileNameWithoutExtension(taskPath)).ToUpperInvariant();
         var outcome = CisOutcomeAuthority.Read(context, changeId);
         string? ParentOf(string content)

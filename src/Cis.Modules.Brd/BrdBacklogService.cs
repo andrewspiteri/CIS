@@ -932,7 +932,7 @@ cis:
         item.Id, item.RequirementId, item.Outcome, item.Priority, string.Join(',', item.Repositories),
         string.Join(',', item.FrontendTypes), string.Join(',', item.DependsOn)));
     private static string Hash(string content) => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
-    private static string ContentDigest(string content)
+    internal static string ContentDigest(string content)
     {
         var normalized = NormalizeApprovalMetadata(content);
         foreach (var key in new[] { "brd_hash", "technical_intent_hash" })
@@ -943,7 +943,7 @@ cis:
     private static string NormalizeApprovalMetadata(string content)
         => CisFrontMatter.NormalizeApproval(content.Replace("\r\n", "\n", StringComparison.Ordinal));
 
-    private static bool ApprovalDigestMatches(string content, string digest)
+    internal static bool ApprovalDigestMatches(string content, string digest)
         => digest == ContentDigest(content) || digest == LegacyContentDigest(content);
     private static bool HasCurrentApproval(string content)
         => ReadFrontMatter(content, "status") == "Active"

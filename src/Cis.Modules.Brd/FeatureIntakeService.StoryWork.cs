@@ -45,11 +45,15 @@ public sealed partial class FeatureIntakeService
         var repositories = task.RepositoryIds.Select(id => state.Workspace.Repositories.SingleOrDefault(item => item.Id == id && item.IsProductOwned)
             ?? throw new InvalidDataException("A task repository is no longer registered as product-owned.")).ToArray();
         var version = StoryContractVersion(record?.Basis);
+        var scopeIds = StoryScopedRequirementIds(input, result.StoryId, task);
+        var direction = scopeIds is null ? input.Direction : ScopedStoryContext(state, "execution", scopeIds) ?? "";
+        var constraints = scopeIds is null ? EffectiveStoryConstraints(input, version)
+            : "Current scoped execution basis: " + (ScopedStoryBasis(state, "execution", scopeIds) ?? "unavailable") + ".";
         return new(state.Workspace.WorkspacePath, result.Slug, result.StoryId, result.PlanHash ?? "", result.Definition,
             task, task.RequirementNumbers.Select(number => result.Story!.Requirements[number - 1]).ToArray(), repositories, actor)
         {
-            Direction = input.Direction,
-            Constraints = EffectiveStoryConstraints(input, version),
+            Direction = direction,
+            Constraints = constraints,
             ContractVersion = version,
             CanonicalBinding = binding ?? StoryCanonicalBinding(state, input, result.StoryId, task, record),
             PreviousExecution = previous,

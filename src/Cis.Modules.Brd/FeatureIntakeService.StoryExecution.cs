@@ -19,6 +19,9 @@ public sealed partial class FeatureIntakeService
             var taskProgress = result.TaskProgress.Single(item => item.Id == taskId);
             if (!taskProgress.CanExecute) return result with { Errors = [taskProgress.BlockedReason ?? "This task is not available for execution."] };
             var input = ReadDeliveryInput(state, false);
+            var findings = StoryReadinessFindings(state, input, storyId, "execution", task);
+            if (findings.Count > 0) return result with { Errors = findings };
+            var executionBasis = StoryExecutionBasis(state, input, storyId, task);
             var work = StoryWork(state, input, result, task, actor, previous: taskProgress.Execution,
                 responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray());
             if (StoryTaskSensitive(task) || new[] { result.Definition, work.Direction, work.Constraints }.Concat(result.Story!.Requirements).Any(DeliverySensitive))
@@ -40,21 +43,37 @@ public sealed partial class FeatureIntakeService
             Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
             using var held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var current = Story(workspacePath, slug, storyId, false);
-            if (current.PlanHash != expectedPlanHash || current.Revision != expectedRevision || !current.TaskProgress.Single(item => item.Id == taskId).CanExecute)
+            bool ScopeStillCurrent()
+            {
+                if (executionBasis is null) return true;
+                var latest = ReadWizard(workspacePath, slug);
+                return StoryReadinessFindings(latest, input, storyId, "execution", task).Count == 0
+                    && StoryExecutionBasis(latest, input, storyId, task) == executionBasis;
+            }
+            if (current.PlanHash != expectedPlanHash || current.Revision != expectedRevision
+                || !current.TaskProgress.Single(item => item.Id == taskId).CanExecute || !ScopeStillCurrent())
                 throw new InvalidDataException("Task progress changed before execution. Refresh and retry.");
             var path = StoryRecordPath(state, storyId);
             var record = ReadStoryRecord(state, storyId)!;
+            var scopedContract = executionBasis is null ? null : CisStoryEngineeringContract.Digest(work);
             record = record with
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"), "Agent execution requested.")
-                { Execution = new("running", selection, [], [], [], [], false), NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal }).ToArray()
+                {
+                    Execution = new("running", selection, [], [], [], [], false),
+                    NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal,
+                    ScopedExecutionBasis = executionBasis, ScopedContractDigest = scopedContract
+                }).ToArray()
             };
             SaveStoryExecutionRecord(path, record);
             var runRevision = StoryRevision(record);
+            if (executionBasis is not null)
+                work = work with { ScopedExecution = new(slug, storyId, taskId, work.PlanHash, runRevision, executionBasis, scopedContract!) };
             bool StillCurrent()
             {
                 var read = Story(workspacePath, slug, storyId, false);
-                return read.Errors.Count == 0 && read.PlanHash == expectedPlanHash && read.Revision == runRevision && read.PlanState == "Approved";
+                return read.Errors.Count == 0 && read.PlanHash == expectedPlanHash && read.Revision == runRevision
+                    && read.PlanState == "Approved" && ScopeStillCurrent();
             }
             CisStoryExecutionResult executed;
             try { executed = storyExecutor.Execute(work, selection, allowRemote, StillCurrent, cancellation, progress); }
@@ -65,13 +84,56 @@ public sealed partial class FeatureIntakeService
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"),
                 executed.Applied ? "Implementation and secondary review finished; reviewed changes applied. Human completion remains pending." : "Execution outcome: " + executed.Status)
-                { Execution = executed, NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal && !executed.Applied }).ToArray()
+                { Execution = executed, NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal && !executed.Applied, ScopedExecutionBasis = executionBasis }).ToArray()
             };
             SaveStoryExecutionRecord(path, record);
             return Story(workspacePath, slug, storyId, false) with { Errors = executed.Errors };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
         { return new("failed", slug, storyId, null, "", "", null, [], [], [error.Message]); }
+    }
+
+    IReadOnlyList<string> ICisScopedStoryVerification.Validate(string authorityPath, CisScopedStoryExecution execution,
+        CisStoryWorkBinding owner, string targetRepositoryId)
+    {
+        try
+        {
+            var state = ReadWizard(authorityPath, execution.Slug);
+            if (!SamePath(state.Authority.RepositoryPath, authorityPath))
+                return ["Scoped native verification requires the recorded feature authority."];
+            var record = ReadStoryRecord(state, execution.StoryId);
+            if (record is null || StoryRevision(record) != execution.StoryRevision
+                || StoryApprovalHash(record.ScopeHash, record.Plan) != execution.PlanHash)
+                return ["The scoped story approval or execution changed. Resume through its current story task."];
+            var task = record.Plan.Tasks.SingleOrDefault(item => item.Id == execution.TaskId);
+            var running = record.Events.LastOrDefault(item => item.TaskId == execution.TaskId);
+            if (task is null || !task.RepositoryIds.Contains(targetRepositoryId, StringComparer.Ordinal)
+                || running?.Execution?.Status != "running" || running.ScopedExecutionBasis != execution.ExecutionBasis
+                || running.ScopedContractDigest != execution.ContractDigest)
+                return ["Scoped native verification must match the running approved task and its exact repository."];
+
+            var input = ReadDeliveryInput(state, false);
+            if (StoryScopedRequirementIds(input, execution.StoryId, task) is not { Count: > 0 })
+                return ["The running story task no longer has current scoped requirements."];
+            var binding = StoryCanonicalBinding(state, input, execution.StoryId, task, record);
+            if (binding is null || !binding.ChangeId.Equals(owner.ChangeId, StringComparison.OrdinalIgnoreCase)
+                || !binding.WorkOwnerTaskId.Equals(owner.WorkOwnerTaskId, StringComparison.OrdinalIgnoreCase))
+                return ["The scoped story's canonical change or task owner no longer matches the running execution."];
+            var findings = StoryReadinessFindings(state, input, execution.StoryId, "execution", task);
+            if (findings.Count > 0) return findings;
+            if (!StoryScopeMatches(record, state, input, execution.StoryId)
+                || StoryExecutionBasis(state, input, execution.StoryId, task) != execution.ExecutionBasis)
+                return ["The scoped story's approved prerequisites changed. Review the affected work before native verification."];
+            var draft = input.Drafts.Single(item => item.Id == execution.StoryId);
+            var evaluation = new StoryCompletionEvaluation();
+            if (draft.StoryDependencies.Any(id => !StoryOutcomeComplete(state, input, id, evaluation))
+                || task.DependsOn.Concat(draft.SharedPrerequisiteTaskIds).Distinct(StringComparer.Ordinal)
+                    .Any(id => !StoryTaskDependencyComplete(state, input, execution.StoryId, record, id, evaluation)))
+                return ["Complete the current story and task predecessors before scoped native verification."];
+            return [];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
+        { return ["Scoped story authority could not be verified: " + error.Message]; }
     }
 
     private static void SaveStoryExecutionRecord(string path, StoryPlanRecord record)

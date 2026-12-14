@@ -13,6 +13,7 @@ public sealed partial class FeatureIntakeService
     private sealed record DeliveryDraft(string Id, string Phase, StoryDraft Story)
     {
         public string? ParentId { get; init; }
+        public IReadOnlyList<string>? ScopedRequirementIds { get; init; }
         public IReadOnlyList<int> ParentRequirementNumbers { get; init; } = [];
         public IReadOnlyList<string> StoryDependencies { get; init; } = [];
         public IReadOnlyList<string> SharedPrerequisiteTaskIds { get; init; } = [];
@@ -77,6 +78,8 @@ public sealed partial class FeatureIntakeService
             {
                 var evidence = DeliveryCandidates(input, batch[0]);
                 var bounded = input with { Drafts = batch, Evidence = evidence };
+                if (batch[0].ScopedRequirementIds is { } requirementIds)
+                    bounded = bounded with { Direction = ScopedStoryContext(state, "planning", requirementIds) ?? "" };
                 var prompt = DeliveryPrompt(state, bounded);
                 // Inspect source text before JSON escaping. Escaped line breaks and
                 // excerpt line numbers can otherwise resemble an assigned secret.
@@ -119,9 +122,14 @@ public sealed partial class FeatureIntakeService
     private DeliveryInput ReadDeliveryInput(WizardState state, bool persistSearch = true)
     {
         var warnings = new List<string>();
-        var drafts = ExpandStoryPlanning(state, StoryGroups(state.Source).SelectMany(group => group.Value.Select(story =>
-            new DeliveryDraft(Hash(Encoding.UTF8.GetBytes(story.Source + "|" + story.Title))[7..23], group.Key, story))).Take(80).ToArray());
-        var repositories = state.Workspace.Repositories.Where(r => r.IsProductOwned && r.Role == "participant").OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
+        var scopedRequirements = ScopedStoryRequirements(state);
+        var roots = scopedRequirements is null ? StoryGroups(state.Source).SelectMany(group => group.Value.Select(story =>
+            new DeliveryDraft(Hash(Encoding.UTF8.GetBytes(story.Source + "|" + story.Title))[7..23], group.Key, story)))
+            : scopedRequirements.Select(ScopedDeliveryDraft);
+        var drafts = ExpandStoryPlanning(state, roots.Take(80).ToArray());
+        var repositories = state.Workspace.Repositories.Where(r => r.IsProductOwned && r.Role == "participant"
+            && (scopedRequirements is null || SamePath(r.RepositoryPath, state.Record.Plan.RepositoryPath)))
+            .OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
         var files = new List<DeliveryFile>();
         var conservativeFiles = new List<DeliveryFile>();
         var conservativeLimits = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -173,24 +181,26 @@ public sealed partial class FeatureIntakeService
             }
         }
         var evidence = ReadDeliveryCode(state, files, drafts, warnings, persistSearch);
-        var direction = string.Join("\n\n", state.Review.Pages.Where(p => p.Key != "review").OrderBy(p => p.Key, StringComparer.Ordinal)
+        var direction = scopedRequirements is not null ? ScopedStoryContext(state, "planning") ?? ""
+            : string.Join("\n\n", state.Review.Pages.Where(p => p.Key != "review").OrderBy(p => p.Key, StringComparer.Ordinal)
             .SelectMany(p => p.Value.Answers.Where(a => !a.Key.StartsWith(StoryFieldPrefix, StringComparison.Ordinal))
                 .OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => p.Key + "/" + a.Key + ":\n" + a.Value)));
-        if (state.Record.Plan.SourceBrds is { Count: > 0 })
+        if (scopedRequirements is null && state.Record.Plan.SourceBrds is { Count: > 0 })
         {
             var inherited = StructuredFields(state, "technical", state.Review.Pages.GetValueOrDefault("technical"))
                 .Where(field => field.Inherited).Select(field => field.Label + ":\n" + field.SuggestedAnswer).ToArray();
             if (inherited.Length > 0) direction += "\n\nInherited technical direction:\n" + string.Join("\n\n", inherited);
         }
-        var constraints = string.Join("\n", StorySections(state.Source).Where(s => s.Excluded || StoryMatch(s.Title,
+        var constraints = scopedRequirements is not null ? "" : string.Join("\n", StorySections(state.Source).Where(s => s.Excluded || StoryMatch(s.Title,
             "ownership|principles|boundar|responsibilit|separate|authoritative|decisions")).Select(s => s.Title + "\n" + string.Join('\n', s.Lines)));
         // Newly captured provenance is part of the request's scope binding. Keep
         // older approved task plans stable until their source is explicitly updated.
-        if (state.Record.Plan.SourceBrds is { Count: > 0 } && state.PlanningContext.Length > 0)
+        if (scopedRequirements is null && state.Record.Plan.SourceBrds is { Count: > 0 } && state.PlanningContext.Length > 0)
             constraints += "\n\nShared BRD context (constraints on this feature, not additional story scope):\n" + state.PlanningContext;
         var hash = Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
-            version = DeliveryVersion,
+            version = scopedRequirements is null ? DeliveryVersion : DeliveryVersion + "|scope:" +
+                Hash(JsonSerializer.SerializeToUtf8Bytes(scopedRequirements.Select(requirement => new { requirement.Id, requirement.Text }), Json)),
             state.Source,
             state.Binding,
             direction,
@@ -203,9 +213,22 @@ public sealed partial class FeatureIntakeService
         if (drafts.Count == 80) warnings.Add("Story coverage is bounded to 80 candidates. Split the feature before planning further requirements.");
         warnings.Add("This is a proposed comparison with selected code excerpts, not proof of complete implementation. Review acceptance coverage and ownership before saving.");
         var input = new DeliveryInput(hash, drafts, evidence, repositories, direction, constraints,
-            state.Review.Pages.GetValueOrDefault("delivery")?.Answers.GetValueOrDefault("delivery-ownership") ?? "", warnings)
-        { ContractBoundaries = DeliverySourceBoundaries(state.Source) };
+            scopedRequirements is null ? state.Review.Pages.GetValueOrDefault("delivery")?.Answers.GetValueOrDefault("delivery-ownership") ?? "" : "", warnings)
+        { ContractBoundaries = scopedRequirements is null ? DeliverySourceBoundaries(state.Source) : "" };
         return ReadDeliveryBasis(state, input with { Files = files, ConservativeFiles = conservativeFiles, ConservativeLimits = conservativeLimits }, files);
+    }
+
+    private static DeliveryDraft ScopedDeliveryDraft((string Id, string Text) requirement)
+    {
+        var id = Hash(Encoding.UTF8.GetBytes("scoped-feature-requirement-v1|" + requirement.Id))[7..23];
+        var text = requirement.Text.Trim();
+        var firstLine = text.Split('\n', 2)[0].TrimStart('#', ' ');
+        var title = firstLine.StartsWith('|') ? requirement.Id : requirement.Id + " — " +
+            (firstLine.Length > 120 ? firstLine[..117].TrimEnd() + "…" : firstLine);
+        return new(id, "mvp", new(title, text, [text], requirement.Id, false))
+        {
+            ScopedRequirementIds = [requirement.Id]
+        };
     }
 
     private static HashSet<string> DeliveryWords(string value)
@@ -230,7 +253,8 @@ public sealed partial class FeatureIntakeService
 
     private static string DeliveryPrompt(WizardState state, DeliveryInput input)
     {
-        var strongestDirection = state.Review.Pages.GetValueOrDefault("delivery")?.Answers.GetValueOrDefault("delivery-ownership") ?? "";
+        var scoped = input.Drafts[0].ScopedRequirementIds is not null;
+        var strongestDirection = input.Ownership;
         var terms = input.Drafts.SelectMany(d => DeliveryWords(d.Story.Title)).ToHashSet(StringComparer.Ordinal);
         // Keep a clarification with the capability it addresses. Repeating it as the
         // dominant instruction for every story can turn one conflict into many.
@@ -241,7 +265,8 @@ public sealed partial class FeatureIntakeService
             featureRepository = state.Record.Plan.RepositoryPath,
             repositories = input.Repositories.Select(r => new { r.Id, selectedForIntegration = state.Record.Plan.IntegrationRepositories.Contains(r.Id) }),
             ownershipClarification = strongestDirection,
-            savedDirection = BoundExcerpt(string.Join('\n', input.Direction.Split('\n').Where(line => DeliveryWords(line).Overlaps(terms))), 2000),
+            savedDirection = BoundExcerpt(scoped ? input.Direction
+                : string.Join('\n', input.Direction.Split('\n').Where(line => DeliveryWords(line).Overlaps(terms))), 2000),
             constraints = BoundExcerpt(input.Constraints, 3000),
             stories = input.Drafts.Select(d => new
             {
@@ -270,6 +295,7 @@ public sealed partial class FeatureIntakeService
             + "Statements must be concise plain English. Return no more than 300 characters per explanation. A reuse or extend claim must cite code evidence from its owner. "
             + "existingCapability must describe observed code behaviour, never copy a 'shall' or 'must' requirement as proof. When nothing is established, say unknown. "
             + "Use an empty conflict string unless two ownership/scope statements disagree. Do not describe 'already implemented' as a conflict. "
+            + (scoped ? "For a scoped conflict, cite this story's exact requirement ID and contradicting applicable evidence. " : "")
             + "\n<evidence>\n" + context + "\n</evidence>\n"
             + "TASK: Assess only this ONE story. A scope conflict requires a direct contradiction between THIS story's requirements and the supplied ownership clarification. "
             + "If ownershipClarification is empty, do not invent a conflict with it. Other capabilities may have different owners without conflicting with this story. "

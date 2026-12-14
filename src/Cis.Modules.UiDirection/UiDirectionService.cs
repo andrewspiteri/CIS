@@ -7,7 +7,7 @@ using Cis.Modules.Repository;
 
 namespace Cis.Modules.UiDirection;
 
-public sealed class UiDirectionService : IChangeReadinessCheck, IChangeDocumentApplicabilitySource
+public sealed class UiDirectionService : IProductBaselineReadinessCheck, IChangeDocumentApplicabilitySource
 {
     private const string ManagedStart = "<!-- cis:ui-direction-managed:start -->";
     private const string ManagedEnd = "<!-- cis:ui-direction-managed:end -->";
@@ -333,7 +333,7 @@ No additional exception is accepted. A durable departure requires an explicit de
         foreach (var key in new[] { "approved_by", "approved_at", "approval_reason", "approved_content_hash" }) content = ReplaceNested(content, key, "null");
         return content;
     }
-    private static string ApprovalDigest(string content) => Digest(ReplaceNested(content, "approved_content_hash", "null"));
+    private static string ApprovalDigest(string content) => CisDocumentApprovalDigest.UiDirection(content);
     private static string Digest(string content) => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd()))).ToLowerInvariant();
     private static string ExtractSection(string content, string heading) => Regex.Match(content, $@"(?ms)^## {Regex.Escape(heading)}\s*$\n(?<body>.*?)(?=^## |\z)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) is { Success: true } match ? match.Groups["body"].Value.Trim() : string.Empty;
     private static string ReadBlock(string content, string start, string end) { var from = content.IndexOf(start, StringComparison.Ordinal); var to = content.IndexOf(end, StringComparison.Ordinal); return from < 0 || to <= from ? string.Empty : content[(from + start.Length)..to].Trim(); }

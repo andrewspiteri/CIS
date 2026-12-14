@@ -69,10 +69,12 @@ public sealed partial class AgentService
     }
 
     private void ValidateOutcomeTaskEligibility(CisRepositoryContext context, CisOutcomeAuthorization authorization,
-        string taskText, List<string> diagnostics, bool accountingOnly, bool nativeVerification)
+        string taskText, List<string> diagnostics, bool accountingOnly, bool nativeVerification, CisScopedStoryExecution? verifiedNativeScope)
     {
         if (!accountingOnly || nativeVerification)
-            foreach (var readiness in _readinessChecks.Select(check => check.Evaluate(context.RepositoryPath))
+            foreach (var readiness in _readinessChecks
+                .Where(check => !nativeVerification || verifiedNativeScope is null || check is not IProductBaselineReadinessCheck)
+                .Select(check => check.Evaluate(context.RepositoryPath))
                 .Where(result => result.Applicable && !result.Ready))
                 diagnostics.AddRange(readiness.Errors.DefaultIfEmpty("The canonical product readiness requirement is unresolved.")
                     .Select(error => $"ERROR: [{readiness.Check}] {error}"));

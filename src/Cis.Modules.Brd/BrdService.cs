@@ -804,7 +804,7 @@ public sealed partial class BrdService : ICisBrdSourceEvidenceReconciler
         return ReplaceNestedFrontMatter(content, "approved_content_hash", "null");
     }
 
-    private static bool HasCurrentApproval(string content)
+    internal static bool HasCurrentApproval(string content)
     {
         var approvedHash = ReadNestedFrontMatter(content, "approved_content_hash");
         return string.Equals(ReadFrontMatter(content, "status"), "Active", StringComparison.OrdinalIgnoreCase)
@@ -1423,12 +1423,7 @@ public sealed partial class BrdService : ICisBrdSourceEvidenceReconciler
         => string.Equals(approvedHash, ContentDigest(content), StringComparison.Ordinal)
             || string.Equals(approvedHash, LegacyContentDigest(content), StringComparison.Ordinal);
 
-    private static string LegacyContentDigest(string content)
-    {
-        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        normalized = CisFrontMatter.NormalizeApproval(normalized);
-        return Hash(normalized.TrimEnd());
-    }
+    private static string LegacyContentDigest(string content) => CisDocumentApprovalDigest.LegacySemantic(content);
 
     private static string RemoveManagedBlock(string content, string start, string end)
     {

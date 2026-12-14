@@ -21,7 +21,7 @@ public sealed partial class FeatureIntakeService(
     BrdBacklogService? backlog = null,
     ICisStoryEngineeringCompletion? storyCompletion = null,
     ICisGraphSnapshotReader? graphReader = null,
-    ICisEngineeringTaskContractReader? taskContracts = null)
+    ICisEngineeringTaskContractReader? taskContracts = null) : ICisScopedStoryVerification
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private const string RecordMarker = "<!-- cis:feature-intake\n";

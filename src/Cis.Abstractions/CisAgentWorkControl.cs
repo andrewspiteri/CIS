@@ -74,6 +74,8 @@ public sealed record CisAgentWorkStage(string Route, string RelationshipId, stri
     public string? RepositoryPath { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ContractDigest { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CisScopedStoryExecution? ScopedStoryExecution { get; init; }
 }
 
 public sealed record CisAgentWorkCorrectionStage(string RepositoryId, string RunId, string Candidate,

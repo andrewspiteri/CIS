@@ -41,6 +41,9 @@ public sealed partial class FeatureIntakeService
                     parent.Story.Source + "/child:" + child.Key, parent.Story.FutureCandidate))
                 {
                     ParentId = parent.Id,
+                    ScopedRequirementIds = parent.ScopedRequirementIds is { } requirementIds
+                        ? child.RequirementNumbers.Where(number => number > 0 && number <= requirementIds.Count)
+                            .Select(number => requirementIds[number - 1]).ToArray() : null,
                     ParentRequirementNumbers = child.RequirementNumbers,
                     StoryDependencies = child.DependsOn,
                     SharedPrerequisiteTaskIds = child.SharedPrerequisiteTaskIds
@@ -156,6 +159,9 @@ public sealed partial class FeatureIntakeService
             var last = record?.Events.LastOrDefault(item => item.TaskId == taskId);
             if (record is null || task is null || last?.Status != "Complete" || last.NeedsVerificationRenewal
                 || !StoryCompletionScopeCurrent(state, input, storyId, record, evaluation)) return Result(false);
+            if (StoryScopedRequirementIds(input, storyId, task) is not null
+                && (StoryReadinessFindings(state, input, storyId, "execution", task).Count > 0
+                    || StoryExecutionBasis(state, input, storyId, task) != last.ScopedExecutionBasis)) return Result(false);
             foreach (var reference in task.DependsOn.Concat(draft.SharedPrerequisiteTaskIds).Distinct(StringComparer.Ordinal))
             {
                 var parts = reference.Split('/');

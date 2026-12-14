@@ -35,6 +35,7 @@ public sealed partial class BrdModule : ICisModule
             provider.GetService<ICisTextGenerationService>()));
         services.AddSingleton<BrdBacklogService>();
         services.AddSingleton<FeatureIntakeService>();
+        services.AddSingleton<ICisScopedStoryVerification>(provider => provider.GetRequiredService<FeatureIntakeService>());
         services.AddSingleton<ICisFeatureApprovalAuthority, BrdFeatureApprovalAuthority>();
     }
 

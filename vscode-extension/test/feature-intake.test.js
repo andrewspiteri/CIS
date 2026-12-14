@@ -715,6 +715,100 @@ test('unsaved page changes block final review and late autosave events cannot cr
   assert.match(f.page.panel.webview.html, /Save or discard/u);
 });
 
+test('scoped definition review can be recorded while the product and later stages need attention', async () => {
+  const f = fixture(); await f.page.ready;
+  f.wizard.baselineCurrent = false;
+  f.wizard.scopeReadiness = { reviewReady: true, planningReady: false, executionReady: false, activationReady: false, findings: [] };
+  for (const page of f.wizard.pages.filter(page => page.id !== 'review')) {
+    page.complete = true; page.status = 'Reviewed'; page.attention = [];
+  }
+  const page = openFeatureIntake(f.vscode, { ...f.options, initialSlug: 'referrals', initialPage: 'review' }); await page.ready;
+  const html = page.panel.webview.html;
+  assert.match(html, /Whole-product readiness is evaluated separately from this feature/u);
+  assert.match(html, /Definition review · Ready/u);
+  assert.match(html, /Planning · Needs attention/u);
+  assert.doesNotMatch(html, /Final review needs a current, activated product baseline|start-approved-feature/u);
+  assert.match(html, /data-value="delivery"[^>]*>Review story breakdown/u);
+  assert.match(html, /<button type="submit" form="feature-review-form"\s*>Record definition review/u);
+
+  await page.action('save-continue', JSON.stringify({ page: 'review', answers: { summary: 'Reviewed the feature scope.' } }));
+  assert.equal(page.model.error, undefined);
+  assert.equal(f.inputs.at(-1).draft.page, 'review');
+  assert.equal(f.inputs.at(-1).draft.expectedRevision, 'revision-1');
+});
+
+test('scoped review renders the affected prerequisite and keeps legacy product readiness separate', async () => {
+  const f = fixture(); await f.page.ready;
+  for (const page of f.wizard.pages.filter(page => page.id !== 'review')) page.complete = true;
+  f.wizard.scopeReadiness = { reviewReady: false, planningReady: false, executionReady: false, activationReady: false,
+    findings: [{ id: 'POL-01', stage: 'review', owner: 'Policy <team>', evidence: 'docs/controls.md#access', message: 'Confirm exact access scope.' }] };
+  const page = openFeatureIntake(f.vscode, { ...f.options, initialSlug: 'referrals', initialPage: 'review' }); await page.ready;
+  const html = page.panel.webview.html;
+  assert.match(html, /<button type="submit" form="feature-review-form" disabled>Record definition review/u);
+  assert.match(html, /Confirm exact access scope/u);
+  assert.match(html, /review · POL-01 · Owner Policy &lt;team&gt; · Evidence docs\/controls\.md#access/u);
+  assert.match(html, /cis brd feature wizard scope --input &lt;json&gt;/u);
+  assert.doesNotMatch(html, /The product baseline is not current/u);
+
+  await page.action('save-page', JSON.stringify({ page: 'review', answers: { summary: 'Keep this conclusion.' } }));
+  assert.match(page.model.error, /Resolve the applicable feature review prerequisites/u);
+  assert.equal(f.inputs.length, 0);
+  assert.equal(page.model.pageDrafts.review.summary, 'Keep this conclusion.');
+
+  delete f.wizard.scopeReadiness;
+  f.wizard.baselineCurrent = false;
+  const query = f.cli.query;
+  f.cli.query = async (args, options) => {
+    if (args[3] === 'status') assert.equal(options.cache, false, 'status refresh must recheck the current verdict');
+    return query(args, options);
+  };
+  await page.action('refresh', JSON.stringify({ page: 'review' }));
+  const legacy = page.panel.webview.html;
+  assert.match(legacy, /Final review needs a current, activated product baseline/u);
+  assert.match(legacy, /The product baseline is not current/u);
+  assert.match(legacy, /start-approved-feature/u);
+  assert.doesNotMatch(legacy, /Feature scope readiness/u);
+});
+
+test('scoped readiness still requires complete pages and preserves unsaved answer warnings', async () => {
+  const f = fixture(); await f.page.ready;
+  f.wizard.baselineCurrent = false;
+  f.wizard.scopeReadiness = { reviewReady: true, planningReady: false, executionReady: false, activationReady: false, findings: [] };
+  const page = openFeatureIntake(f.vscode, { ...f.options, initialSlug: 'referrals', initialPage: 'business' }); await page.ready;
+  await page.action('navigate', JSON.stringify({ page: 'business', target: 'review', answers: { summary: 'Unsaved direction.' } }));
+  assert.match(page.panel.webview.html, /Complete and save every preceding step/u);
+  assert.match(page.panel.webview.html, /Save or discard the unsaved changes in Business definition/u);
+  assert.match(page.panel.webview.html, /<button type="submit" form="feature-review-form" disabled>Record definition review/u);
+  await page.action('save-continue', JSON.stringify({ page: 'review', answers: { summary: 'Reviewed.' } }));
+  assert.match(page.model.error, /unsaved/u);
+  assert.equal(f.inputs.length, 0);
+  assert.equal(page.model.pageDrafts.business.summary, 'Unsaved direction.');
+});
+
+test('scoped Delivery opens a native draft story while final review and planning are pending', async () => {
+  const f = fixture(); await f.page.ready;
+  f.wizard.baselineCurrent = false;
+  f.wizard.scopeReadiness = { reviewReady: true, planningReady: false, executionReady: false, activationReady: false, findings: [] };
+  const storyId = '1289d082cd3a5829';
+  const query = f.cli.query;
+  f.cli.query = async (args, options) => args[3] === 'delivery' ? { status: 'missing', errors: [],
+    stories: [{ id: storyId, title: 'Verify the referral', treatment: 'unresolved', evidenceIds: [] }] } : query(args, options);
+  const page = openFeatureIntake(f.vscode, { ...f.options, initialSlug: 'referrals', initialPage: 'delivery' }); await page.ready;
+  assert.match(page.panel.webview.html, /Verify the referral/u);
+  assert.match(page.panel.webview.html, /Planning · Needs attention/u);
+  assert.doesNotMatch(page.panel.webview.html, /start-approved-feature/u);
+  assert.match(page.panel.webview.html, /data-wizard-action="open-scoped-story"[^>]*>Open story and tasks/u);
+  await page.action('open-scoped-story', JSON.stringify({ page: 'delivery', target: '0000000000000000' }));
+  assert.match(page.model.error, /story is no longer available/u);
+  assert.equal(f.executed.length, 0);
+
+  await page.action('open-scoped-story', JSON.stringify({ page: 'delivery', target: storyId }));
+  assert.deepEqual(f.executed.at(-1), ['cis.featureStory', { root: f.options.root, slug: 'referrals', storyId }]);
+  assert.equal(page.model.wizard.reviewed, false);
+  assert.equal(page.model.wizard.scopeReadiness.planningReady, false);
+  assert.equal(f.inputs.length, 0);
+});
+
 test('starting another feature retains the previous feature page and unsaved answers for resume', async () => {
   const f = fixture(); await f.page.ready; await f.page.action('preview', f.value); await f.page.action('apply');
   await f.page.action('navigate', JSON.stringify({ target: 'technical' }));

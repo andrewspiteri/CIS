@@ -23,7 +23,48 @@ cis brd feature wizard save --input <answers.json> --workspace <authority>
   [--format <human|json|agent>]
 ```
 
-The JSON input contains `slug`, `page`, `answers` (field ID to text), `actor` and the exact `expectedRevision` from status. Pages are business, technical, architecture, contracts, experience, delivery and review. Save accepts partial answers; blank answers and placeholders remain unresolved. It preserves source requirements and product approvals, writes a managed review block in the canonical feature request and returns the updated page projection. Stale revisions, unknown fields, unsafe paths and concurrent edits are rejected without overwriting work. Baseline evaluation occurs once per save; checked input hashes guard the write. Final review requires all prior pages and a current activated product baseline. It records review of a proposed definition, not backlog, implementation or release approval.
+The JSON input contains `slug`, `page`, `answers` (field ID to text), `actor` and the exact `expectedRevision` from status. Pages are business, technical, architecture, contracts, experience, delivery and review. Save accepts partial answers. Blank answers and placeholders remain unresolved. It preserves source requirements and product approvals, writes a managed review block in the canonical feature request and returns the updated page projection. Stale revisions, unknown fields, unsafe paths and concurrent edits are rejected without overwriting work. Checked input hashes guard the write. Final review requires current preceding pages and current applicable scoped evidence, or an active, current product baseline for an unscoped feature. Delivery and release have separate approvals.
+
+## Record scoped applicability
+
+```text
+cis brd feature wizard scope --input <scope.json> --workspace <authority> --preview --format json
+cis brd feature wizard scope --input <scope.json> --workspace <authority> --format json
+```
+
+Use `slug`, the human reviewer's `actor`, the exact `expectedRevision` from status,
+the enabled `capabilities`, and the reviewed `obligations`. Each obligation includes
+`id`, `ownerRepositoryId`, `stage`, `pages`, `dependsOn` and `reason`. Stages are
+`review`, `planning`, `execution` and `activation`. Use a repository-relative Markdown
+`path` with a unique, exact `heading` or first-column `row`. An exact heading can narrow
+row selection. `evidenceRepositoryId` identifies the registered repository holding the
+evidence when it differs from the owner's. Omit the locator to report an unresolved
+obligation. Set `requireActive` when the selected document must have current Active
+authority for this stage. CIS checks native approval metadata and the current content or bundle
+digest on every read. Evidence from an external owner without native approval metadata can use
+its own Active attestation. A valid reapproval of unrelated material preserves the selected
+fragment's currency. A withdrawn or invalid approval holds the affected action even when the
+fragment is unchanged. For a scope recorded before native approval checks were available, use
+the existing scope review to confirm the affected evidence. Set `planWork` on explicit requirements
+to propose work in the feature's owned implementation repository.
+
+Give deferred obligations an `activationTrigger` and rationale. Activating one requires
+a reviewed scope update with its applicable owner evidence and dependency links. A required
+edge to a missing or deferred obligation produces a finding. Connect shared prerequisites
+through `dependsOn` to limit their applicability to the work using them. Unattached enabled
+obligations apply across the selected feature. Preview returns current findings without a
+write. Saving carries compatible page reviews under the same reviewer and preserves history.
+
+An optional `expiresAt` sets a review expiry. To withdraw a recorded scope, send `slug`,
+`actor`, the current `expectedRevision`, `withdraw: true` and a `reason`. Withdrawal or
+expiry blocks scope-dependent authority even when the evidence meaning is unchanged.
+Use the final wizard page for the actual definition review, then use the native story
+commands to prepare and approve exact task plans.
+
+A governed native check started by an approved scoped story inherits the running story
+task's exact canonical work owner and repository. CIS rechecks the approved story and its
+applicable prerequisites before admission. The existing allocation, task eligibility and
+verification rules still apply. Unscoped native work uses the aggregate readiness checks.
 
 Open **CIS: Open Feature Definition Wizard** in VS Code for the guided interface.
 

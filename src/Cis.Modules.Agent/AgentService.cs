@@ -147,6 +147,8 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
     private readonly ICisTextGenerationService? _textGeneration;
     private readonly ICisEngineeringTaskContractReader? _taskContracts;
     private readonly IReadOnlyList<IChangeReadinessCheck> _readinessChecks;
+    // Resolve only during verification: the story service depends on this executor.
+    public Func<ICisScopedStoryVerification?>? ScopedStoryVerification { private get; init; }
     private readonly ICisTaskContextPreparer? _taskContext;
     private readonly AgentWorkLedger _workLedger;
     private readonly ConcurrentDictionary<string, (long Length, long Count)> _eventSequences = new(
@@ -2593,11 +2595,12 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
         catch (JsonException) { return null; }
     }
     private void ValidateTaskEligibility(CisRepositoryContext context, string changeId, string taskText, List<string> diagnostics,
-        IReadOnlyDictionary<string, AgentAuthorityArtifact>? snapshots = null, bool accountingOnly = false, bool nativeVerification = false)
+        IReadOnlyDictionary<string, AgentAuthorityArtifact>? snapshots = null, bool accountingOnly = false, bool nativeVerification = false,
+        CisScopedStoryExecution? verifiedNativeScope = null)
     {
         if (CisOutcomeAuthority.Read(context, changeId) is { } outcome)
         {
-            ValidateOutcomeTaskEligibility(context, outcome, taskText, diagnostics, accountingOnly, nativeVerification);
+            ValidateOutcomeTaskEligibility(context, outcome, taskText, diagnostics, accountingOnly, nativeVerification, verifiedNativeScope);
             return;
         }
         var total = 0;

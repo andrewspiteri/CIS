@@ -26,7 +26,10 @@ public sealed partial class AgentModule : ICisModule
             solutionDesignDrafts: serviceProvider.GetService<ICisSolutionDesignDrafts>(),
             textGeneration: serviceProvider.GetService<ICisTextGenerationService>(),
             taskContracts: serviceProvider.GetService<ICisEngineeringTaskContractReader>(),
-            readinessChecks: serviceProvider.GetServices<IChangeReadinessCheck>()));
+            readinessChecks: serviceProvider.GetServices<IChangeReadinessCheck>())
+        {
+            ScopedStoryVerification = () => serviceProvider.GetService<ICisScopedStoryVerification>()
+        });
         services.AddSingleton<ICisStoryTaskExecutor>(provider => provider.GetRequiredService<AgentService>());
         services.AddSingleton<ICisNativeWorkController>(provider => provider.GetRequiredService<AgentService>());
         services.AddSingleton<ICisOwnedStorageController>(provider => provider.GetRequiredService<AgentService>());

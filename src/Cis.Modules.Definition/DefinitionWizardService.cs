@@ -765,7 +765,7 @@ The preview is derived from the current high-level UI questionnaire and directio
         content = ReplaceNested(content, "approved_at", JsonSerializer.Serialize(now.ToString("O")));
         content = ReplaceNested(content, "approval_reason", JsonSerializer.Serialize(reason));
         content = ReplaceNested(content, "approved_content_hash", "null");
-        content = ReplaceNested(content, "approved_content_hash", JsonSerializer.Serialize(Digest(content)));
+        content = ReplaceNested(content, "approved_content_hash", JsonSerializer.Serialize(CisDocumentApprovalDigest.DefinitionArtifact(content)));
         WriteAtomic(path, content);
     }
 

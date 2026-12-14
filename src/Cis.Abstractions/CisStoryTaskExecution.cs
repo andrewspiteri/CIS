@@ -12,6 +12,8 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
     public IReadOnlyList<CisStoryReviewFeedback> ReviewResponses { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CisStoryWorkBinding? CanonicalBinding { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CisScopedStoryExecution? ScopedExecution { get; init; }
 
     public CisFeatureStoryTask ForCanonicalGate()
     {
@@ -25,6 +27,16 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
 
 /// <summary>An existing approved canonical task association, separate from implementation meaning.</summary>
 public sealed record CisStoryWorkBinding(string ChangeId, string WorkOwnerTaskId);
+
+/// <summary>Reference to the exact approved story and recorded in-progress execution.</summary>
+public sealed record CisScopedStoryExecution(string Slug, string StoryId, string TaskId, string PlanHash,
+    string StoryRevision, string ExecutionBasis, string ContractDigest);
+
+public interface ICisScopedStoryVerification
+{
+    IReadOnlyList<string> Validate(string authorityPath, CisScopedStoryExecution execution,
+        CisStoryWorkBinding owner, string targetRepositoryId);
+}
 
 public sealed record CisStoryWorkBindingRequest(string Slug, string StoryId, string TaskId, string ExpectedPlanHash,
     string ExpectedRevision, string ChangeId, string WorkOwnerTaskId, string Actor, string Reason);

@@ -56,11 +56,17 @@ public sealed partial class FeatureIntakeTests
         const string marker = "<!-- cis:feature-review-data\n";
         var start = content.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
         var end = content.IndexOf("\n-->", start, StringComparison.Ordinal);
-        var metadata = JsonNode.Parse(content[start..end])!;
-        metadata["pages"]!["review"]!["scopedStoryReviews"]!["E01"] = new string('0', 64);
-        File.WriteAllText(path, content[..start] + metadata.ToJsonString() + content[end..]);
+        var reviewJson = content[start..end];
+        var metadata = JsonNode.Parse(reviewJson)!;
+        var originalHash = metadata["pages"]!["review"]!["scopedStoryReviews"]!["E01"]!.GetValue<string>();
+        var hashIndex = reviewJson.IndexOf(originalHash, StringComparison.Ordinal);
+        Assert.True(hashIndex >= 0);
+        Assert.Equal(hashIndex, reviewJson.LastIndexOf(originalHash, StringComparison.Ordinal));
+        var hashStart = start + hashIndex;
+        File.WriteAllText(path, content[..hashStart] + new string('0', originalHash.Length) + content[(hashStart + originalHash.Length)..]);
 
         var stale = service.Wizard(f.Authority, "referrals");
+        Assert.Empty(stale.Errors);
         Assert.False(stale.Reviewed);
         Assert.All(stale.Pages.Where(page => page.Id != "review"), page => Assert.True(page.Complete));
         var final = stale.Pages.Single(page => page.Id == "review");

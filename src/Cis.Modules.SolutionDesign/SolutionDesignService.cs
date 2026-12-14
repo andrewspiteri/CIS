@@ -7,7 +7,7 @@ using Cis.Modules.Repository;
 
 namespace Cis.Modules.SolutionDesign;
 
-public sealed partial class SolutionDesignService : IChangeReadinessCheck, ICisSolutionDesignDrafts
+public sealed partial class SolutionDesignService : IProductBaselineReadinessCheck, ICisSolutionDesignDrafts
 {
     private const string ManagedStart = "<!-- cis:solution-design-managed:start -->";
     private const string ManagedEnd = "<!-- cis:solution-design-managed:end -->";
@@ -547,13 +547,7 @@ This document is one half of the governed overall solution-design bundle. The ov
     }
 
     private static string BundleDigest(string design, string components)
-        => Digest(NormalizeApproval(design) + "\n--- component-sheet ---\n" + NormalizeApproval(components));
-
-    private static string NormalizeApproval(string content)
-    {
-        content = ReplaceNested(content, "approved_bundle_hash", "null");
-        return content.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
-    }
+        => CisDocumentApprovalDigest.SolutionDesignBundle(design, components);
 
     private static string Digest(string content)
         => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n", StringComparison.Ordinal)))).ToLowerInvariant();

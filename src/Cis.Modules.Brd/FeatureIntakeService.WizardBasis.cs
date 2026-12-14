@@ -84,16 +84,31 @@ public sealed partial class FeatureIntakeService
         }
         // A saved upstream conclusion is part of the downstream contract; its
         // actor, timestamp and serialization history are not that conclusion.
-        var upstream = pageId switch
+        foreach (var page in UpstreamReviewAnswerPages(pageId)) Add(page + " reviewed direction", PageAnswerScope(state, page));
+        return basis;
+    }
+
+    private static IReadOnlyList<string> UpstreamReviewAnswerPages(string pageId)
+        => pageId switch
         {
-            "architecture" => new[] { "technical" },
+            "architecture" => ["technical"],
             "contracts" => ["technical", "architecture"],
             "experience" => ["architecture"],
             "delivery" => ["business", "technical", "architecture", "contracts", "experience"],
             _ => []
         };
-        foreach (var page in upstream) Add(page + " reviewed direction", PageAnswerScope(state, page));
-        return basis;
+
+    private static IReadOnlyCollection<string> ReviewAnswerClosure(IEnumerable<string> pageIds)
+    {
+        var pages = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var page in pageIds) Add(page);
+        return pages;
+
+        void Add(string page)
+        {
+            if (!pages.Add(page)) return;
+            foreach (var upstream in UpstreamReviewAnswerPages(page)) Add(upstream);
+        }
     }
 
     private static string PageSourceTerms(string pageId)
@@ -128,8 +143,17 @@ public sealed partial class FeatureIntakeService
         var previous = carry is not null && carry.ReviewHash == ScopeHash(review) ? carry.Basis : review.Basis;
         var changed = previous.Keys.Concat(current.Keys).Distinct(StringComparer.Ordinal)
             .Where(key => previous.GetValueOrDefault(key) != current.GetValueOrDefault(key)).Order(StringComparer.Ordinal).ToArray();
-        return changed.Length == 0 ? null : "Changed " + string.Join("; ", changed)
+        if (changed.Length > 0) return "Changed " + string.Join("; ", changed)
             + ". Retained answers and their review history remain available; review and save this page against the changed basis.";
+        if (pageId == "review" && ScopedStoryRequirements(state) is { } requirements)
+        {
+            var stale = requirements.Select(item => item.Id).Where(id => review.ScopedStoryReviews?.GetValueOrDefault(id) != ScopedStoryBasis(state, "review", [id]))
+                .Order(StringComparer.Ordinal).ToArray();
+            if (stale.Length > 0)
+                return "The recorded final review no longer matches the scoped basis for " + string.Join(", ", stale)
+                    + ". Review these requirements and save the final review to renew their authority.";
+        }
+        return null;
     }
 
     private static string DecisionSubject(string question)

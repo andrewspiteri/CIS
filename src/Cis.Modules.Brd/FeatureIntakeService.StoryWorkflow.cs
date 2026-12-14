@@ -12,6 +12,8 @@ public sealed partial class FeatureIntakeService
         public bool NeedsVerificationRenewal { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? ScopedExecutionBasis { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? ScopedContractDigest { get; init; }
         public IReadOnlyList<CisStoryCompletionContext> CompletionContexts { get; init; } = [];
         public CisStoryExecutionResult? Execution { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

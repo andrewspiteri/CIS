@@ -155,6 +155,7 @@ public sealed partial class FeatureIntakeService
         if (scope is null) return state;
         var evidence = new Dictionary<string, ScopeEvidence>(StringComparer.Ordinal);
         var contents = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var approvals = new Dictionary<string, ScopeNativeApproval?>(StringComparer.Ordinal);
         foreach (var item in scope.Decision.Obligations)
         {
             var path = ScopePath(state, item);
@@ -163,27 +164,44 @@ public sealed partial class FeatureIntakeService
                 evidence[item.Id] = new(null, null, item.Path is null ? "Required evidence has not been supplied." : "The evidence repository or safe Markdown path is unavailable.");
                 continue;
             }
-            if (!contents.TryGetValue(path, out var content))
+            var content = ReadScopeFile(state, path, contents);
+            if (content is null)
             {
-                if (File.Exists(path) && new FileInfo(path).Length <= 4_194_304)
-                {
-                    var bytes = File.ReadAllBytes(path);
-                    state.Inputs[path] = Hash(bytes);
-                    content = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-                }
-                else state.Inputs[path] = FileHash(path);
-                contents.Add(path, content);
+                evidence[item.Id] = new(null, null, "The evidence file is missing or exceeds 4 MiB.");
+                continue;
             }
-            evidence[item.Id] = content is null ? new(null, null, "The evidence file is missing or exceeds 4 MiB.") : ReadScopeEvidence(content, item);
+            ScopeNativeApproval? approval = null;
+            if (item.RequireActive && ScopeEvidenceStatus(content) == "Active" && !approvals.TryGetValue(path, out approval))
+            {
+                approval = ReadScopeNativeApproval(content, () => ScopeSolutionDesignApproval(state, item, path, contents));
+                approvals.Add(path, approval);
+            }
+            evidence[item.Id] = ReadScopeEvidence(content, item, approval);
         }
         return state with { ScopeEvidence = evidence };
     }
 
-    private static ScopeEvidence ReadScopeEvidence(string content, CisFeatureScopeObligation obligation)
+    private static string? ReadScopeFile(WizardState state, string path, Dictionary<string, string?> contents)
     {
-        var status = CisFrontMatter.Read(content, "status")?.Trim('"', '\'');
+        if (contents.TryGetValue(path, out var content)) return content;
+        if (File.Exists(path) && new FileInfo(path).Length <= 4_194_304)
+        {
+            var bytes = File.ReadAllBytes(path);
+            state.Inputs[path] = Hash(bytes);
+            content = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        }
+        else state.Inputs[path] = FileHash(path);
+        contents.Add(path, content);
+        return content;
+    }
+
+    private static ScopeEvidence ReadScopeEvidence(string content, CisFeatureScopeObligation obligation, ScopeNativeApproval? approval)
+    {
+        var status = ScopeEvidenceStatus(content);
         if (obligation.RequireActive && status != "Active" || status is "Withdrawn" or "Revoked" or "Superseded" or "Retired" or "Stale")
             return new(null, null, $"The owner evidence is {status ?? "unclassified"} and its authority is not current.");
+        if (approval is { Current: false })
+            return new(null, null, "The native owner evidence has missing or invalid approval metadata or an approval digest that does not match its current content.");
         content = content.Replace("\r\n", "\n", StringComparison.Ordinal);
         var visible = BrdDocumentLayout.Visible(content);
         var start = 0;
@@ -218,7 +236,12 @@ public sealed partial class FeatureIntakeService
         else text = content[start..end].Trim();
         if (string.IsNullOrWhiteSpace(text)) return new(null, null, "The required evidence has no substantive material.");
         if (text.Length > 64_000) return new(null, null, "The required evidence exceeds 64,000 characters. Select a narrower exact heading or table row.");
-        return new(text, ScopeHash(new { Text = text, Document = CisFrontMatter.Read(content, "stable_id", nested: true), status }), null);
+        var identity = CisFrontMatter.Read(content, "stable_id", nested: true);
+        // The native approval is checked on every read. Only its kind and the selected
+        // document identity belong to the semantic basis, so unrelated reapprovals can carry forward.
+        var digest = approval is null ? ScopeHash(new { Text = text, Document = identity, status })
+            : ScopeHash(new { Text = text, Document = identity, status, NativeApproval = approval.Kind });
+        return new(text, digest, null);
     }
 
     private static string[] ScopeCells(string value) => !value.Contains('|') ? []
@@ -339,7 +362,7 @@ public sealed partial class FeatureIntakeService
             RequirementIds = requirementIds?.Order(StringComparer.Ordinal),
             Obligations = selected.Select(item => new { item, Evidence = state.ScopeEvidence.GetValueOrDefault(item.Id)?.Digest,
                 Owner = state.Workspace.Repositories.SingleOrDefault(repository => repository.Id == item.OwnerRepositoryId) }),
-            Answers = selected.SelectMany(item => item.Pages).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            Answers = ReviewAnswerClosure(selected.SelectMany(item => item.Pages))
                 .Select(page => new { page, Answers = PageAnswerScope(state, page) })
         });
     }

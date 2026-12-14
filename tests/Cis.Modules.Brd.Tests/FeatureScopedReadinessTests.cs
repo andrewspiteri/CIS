@@ -7,6 +7,7 @@ public sealed partial class FeatureIntakeTests
 {
     private const string ScopeReviewer = "Scope reviewer";
     private const string ScopeEvidencePath = "docs/cis/specs/technical-intent-spec.md";
+    private const string NativeScopeEvidencePath = "docs/cis/specs/owner-evidence.md";
     private const string ScopeEvidenceText = """
         ---
         title: Platform controls
@@ -105,6 +106,67 @@ public sealed partial class FeatureIntakeTests
         Assert.Equal("review", finding.Stage);
         Assert.Contains("# Access controls / row ACCESS-01", finding.Evidence, StringComparison.Ordinal);
         Assert.Equal(priorBytes, File.ReadAllBytes(requestPath));
+    }
+
+    [Theory]
+    [InlineData("approved_content_hash")]
+    [InlineData("approved_by")]
+    [InlineData("approved_at")]
+    [InlineData("approval_reason")]
+    public void ScopedNativeBrdEvidenceRequiresCurrentOwnerApproval(string missingField)
+    {
+        using var f = new Fixture();
+        var savedPages = PrepareScopedWizard(f);
+        var path = Path.Combine(f.Authority, NativeScopeEvidencePath);
+        var evidence = ApproveScopeOwnerBrd(ScopeEvidenceText, "Owner reviewer");
+        File.WriteAllText(path, evidence);
+        var scope = f.Service.SaveScope(f.Authority, ScopeRequest(savedPages, AccessObligation(savedPages) with { Path = NativeScopeEvidencePath }));
+        var final = SaveScopedConclusion(f, scope);
+        Assert.Empty(final.Errors);
+        Assert.True(final.Reviewed);
+        var requestPath = Path.Combine(f.Authority, final.Plan!.RequestPath);
+        var priorBytes = File.ReadAllBytes(requestPath);
+
+        File.WriteAllText(path, CisFrontMatter.Set(evidence, missingField, "null", nested: true));
+        var invalid = f.Service.Wizard(f.Authority, "referrals");
+        Assert.False(invalid.Reviewed);
+        Assert.False(invalid.ScopeReadiness!.ReviewReady);
+        Assert.False(invalid.ScopeReadiness.ExecutionReady);
+        var finding = Assert.Single(invalid.ScopeReadiness.Findings);
+        Assert.Equal("ACCESS-01", finding.Id);
+        Assert.Contains("native owner evidence", finding.Message, StringComparison.Ordinal);
+        Assert.NotEmpty(SaveScopedConclusion(f, invalid).Errors);
+        Assert.Equal(priorBytes, File.ReadAllBytes(requestPath));
+    }
+
+    [Fact]
+    public void ScopedNativeBrdEvidenceCarriesForwardOnlyThroughValidUnrelatedReapproval()
+    {
+        using var f = new Fixture();
+        var savedPages = PrepareScopedWizard(f);
+        var path = Path.Combine(f.Authority, NativeScopeEvidencePath);
+        var evidence = ApproveScopeOwnerBrd(ScopeEvidenceText, "Owner reviewer");
+        File.WriteAllText(path, evidence);
+        var scope = f.Service.SaveScope(f.Authority, ScopeRequest(savedPages, AccessObligation(savedPages) with { Path = NativeScopeEvidencePath }));
+        var final = SaveScopedConclusion(f, scope);
+        Assert.Empty(final.Errors);
+        Assert.True(final.Reviewed);
+
+        var unrelated = evidence.Replace("Reports are produced daily.", "Reports are produced weekly.", StringComparison.Ordinal);
+        File.WriteAllText(path, unrelated);
+        Assert.False(f.Service.Wizard(f.Authority, "referrals").ScopeReadiness!.ReviewReady);
+
+        File.WriteAllText(path, ApproveScopeOwnerBrd(unrelated, "Renewing owner reviewer"));
+        var compatible = f.Service.Wizard(f.Authority, "referrals");
+        Assert.True(compatible.Reviewed);
+        Assert.True(compatible.ScopeReadiness!.ExecutionReady);
+        Assert.NotEqual(final.Revision, compatible.Revision);
+        Assert.NotEmpty(SaveScopedConclusion(f, final).Errors);
+
+        File.WriteAllText(path, ScopeEvidenceText);
+        var replacedApproval = f.Service.Wizard(f.Authority, "referrals");
+        Assert.False(replacedApproval.Reviewed);
+        Assert.False(replacedApproval.ScopeReadiness!.ReviewReady);
     }
 
     [Theory]
@@ -234,6 +296,16 @@ public sealed partial class FeatureIntakeTests
         }
         Assert.All(status.Pages.Where(page => page.Id != "review"), page => Assert.True(page.Complete));
         return status;
+    }
+
+    private static string ApproveScopeOwnerBrd(string content, string reviewer)
+    {
+        content = CisFrontMatter.Set(content, "brd_schema", "1", nested: true);
+        content = CisFrontMatter.Set(content, "approved_by", JsonSerializer.Serialize(reviewer), nested: true);
+        content = CisFrontMatter.Set(content, "approved_at", "\"2025-01-01T10:00:00+00:00\"", nested: true);
+        content = CisFrontMatter.Set(content, "approval_reason", "\"Review the owner requirements.\"", nested: true);
+        content = CisFrontMatter.Set(content, "approved_content_hash", "null", nested: true);
+        return CisFrontMatter.Set(content, "approved_content_hash", JsonSerializer.Serialize(BrdDocumentDigest.Compute(content)), nested: true);
     }
 
     private static string ScopeAuthorityId(CisFeatureWizardResult status)

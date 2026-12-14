@@ -40,8 +40,13 @@ the enabled `capabilities`, and the reviewed `obligations`. Each obligation incl
 row selection. `evidenceRepositoryId` identifies the registered repository holding the
 evidence when it differs from the owner's. Omit the locator to report an unresolved
 obligation. Set `requireActive` when the selected document must have current Active
-authority for this stage. Set `planWork` on explicit requirements to propose work in the
-feature's owned implementation repository.
+authority for this stage. CIS checks native approval metadata and the current content or bundle
+digest on every read. Evidence from an external owner without native approval metadata can use
+its own Active attestation. A valid reapproval of unrelated material preserves the selected
+fragment's currency. A withdrawn or invalid approval holds the affected action even when the
+fragment is unchanged. For a scope recorded before native approval checks were available, use
+the existing scope review to confirm the affected evidence. Set `planWork` on explicit requirements
+to propose work in the feature's owned implementation repository.
 
 Give deferred obligations an `activationTrigger` and rationale. Activating one requires
 a reviewed scope update with its applicable owner evidence and dependency links. A required
@@ -55,6 +60,11 @@ An optional `expiresAt` sets a review expiry. To withdraw a recorded scope, send
 expiry blocks scope-dependent authority even when the evidence meaning is unchanged.
 Use the final wizard page for the actual definition review, then use the native story
 commands to prepare and approve exact task plans.
+
+A governed native check started by an approved scoped story inherits the running story
+task's exact canonical work owner and repository. CIS rechecks the approved story and its
+applicable prerequisites before admission. The existing allocation, task eligibility and
+verification rules still apply. Unscoped native work uses the aggregate readiness checks.
 
 Open **CIS: Open Feature Definition Wizard** in VS Code for the guided interface.
 

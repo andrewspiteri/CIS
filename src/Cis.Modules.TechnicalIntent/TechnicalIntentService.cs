@@ -9,7 +9,7 @@ using Cis.Modules.Repository;
 
 namespace Cis.Modules.TechnicalIntent;
 
-public sealed partial class TechnicalIntentService : IChangeReadinessCheck, ICisTechnicalIntentDraftPreparer
+public sealed partial class TechnicalIntentService : IProductBaselineReadinessCheck, ICisTechnicalIntentDraftPreparer
 {
     private const string PreserveReviewedContent = "<!-- cis:technical-intent-preserve-reviewed-content -->";
     private const string BaselineStart = "<!-- cis:technical-intent-baseline:start -->";
@@ -1815,24 +1815,10 @@ cis:
         return startIndex < 0 || endIndex < startIndex ? string.Empty : content[(startIndex + start.Length)..endIndex].Trim();
     }
 
-    private static string ContentDigest(string content)
-    {
-        content = CisTechnicalIntentPresentation.RestoreManagedEvidence(content);
-        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        normalized = CisFrontMatter.NormalizeApproval(normalized);
-        normalized = RemoveManagedBlock(normalized, BaselineStart, BaselineEnd);
-        return Hash(normalized.TrimEnd());
-    }
-
-    private static string LegacyContentDigest(string content)
-    {
-        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        normalized = CisFrontMatter.NormalizeApproval(normalized);
-        return Hash(normalized.TrimEnd());
-    }
+    private static string ContentDigest(string content) => CisDocumentApprovalDigest.TechnicalIntent(content);
 
     private static bool ApprovalDigestMatches(string content, string approvedHash)
-        => approvedHash == ContentDigest(content) || approvedHash == LegacyContentDigest(content);
+        => approvedHash == ContentDigest(content) || approvedHash == CisDocumentApprovalDigest.LegacySemantic(content);
 
     internal static bool HasCurrentApproval(string content)
         => string.Equals(ReadFrontMatter(content, "status"), "Active", StringComparison.OrdinalIgnoreCase)
@@ -1878,17 +1864,6 @@ cis:
             return false;
         }
         return true;
-    }
-
-    private static string RemoveManagedBlock(string content, string start, string end)
-    {
-        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var startIndex = normalized.IndexOf(start, StringComparison.Ordinal);
-        var endIndex = normalized.IndexOf(end, StringComparison.Ordinal);
-        if (startIndex < 0 || endIndex < startIndex) return normalized;
-        var after = endIndex + end.Length;
-        while (after < normalized.Length && normalized[after] == '\n') after++;
-        return normalized[..startIndex] + normalized[after..];
     }
 
     private static string Hash(string content)

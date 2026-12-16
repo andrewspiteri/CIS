@@ -16,13 +16,14 @@ Check whether required documentation matches the selected implementation scope. 
 
 ```text
 cis docs refresh --repo <path> [--base <revision>] [--change <id>] [--format human|json|agent]
-cis docs refresh --workspace <path> [--change <id>] [--format human|json|agent]
+cis docs refresh --workspace <path> [--change <id> [--participant <owned-id>]] [--format human|json|agent]
 ```
 
 - Default or `--dry-run` previews proposed files and returns a plan hash.
 - `--yes --plan-hash <hash>` verifies the plan against current inputs before applying it.
 - `--check` verifies readiness from current sources and saved documentation. Use it in CI and for final verification.
 - `--resolutions <json-path>` requires `--change` and preview or apply mode. It submits a version-1 JSON disposition against the source and document digests reported for the selected change.
+- `--participant <owned-id>` requires `--workspace` and a change with a retained baseline for that participant. It assesses and refreshes the selected participant's effective working tree and records any supplied disposition in the authority dossier. Workspace publication still checks its full required scope.
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 

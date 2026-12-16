@@ -35,6 +35,7 @@ public sealed partial class CisHostBuilderTests
             WriteAuthoredFixture(participant, "src/Policy.cs", "public static class Policy { public const int RetryCount = 5; }\n");
             CisCommandCapture Refresh(params string[] args) =>
                 dispatch.Capture(["docs", "refresh", "--workspace", authority, "--change", "CIS-0001", "--format", "json", .. args]);
+            CisCommandCapture RefreshParticipant(params string[] args) => Refresh(["--participant", "participant", .. args]);
             CisCommandCapture Close() => dispatch.Capture(["change", "close", "CIS-0001", "--repo", authority, "--format", "json"]);
 
             var stale = Refresh("--check");
@@ -44,11 +45,30 @@ public sealed partial class CisHostBuilderTests
             var obligation = ReadAuthoredObligation(stale, "participant");
             Assert.Equal(["participant:guide:retry"], obligation.GetProperty("artifactIds").EnumerateArray().Select(item => item.GetString()));
 
+            Assert.Equal(2, Refresh("--participant", "authority", "--check").ExitCode);
+            Assert.Equal(2, Refresh("--participant", "unregistered", "--check").ExitCode);
+            Assert.Equal(2, dispatch.Capture(["docs", "refresh", "--workspace", authority, "--participant", "participant", "--check"]).ExitCode);
+            Assert.Equal(2, dispatch.Capture(["docs", "refresh", "--repo", authority, "--change", "CIS-0001",
+                "--participant", "participant", "--check"]).ExitCode);
+            const string authorityDraft = "docs/unrelated-authority-draft.md";
+            WriteAuthoredFixture(authority, authorityDraft, "# Unrelated authority draft\n");
             WriteAuthoredFixture(participant, "docs/retries.md", RetryGuide(5));
+            var scoped = RefreshParticipant("--check");
+            Assert.Equal(5, scoped.ExitCode);
+            using (var report = JsonDocument.Parse(scoped.StandardOutput))
+            {
+                Assert.Equal(["participant"], report.RootElement.GetProperty("selectedRepositoryIds").EnumerateArray().Select(item => item.GetString()));
+                Assert.All(report.RootElement.GetProperty("obligations").EnumerateArray(),
+                    item => Assert.Equal("participant", item.GetProperty("repositoryId").GetString()));
+            }
+            Assert.DoesNotContain(authorityDraft, scoped.StandardOutput, StringComparison.Ordinal);
+            Assert.Contains(authorityDraft, Refresh("--check").StandardOutput, StringComparison.Ordinal);
             var resolution = Path.Combine(root, "participant-resolution.json");
-            File.WriteAllText(resolution, AuthoredResolution(ReadAuthoredObligation(Refresh("--check"), "participant"), "participant",
+            File.WriteAllText(resolution, AuthoredResolution(ReadAuthoredObligation(scoped, "participant"), "participant",
                 new { repository = "participant", path = "src/Policy.cs", locator = "RetryCount = 5" }));
-            ApplyAuthoredResolution(Refresh, resolution);
+            ApplyAuthoredResolution(RefreshParticipant, resolution);
+            Assert.True(File.Exists(Path.Combine(authority, authorityDraft)));
+            File.Delete(Path.Combine(authority, authorityDraft));
             Assert.True(File.Exists(Path.Combine(authority, "docs/changes/CIS-0001/documentation-resolutions/participant.json")));
             Assert.False(Directory.Exists(Path.Combine(participant, "docs/changes")));
             Assert.Equal(0, Refresh("--check").ExitCode);

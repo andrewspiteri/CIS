@@ -16,7 +16,8 @@ internal sealed partial class DocumentationMaintenanceService
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
     private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash,
-        string? TransactionId = null, IReadOnlyDictionary<string, string>? WorkspaceParticipants = null);
+        string? TransactionId = null, IReadOnlyDictionary<string, string>? WorkspaceParticipants = null,
+        string? ParticipantId = null, string? ParticipantChangeId = null);
     private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest,
         IReadOnlyList<string> ParticipantRepositoryIds);
     private sealed record WorkspaceParticipantRecovery(string TransactionId, string AuthorityRepositoryId, string ParticipantRepositoryId);
@@ -330,9 +331,16 @@ internal sealed partial class DocumentationMaintenanceService
     {
         var path = SafePath(authority, PendingGraph);
         if (File.Exists(path)) return false;
+        var participantId = PublicationParticipant(verified);
+        var participantPaths = participantId is null ? verified.WorkspaceParticipants
+            : new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [participantId] = verified.WorkspaceParticipants[participantId],
+            };
         var marker = new GraphPublication(authority.RepositoryId, verified.Request.Workspace,
             PublicationScopePath(verified), verified.Hash, transactionId,
-            verified.Request.Workspace ? verified.WorkspaceParticipants : null);
+            verified.Request.Workspace ? participantPaths : null, participantId,
+            participantId is null ? null : verified.Request.ChangeId);
         ReplaceIfCurrent(path, expected: null, JsonSerializer.SerializeToUtf8Bytes(marker, ResolutionJson),
             path + "." + Guid.NewGuid().ToString("N") + ".tmp");
         return true;
@@ -341,17 +349,26 @@ internal sealed partial class DocumentationMaintenanceService
     private static string PublicationScopePath(Plan plan) => Path.TrimEndingDirectorySeparator(
         Path.GetFullPath(plan.Request.Workspace ? plan.Request.Path : plan.Authority!.RepositoryPath));
 
+    private static string? PublicationParticipant(Plan plan)
+        => plan.Request.ParticipantOnly ? plan.Request.RepositoryIds!.Single() : null;
+
     private static GraphPublication ReadGraphPublication(Plan plan, string marker)
     {
         var publication = JsonSerializer.Deserialize<GraphPublication>(File.ReadAllText(marker), ResolutionJson);
         if (publication is null || publication.RepositoryId != plan.Authority!.RepositoryId
             || publication.Workspace != plan.Request.Workspace
+            || publication.ParticipantId != PublicationParticipant(plan)
+            || publication.ParticipantId is not null && !string.Equals(
+                publication.ParticipantChangeId, plan.Request.ChangeId, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(publication.ScopePath, PublicationScopePath(plan), CisPathSafety.PlatformComparison))
             throw new InvalidDataException("The pending graph publication does not match the selected repository or workspace scope.");
         if (publication.Workspace && (publication.WorkspaceParticipants is null
             || publication.WorkspaceParticipants.Any(member => !plan.WorkspaceParticipants.TryGetValue(member.Key, out var path)
                 || !string.Equals(member.Value, path, CisPathSafety.PlatformComparison))))
             throw new InvalidDataException("The pending graph publication still requires its original workspace participants.");
+        if (publication.ParticipantId is { } participantId && (publication.WorkspaceParticipants is not { Count: 1 } registered
+            || !registered.ContainsKey(participantId)))
+            throw new InvalidDataException("The pending graph publication has lost its selected participant.");
         return publication;
     }
 
@@ -363,7 +380,9 @@ internal sealed partial class DocumentationMaintenanceService
         try
         {
             var publication = ReadGraphPublication(final, marker);
-            if (graphRefresh is null || !graphRefresh.Refresh(publication.ScopePath, publication.Workspace))
+            var refreshPath = publication.ParticipantId is { } participant
+                ? publication.WorkspaceParticipants![participant] : publication.ScopePath;
+            if (graphRefresh is null || !graphRefresh.Refresh(refreshPath, publication.Workspace && publication.ParticipantId is null))
             {
                 Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
                     "Canonical files are settled, but the final graph did not build.",
@@ -484,7 +503,8 @@ internal sealed partial class DocumentationMaintenanceService
     }
 
     private void InspectProjections(Plan plan, CisRepositoryContext context,
-        IReadOnlyList<CisWorkspaceRepository> participants, IReadOnlyList<CisReferenceAssessment> assessments)
+        IReadOnlyList<CisWorkspaceRepository> participants, IReadOnlyList<CisReferenceAssessment> assessments,
+        IReadOnlyList<string>? storyProjections)
     {
         plan.Basis.Add("participants:" + string.Join(",", participants.Select(item => item.Id).Order(StringComparer.Ordinal)));
         var catalog = plan.Writes.Find(item => item.Context == context && item.Path == Relative(context, context.CatalogPath));
@@ -507,10 +527,13 @@ internal sealed partial class DocumentationMaintenanceService
             var name = Path.GetFileNameWithoutExtension(existing)["workspace-observed-".Length..];
             groups.TryAdd(name, []);
         }
+        foreach (var output in storyProjections ?? [])
+            groups.TryAdd(Path.GetFileNameWithoutExtension(output)["workspace-observed-".Length..], []);
 
         foreach (var (kind, group) in groups.OrderBy(item => item.Key, StringComparer.Ordinal))
         {
             var path = prefix + kind + ".md";
+            if (storyProjections is not null && !storyProjections.Contains(path, StringComparer.Ordinal)) continue;
             var before = Read(context, path);
             var start = 0;
             var end = 0;
@@ -520,7 +543,7 @@ internal sealed partial class DocumentationMaintenanceService
             var missing = participants.Any(member => !workingBases.ContainsKey(member.Id)
                 && (plan.Comprehensive || plan.WorkspaceMembershipChanged || previousBody is null || priorContributors.Contains(member.Id)
                     || plan.Request.RepositoryIds?.Contains(member.Id, StringComparer.Ordinal) == true));
-            var required = plan.Comprehensive || plan.WorkspaceMembershipChanged
+            var required = storyProjections is not null || plan.Comprehensive || plan.WorkspaceMembershipChanged
                 || group.Any(item => plan.SelectedFamilies.GetValueOrDefault(item.RepositoryId)?.Contains(kind) == true)
                 || priorContributors.Any(id => plan.SelectedFamilies.GetValueOrDefault(id)?.Contains(kind) == true)
                 || before is not null && previousBody is null && plan.SelectedFamilies.Values.Any(kinds => kinds.Contains(kind));

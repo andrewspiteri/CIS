@@ -289,14 +289,13 @@ public sealed partial class FeatureIntakeTests
 
     private static string FixtureGit(string root, params string[] arguments)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("git") { WorkingDirectory = root };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        Assert.True(process.WaitForExit(10_000), "Git did not finish preparing the fixture.");
-        Assert.True(process.ExitCode == 0, output + error);
-        return output.Trim();
+        var result = CisProcessSafety.Run(start, TimeSpan.FromSeconds(10),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(result.TimedOut, $"Git '{arguments[0]}' did not finish preparing the fixture. {result.StandardError}");
+        Assert.False(result.OutputTruncated, $"Git '{arguments[0]}' returned incomplete fixture output.");
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        return result.StandardOutput.Trim();
     }
 }

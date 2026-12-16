@@ -11,6 +11,7 @@ public sealed partial class AgentService
     private const string SelectedStoryTestRuns = ".cis/local/testing/scoped-runs/";
     private const string StoryNativeWorkflows = ".cis/local/workflows/";
     private const string StoryNativeTestResults = ".cis/local/testing/results/";
+    private const string StoryNativeCoverageResults = ".cis/local/";
     private const string StoryNativeUnitSuiteExpectation = "Native unit suite: ";
     private const int StoryNativeEvidenceMaxBytes = 256 * 1024;
     private static readonly UTF8Encoding StrictStoryEvidenceUtf8 = new(false, true);
@@ -136,7 +137,7 @@ public sealed partial class AgentService
             if (row.Length != header.Length || !SafeStoryNativeId(row[0]) || !row[layer].Equals("unit", StringComparison.OrdinalIgnoreCase)
                 || !row[format].Equals("trx", StringComparison.OrdinalIgnoreCase) || !row[path].EndsWith(".trx", StringComparison.OrdinalIgnoreCase)
                 || !row[path].StartsWith(StoryNativeTestResults, StringComparison.OrdinalIgnoreCase)) continue;
-            var coveragePath = coverage >= 0 && row[coverage].StartsWith(StoryNativeTestResults, StringComparison.OrdinalIgnoreCase)
+            var coveragePath = coverage >= 0 && row[coverage].StartsWith(StoryNativeCoverageResults, StringComparison.OrdinalIgnoreCase)
                 && row[coverage].EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? row[coverage] : null;
             if (!suites.TryAdd(row[0], new(row[path], coveragePath))) return new Dictionary<string, StorySuiteReports>();
         }
@@ -180,18 +181,30 @@ public sealed partial class AgentService
             var nativeResult = ReadStoryBoundArtifact(root, manifest, suite, unit, "test-result", resultPath, StoryNativeTestResults);
             if (nativeResult is null || ReadStoryBoundArtifact(root, manifest, suite, unit, "workflow-log",
                 workflowRoot + unit.OutputPath, workflowRoot) is null || !StoryTrxCasesMatch(nativeResult, suite.Cases)) return null;
-            var coverage = suite.Coverage;
-            var coverageBytes = coverage is not { Scope: "changed-production", MeasuredLines: > 0, CoveredLines: >= 0,
-                    ChangedProductionLines: >= 0, UninstrumentedChangedFiles: >= 0 } || reports.CoveragePath != coverage.SourcePath
-                || !double.IsFinite(coverage.Lines) || coverage.Lines is < 0 or > 100
-                ? null : ReadStoryBoundArtifact(root, manifest, suite, unit, "coverage-result", coverage.SourcePath, StoryNativeTestResults);
-            if (reports.CoveragePath is not null && coverageBytes is null) return null;
-            return new(manifest, suite, coverageBytes is null ? null : Sha(coverageBytes),
+            var coverageHash = reports.CoveragePath is { } coveragePath
+                ? ReadStoryCoverageDigest(root, coveragePath, manifest, suite, unit) : null;
+            if (reports.CoveragePath is not null && coverageHash is null) return null;
+            return new(manifest, suite, coverageHash,
                 [("workflow-state.json", workflowText!), ("test-manifest.json", manifestText!), ("unit-result.trx", nativeResult)]);
         }
         catch (Exception error) when (error is JsonException or IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or XmlException)
         { return null; }
+    }
+
+    private static string? ReadStoryCoverageDigest(string root, string declaration, TestRunManifest manifest,
+        TestSuiteExecution suite, StoryNativeWorkflowStep step)
+    {
+        var path = declaration.Contains('*', StringComparison.Ordinal)
+            ? Path.GetRelativePath(root, CisCoverageSelector.ResolveReport(root, declaration)).Replace('\\', '/')
+            : declaration;
+        if (suite.Coverage is not { Scope: "changed-production" } coverage || path != coverage.SourcePath) return null;
+        var text = ReadStoryBoundArtifact(root, manifest, suite, step, "coverage-result", path, StoryNativeCoverageResults);
+        if (text is null) return null;
+        using var content = new StringReader(text.TrimStart('\uFEFF'));
+        using var reader = XmlReader.Create(content, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        var projected = ChangedCoverageProjection.Read(root, path, XDocument.Load(reader));
+        return coverage == projected ? Sha(text) : null;
     }
 
     private static string? ReadStoryBoundArtifact(string root, TestRunManifest manifest, TestSuiteExecution suite,

@@ -242,6 +242,28 @@ no human acknowledgment, extra reviewer or task `Blocked` transition. Status rem
 read-only; independent correction, repeated-blocker, capacity, recovery, permission and
 approval holds and logical-attempt counts remain binding.
 
+### Native proof for independent story review
+
+For a scoped story, an editable documentation output must match an exact output in
+the approved story and an exact path in the canonical work scope. The workflow preserves
+protected document metadata. The test-suite profile can accept appended suite rows when
+the approved task explicitly includes that profile.
+
+When a scoped task adds a TRX unit suite to the profile, run the approved workflow in the
+implementation checkout and [reconcile the selected suite](cis_test_reconcile.md).
+The reviewer receives the verified build and unit records, native result, and any
+bound changed-production coverage for the same candidate it sees in the detached
+review checkout. Missing or stale required evidence holds review and preserves the
+candidate so an operator can finish verification in its retained checkout.
+
+To renew verification with an existing TRX suite, name it in a native unit obligation's
+evidence expectations as `Native unit suite: <suite-id>`. Include the active test-suite
+profile in the approved task and canonical work scope. Renewal can use the current
+profile without appending another row. Coverage paths use the same unique native report
+selection as reconciliation. Coverage with no measurable changed lines can accompany
+the unit result. The closing policy determines applicability and enforces the threshold
+when coverage applies.
+
 ### Review findings and answers
 
 `execution.structuredFindings` retains severity and explicit `required`/`optional` disposition,
@@ -352,6 +374,9 @@ obligations and source references. Use an actionable native check, artifact or r
 expectation. Several criteria may share a check, and one criterion may need several checks.
 Completion must supply actual current evidence; planned checks alone cannot pass.
 Applicable adopted gates remain required independently of these task-specific links.
+For scoped completion, CIS checks documentation readiness for the declared owned
+participants and approved outputs. Final change publication uses the full required
+workspace scope.
 When a task uses an existing canonical plan's approval authority, retain the exact
 `changeId` and `workOwnerTaskId`; a type or gate label alone does not prove approval.
 The work-owner link retains accounting identity through decomposition; it does not

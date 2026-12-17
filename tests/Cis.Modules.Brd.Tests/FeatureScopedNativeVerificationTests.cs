@@ -72,6 +72,8 @@ public sealed partial class FeatureIntakeTests
             TimeoutSeconds = 15, MinFreeBytes = 0, MaxRunBytes = 4 * 1024 * 1024, MaxRetainedBytes = 32 * 1024 * 1024
         }, formats));
         FixtureGit(target, "init", "--quiet");
+        // Keep synthetic inputs byte-identical across the implementation and detached review checkouts.
+        FixtureGit(target, "config", "--local", "core.autocrlf", "false");
         var request = f.Request with { RepositoryMode = "existing" };
         var intake = f.Service.Import(f.Authority, request, true, false);
         Assert.Empty(intake.Errors);

@@ -9,7 +9,7 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The wizard guide documents exact scoped output authorization, protected metadata, native suite registration and renewal, candidate-bound evidence, and documentation readiness for scoped completion. Closing gates continue to assess coverage applicability and minimum percentage.",
       "evidence": [
@@ -36,7 +36,7 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The command guide records the owned participant selector, its retained baseline requirement and scoped disposition recording. It also retains the full required workspace readiness scope for publication.",
       "evidence": [
@@ -57,7 +57,7 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The reconciliation guide explains unique native report selection, binding to the resolved file and digest, and reproducing coverage from the retained report and Git comparison before using zero measured changed-production lines as evidence for an applicability assessment.",
       "evidence": [
@@ -78,7 +78,7 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The design already assigns review context to the existing story workflow and keeps candidate snapshots and independent review. This correction qualifies native evidence for that workflow within those existing responsibilities.",
       "evidence": [
@@ -99,9 +99,9 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
-      "rationale": "The existing plan owns sequencing and trial-readiness criteria. The correction preserves the engineering completion gate and its applicable threshold, and the separately governed change dossier records this implementation evidence. The scoped story test fixture now runs its Git commands through the shared bounded process runner. The existing verification and closing policy still apply.",
+      "rationale": "The existing plan owns sequencing and trial-readiness criteria. The correction preserves the engineering completion gate and its applicable threshold, and the separately governed change dossier records this implementation evidence. The scoped story test fixture now runs its Git commands through the shared bounded process runner. The existing verification and closing policy still apply. The Windows fixtures preserve the bytes used by native evidence and capture command output under the shared dispatcher lock. The existing verification and closing policy still apply.",
       "evidence": [
         {
           "repository": "change-impact-studio",
@@ -113,6 +113,18 @@
           "repository": "change-impact-studio",
           "path": "tests/Cis.Modules.Brd.Tests/FeatureScopedNativeVerificationTests.cs",
           "locator": "CisProcessSafety.Run(start, TimeSpan.FromSeconds(10),",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "tests/Cis.Modules.Brd.Tests/FeatureScopedNativeVerificationTests.cs",
+          "locator": "FixtureGit(target, \u0022config\u0022, \u0022--local\u0022, \u0022core.autocrlf\u0022, \u0022false\u0022);",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "tests/Cis.Modules.Brd.Tests/FeatureReconciliationTests.cs",
+          "locator": "var result = capture.Dispatcher!.Capture(",
           "revision": null
         }
       ],
@@ -126,7 +138,7 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "sourceBasisDigest": "abc142d8f71657ffba9cc0c05764a0035764113870169b4fb3991ecbe5a6919a",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The authored reference explains the shared Cobertura and Git projection. The current row comes from the managed inventory. The earlier draft inventory retains its original producer and source path as historical evidence.",
       "evidence": [
@@ -378,6 +390,150 @@
       "sectionIds": null,
       "disposition": "updated",
       "sourceBasisDigest": "83f0fc6f29873a783059b9527495aca5874b3af45b07cad5ddd6ad3516e88dc8",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The authored reference explains the shared Cobertura and Git projection. The current row comes from the managed inventory. The earlier draft inventory retains its original producer and source path as historical evidence.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/projection-dictionary.md",
+          "locator": "measures Cobertura line hits against the configured Git",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Abstractions/ChangedCoverageProjection.cs",
+          "locator": "class ChangedCoverageProjection",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-brd-feature-wizard-status"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The wizard guide documents exact scoped output authorization, protected metadata, native suite registration and renewal, candidate-bound evidence, and documentation readiness for scoped completion. Closing gates continue to assess coverage applicability and minimum percentage.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_brd_feature_wizard_status.md",
+          "locator": "#native-proof-for-independent-story-review",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_brd_feature_wizard_status.md",
+          "locator": "For scoped completion, CIS checks documentation readiness",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-docs-refresh"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The command guide records the owned participant selector, its retained baseline requirement and scoped disposition recording. It also retains the full required workspace readiness scope for publication.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_docs_refresh.md",
+          "locator": "--participant \u003Cowned-id\u003E",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-test-reconcile"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The reconciliation guide explains unique native report selection, binding to the resolved file and digest, and reproducing coverage from the retained report and Git comparison before using zero measured changed-production lines as evidence for an applicability assessment.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_test_reconcile.md",
+          "locator": "A coverage selector can identify one collector-produced",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:code-quality-architecture"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The design already assigns review context to the existing story workflow and keeps candidate snapshots and independent review. This correction qualifies native evidence for that workflow within those existing responsibilities.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/specs/code-quality-architecture-plan.md",
+          "locator": "Its [review context builder]",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:engineering-defaults-implementation"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
+      "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
+      "rationale": "The existing plan owns sequencing and trial-readiness criteria. The correction preserves the engineering completion gate and its applicable threshold, and the separately governed change dossier records this implementation evidence. The scoped story test fixture now runs its Git commands through the shared bounded process runner. The existing verification and closing policy still apply.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/specs/engineering-defaults-implementation-plan.md",
+          "locator": "Record implementation progress and execution evidence",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "tests/Cis.Modules.Brd.Tests/FeatureScopedNativeVerificationTests.cs",
+          "locator": "CisProcessSafety.Run(start, TimeSpan.FromSeconds(10),",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:projection-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "c2914cff8e3cc32f571240650da2e349d50855eadaf8f8cb769fb5400ef723e1",
       "documentContentDigest": "ad9591fba0dfb70ac0b73ae5f9342c2fd0e7c462dc7bae04434c299c80d5a664",
       "rationale": "The authored reference explains the shared Cobertura and Git projection. The current row comes from the managed inventory. The earlier draft inventory retains its original producer and source path as historical evidence.",
       "evidence": [

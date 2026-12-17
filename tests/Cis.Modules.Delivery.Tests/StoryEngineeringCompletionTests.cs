@@ -58,6 +58,48 @@ public sealed partial class DeliveryWorkflowTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StoryClosureRoutesScopedDocumentationWithItsAuthorityAndExplicitTargets(bool scopedCompletion)
+    {
+        using var authority = TemporaryRepository.Create();
+        using var participant = TemporaryRepository.Create();
+        authority.Write(".cis/workspace.yml", "# The fixture records workspace routing.");
+        participant.Write(".cis/engineering-defaults.json", """{"schemaVersion":1,"requireTaskCompletion":false}""");
+        var target = new CisWorkspaceRepository("example", participant.Path, "docs/cis");
+        var work = new CisStoryTaskWork(authority.Path, "synthetic", "1234567890abcdef", "fixture", "Protocol",
+            new("T1", "Task", "Fixture", [target.Id], [1], ["Criterion"], [])
+            { RequiredOutputs = ["docs/cis/references/contract.md"] }, ["Criterion"], [target], "fixture")
+        {
+            CanonicalBinding = new("CIS-0001", "WORK-001"),
+            ScopedCompletion = scopedCompletion
+        };
+        var documentation = new DocumentationReadinessFixture { Ready = true };
+        var service = new StoryEngineeringCompletion(new CisRepositoryContextResolver(), new EngineeringAssessmentService(),
+            new ClosingGraph(), [], documentation: documentation);
+
+        Assert.Empty(Assert.Single(service.Assess(work, false)).Errors);
+        Assert.Empty(documentation.Checks);
+        if (scopedCompletion)
+        {
+            var check = Assert.Single(documentation.ScopedStoryChecks);
+            Assert.Equal(authority.Path, check.Workspace);
+            Assert.Equal("CIS-0001", check.Change);
+            Assert.Equal(new[] { target.Id }, check.Repositories);
+            Assert.Equal(work.Task.RequiredOutputs, check.Outputs);
+            Assert.Empty(documentation.WorkspaceChecks);
+        }
+        else
+        {
+            var check = Assert.Single(documentation.WorkspaceChecks);
+            Assert.Equal(authority.Path, check.Workspace);
+            Assert.Equal("CIS-0001", check.Change);
+            Assert.Equal(new[] { target.Id }, check.Repositories);
+            Assert.Empty(documentation.ScopedStoryChecks);
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]

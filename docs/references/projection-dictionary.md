@@ -12,7 +12,10 @@ cis:
 
 Governed by `change-impact-studio:spec:projection-dictionary`. CIS seeded 4 row(s) from deterministic repository evidence. Review them before changing this document to Active.
 
-<!-- cis:documentation-maintenance:v1 sha256=2d43c00541e3e6f6a1cf8979fe32d8abb8b96bc61938538949b14e674555bd0d -->
+`ChangedCoverageProjection` measures Cobertura line hits against the configured Git
+comparison. Native test reconciliation and scoped story review use the same projection.
+
+<!-- cis:documentation-maintenance:v1 sha256=472809d6bae613f4ddc43f67504492f97475665ef242d055a19ac6deec983a90 -->
 
 ## Observed implementation
 
@@ -20,7 +23,7 @@ Repository `change-impact-studio`. Semantic basis `68a2864112cb8cb6718f31622b8c0
 
 | ID | Name | Status | Evidence |
 | --- | --- | --- | --- |
-| ChangedCoverageProjection | ChangedCoverageProjection | Draft | src/Cis.Modules.Testing/ChangedCoverageProjection.cs |
+| ChangedCoverageProjection | ChangedCoverageProjection | Draft | src/Cis.Abstractions/ChangedCoverageProjection.cs |
 | ConceptualProjection | ConceptualProjection | Draft | src/Cis.Modules.References/SourceEvidenceProjectionService.ConceptualModel.cs |
 | PlanProjection | PlanProjection | Draft | src/Cis.Modules.Plan/PlanningService.PlanContent.cs |
 | TaskDocumentProjection | TaskDocumentProjection | Draft | src/Cis.Modules.Graph/TaskDocumentProjection.cs |

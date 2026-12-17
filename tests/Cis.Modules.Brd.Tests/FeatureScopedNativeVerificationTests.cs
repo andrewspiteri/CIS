@@ -18,6 +18,19 @@ public sealed partial class FeatureIntakeTests
 {
     [Fact]
     public void ScopedStoryUsesRealNativeVerificationAndCompletionWhileProductRemainsInactive()
+        => VerifyScopedNativeStory(null);
+
+    [Theory]
+    [InlineData("wildcard")]
+    [InlineData("test-only")]
+    [InlineData("wrong-path")]
+    [InlineData("ambiguous")]
+    [InlineData("forged-zero")]
+    [InlineData("uncovered")]
+    public void ScopedStoryReviewsReconciledNativeCoverageWithoutChangingCompletionPolicy(string scenario)
+        => VerifyScopedNativeStory(scenario);
+
+    private static void VerifyScopedNativeStory(string? coverageScenario)
     {
         using var f = new Fixture();
         f.Baseline.Active = false;
@@ -59,15 +72,20 @@ public sealed partial class FeatureIntakeTests
             TimeoutSeconds = 15, MinFreeBytes = 0, MaxRunBytes = 4 * 1024 * 1024, MaxRetainedBytes = 32 * 1024 * 1024
         }, formats));
         FixtureGit(target, "init", "--quiet");
+        // Keep synthetic inputs byte-identical across the implementation and detached review checkouts.
+        FixtureGit(target, "config", "--local", "core.autocrlf", "false");
         var request = f.Request with { RepositoryMode = "existing" };
         var intake = f.Service.Import(f.Authority, request, true, false);
         Assert.Empty(intake.Errors);
         Assert.Equal("created", f.Service.Import(f.Authority, request, false, true, intake.Plan!.PlanHash).Status);
+        var coverage = coverageScenario is null ? null
+            : new ScopedNativeCoverage(coverageScenario, target, request.Slug, request.DocumentationRoot, sourceFile, testFile, dotnet, nativeFixture);
         // The deterministic runner logs actual launches, but its log is not part of the feature work.
         File.AppendAllText(Path.Combine(target, ".gitignore"), "\n.cis/native-calls.log\n");
         FixtureGit(target, "add", ".");
         FixtureGit(target, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish the exact native verification fixture");
+        coverage?.SaveBaseline();
 
         var resolver = new CisRepositoryContextResolver();
         var workspace = f.Registry.Resolve(f.Authority).Workspace!;
@@ -81,8 +99,9 @@ public sealed partial class FeatureIntakeTests
         var planner = new PlanningService(changes, new ImpactAnalysisService(changes, new GraphQueryService(resolver)),
             new DecisionService(changes, resolver), resolver, workspaceRegistry: f.Registry, readinessChecks: [aggregate]);
         var storage = new CisOwnedStoragePolicy(256 * 1024 * 1024, [new(f.Authority, ".cis/local")]) { RestorationBytes = 1024 * 1024 };
+        var paths = coverage is null ? new[] { "src", "tests", "task-report.md" } : ["src", "tests", coverage.Profile];
         var outcome = new CisOutcomeAuthorizationRequest("Verify and retain versioned envelopes.",
-            [new("envelope", "The envelope work and its verification.", ["src", "tests", "task-report.md"])],
+            [new("envelope", "The envelope work and its verification.", paths)],
             ["No other feature work."], 300, 6, 30, storage, [actor], true, true, false, false, "fixture:envelope-outcome");
         var created = changes.Create(new(f.Authority, "Envelope verification", outcome.Outcome, [], changeId)
         { OutcomeAuthorization = outcome });
@@ -94,7 +113,7 @@ public sealed partial class FeatureIntakeTests
         var owner = Assert.Single(draft.WorkItems).Id;
         var organized = planner.OrganizeOutcomeTasks(new(f.Authority, changeId,
             [new("Verify retained envelopes", ["envelope"], "The selected envelope handling preserves versioning.",
-                "Run the scoped native unit check and review its result.")], actor, "Record the accepted verification contract.", owner), "update");
+                "Run the scoped native unit check and review its result.") { Paths = paths }], actor, "Record the accepted verification contract.", owner), "update");
         Assert.True(organized.ExitCode == 0, string.Join("; ", organized.Errors));
         var ready = planner.TransitionTask(new(f.Authority, changeId, owner, "ReadyForReview", actor,
             "The canonical unit contract is available for scoped verification."));
@@ -137,7 +156,7 @@ public sealed partial class FeatureIntakeTests
             finally { File.WriteAllText(controlFile, approvedControl); }
             return result;
         });
-        var agent = new AgentService(resolver, [provider], workspaceRegistry: f.Registry, textGeneration: new LegacyRetryModels(),
+        var agent = new AgentService(resolver, [coverage is null ? provider : coverage], workspaceRegistry: f.Registry, textGeneration: new LegacyRetryModels(),
             taskContracts: planner, readinessChecks: [aggregate]) { ScopedStoryVerification = () => feature };
         var completion = new StoryEngineeringCompletion(resolver, new EngineeringAssessmentService(), graph, [], planner);
         feature = new FeatureIntakeService(f.Registry, f.Importer, new DocumentationCatalogMerger(), [f.Baseline],
@@ -180,12 +199,13 @@ public sealed partial class FeatureIntakeTests
         Assert.Empty(assessed.Errors);
         story = feature.Story(f.Authority, request.Slug, id, false);
         const string criterion = "The selected unit check confirms that accepted envelopes stay versioned.";
-        var task = FixtureContract("T1", [1], documentation: true) with
+        var task = FixtureContract("T1", [1], documentation: coverage is null) with
         {
-            Title = "Verify the versioned envelope contract", Description = "Retain the bounded report after the native envelope check.",
-            AcceptanceCriteria = [criterion], RequiredOutputs = ["task-report.md"], RepositoryIds = [participant.Id],
+            Title = "Verify the versioned envelope contract", Description = "Retain the scoped native verification for the versioned envelopes.",
+            AcceptanceCriteria = [criterion], RequiredOutputs = coverage?.RequiredOutputs ?? ["task-report.md"], RepositoryIds = [participant.Id],
             Validation = "Run the selected envelope unit profile, inspect its durable native result and review the report.",
-            VerificationObligations = [new("envelope-unit", [criterion], "Run the selected envelope test.", "native", ["Current governed unit result"])
+            VerificationObligations = [new("envelope-unit", [criterion], "Run the selected envelope test.", "native",
+                [coverage is null ? "Current governed unit result" : "Native unit suite: " + ScopedNativeCoverage.SuiteId])
             { SharedGateIds = ["unit"], BasisReferences = ["E01"] }]
         };
         var prepared = feature.PrepareStory(f.Authority, new(request.Slug, id, story.InputHash!, story.Revision!, actor, [task]));
@@ -206,6 +226,11 @@ public sealed partial class FeatureIntakeTests
         Assert.True(preview.Errors.Count == 0, string.Join("; ", preview.Errors));
         var executed = feature.ExecuteStoryTask(f.Authority, request.Slug, id, "T1", true, preview.PlanHash, preview.Revision,
             preview.ExecutionPlan!.Hash, actor, cancellation: cancellation);
+        if (coverage is not null)
+        {
+            coverage.AssertReviewAndCompletionEvidence(executed, participant, f.Authority, graph);
+            return;
+        }
         Assert.True(executed.Errors.Count == 0, string.Join("; ", executed.Errors));
         Assert.True(Assert.Single(executed.TaskProgress).Execution!.Applied);
         Assert.NotNull(provider.Verification);
@@ -264,15 +289,15 @@ public sealed partial class FeatureIntakeTests
         File.WriteAllText(path, content);
     }
 
-    private static void FixtureGit(string root, params string[] arguments)
+    private static string FixtureGit(string root, params string[] arguments)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("git") { WorkingDirectory = root };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        Assert.True(process.WaitForExit(10_000), "Git did not finish preparing the fixture.");
-        Assert.True(process.ExitCode == 0, output + error);
+        var result = CisProcessSafety.Run(start, TimeSpan.FromSeconds(10),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(result.TimedOut, $"Git '{arguments[0]}' did not finish preparing the fixture. {result.StandardError}");
+        Assert.False(result.OutputTruncated, $"Git '{arguments[0]}' returned incomplete fixture output.");
+        Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        return result.StandardOutput.Trim();
     }
 }

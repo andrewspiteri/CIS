@@ -14,6 +14,9 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
     public CisStoryWorkBinding? CanonicalBinding { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CisScopedStoryExecution? ScopedExecution { get; init; }
+    // Set by the approved story workflow when it checks completion against retained scoped requirements.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ScopedCompletion { get; init; }
 
     public CisFeatureStoryTask ForCanonicalGate()
     {

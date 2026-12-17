@@ -13,7 +13,7 @@ internal static partial class TestResultEvidence
         if (string.IsNullOrWhiteSpace(context.CoveragePath) || !File.Exists(context.CoveragePath)) return null;
         if (Path.GetExtension(context.CoveragePath).Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
-            if (File.Exists(Path.Combine(context.RepositoryPath, ChangedProductionScope.RelativePath)))
+            if (File.Exists(Path.Combine(context.RepositoryPath, ChangedCoverageProjection.ScopePath)))
                 throw new InvalidDataException("Changed-production coverage currently requires native Cobertura XML; JSON coverage remains repository-scoped.");
             using var document = JsonDocument.Parse(File.ReadAllText(context.CoveragePath));
             var root = document.RootElement;
@@ -28,8 +28,8 @@ internal static partial class TestResultEvidence
         }
 
         var xml = XDocument.Load(context.CoveragePath);
-        if (File.Exists(Path.Combine(context.RepositoryPath, ChangedProductionScope.RelativePath)))
-            return ChangedCoverageProjection.Read(context, xml);
+        if (File.Exists(Path.Combine(context.RepositoryPath, ChangedCoverageProjection.ScopePath)))
+            return ChangedCoverageProjection.Read(context.RepositoryPath, Relative(context.RepositoryPath, context.CoveragePath), xml);
         var rootElement = xml.Root ?? throw new InvalidDataException("Coverage XML has no root element.");
         var lines = Ratio(rootElement.Attribute("line-rate")?.Value);
         var branches = Ratio(rootElement.Attribute("branch-rate")?.Value);

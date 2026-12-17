@@ -42,7 +42,8 @@ if (mode is "unit" or "mutation" && File.Exists(overrideFile))
     var fault = File.ReadAllText(overrideFile).Trim();
     if (fault.StartsWith(mode + ":", StringComparison.Ordinal)) mode = fault[(mode.Length + 1)..];
 }
-File.AppendAllText(".cis/native-calls.log", mode + " " + source + " " + (configuredFilter ?? (args.Length > 3 ? args[3] : "")) + "\n");
+if (mode != "unit-with-coverage")
+    File.AppendAllText(".cis/native-calls.log", mode + " " + source + " " + (configuredFilter ?? (args.Length > 3 ? args[3] : "")) + "\n");
 if (mode == "unit-block")
 {
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
@@ -71,8 +72,15 @@ if (mode == "timeout")
     Thread.Sleep(Timeout.Infinite);
     return 1;
 }
-if (mode is "unit" or "unit-failure" or "unit-abort")
+if (mode is "unit" or "unit-failure" or "unit-abort" or "unit-with-coverage")
 {
+    if (mode == "unit-with-coverage")
+    {
+        if (args.Length != 5) return 2;
+        var coverage = Path.GetFullPath(args[4]);
+        Directory.CreateDirectory(Path.GetDirectoryName(coverage)!);
+        File.WriteAllBytes(coverage, File.ReadAllBytes(args[3]));
+    }
     var failed = mode == "unit-failure" || File.Exists(".cis/instrumented");
     var passed = failed ? 0 : 1;
     var row = new XElement("UnitTestResult", new XAttribute("testName", "NativeFixtureChecks.Value"),

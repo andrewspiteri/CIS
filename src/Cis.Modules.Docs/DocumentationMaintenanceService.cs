@@ -18,7 +18,8 @@ internal sealed partial class DocumentationMaintenanceService(
 {
     internal sealed record Request(string Path, bool Workspace, string Mode,
         string? BaseRevision = null, string? ChangeId = null, string? PlanHash = null, string? ResolutionsPath = null,
-        IReadOnlyList<string>? RepositoryIds = null, bool Publication = false);
+        IReadOnlyList<string>? RepositoryIds = null, bool Publication = false, IReadOnlyList<string>? StoryOutputs = null,
+        bool ParticipantOnly = false);
 
     private sealed record Write(CisRepositoryContext Context, string Path, string? Before, string After)
     {
@@ -79,6 +80,10 @@ internal sealed partial class DocumentationMaintenanceService(
 
     public CisDocumentationMaintenanceReport CheckWorkspace(string workspacePath, string? changeId = null, IReadOnlyList<string>? repositoryIds = null)
         => Run(new(workspacePath, true, "check", ChangeId: changeId, RepositoryIds: repositoryIds));
+
+    public CisDocumentationMaintenanceReport CheckScopedStoryWorkspace(string workspacePath, string? changeId,
+        IReadOnlyList<string> repositoryIds, IReadOnlyList<string> requiredOutputs)
+        => Run(new(workspacePath, true, "check", ChangeId: changeId, RepositoryIds: repositoryIds, StoryOutputs: requiredOutputs ?? []));
 
     public CisDocumentationMaintenanceReport CheckWorkspacePublication(string workspacePath, string changeId)
         => Run(new(workspacePath, true, "check", ChangeId: changeId, Publication: true));
@@ -157,10 +162,27 @@ internal sealed partial class DocumentationMaintenanceService(
         }
 
         var participants = workspace?.Workspace?.DeliveryRepositories ?? [];
+        var scopedStory = request.StoryOutputs is not null;
+        if (request.ParticipantOnly)
+        {
+            if (!request.Workspace || change is null || request.Publication || request.BaseRevision is not null
+                || request.StoryOutputs is not { Count: 0 } || request.RepositoryIds is not { Count: 1 } ids
+                || participants.All(member => member.Id != ids[0]))
+            {
+                Invalid(plan, "Select one registered owned participant for effective workspace change maintenance.");
+                return;
+            }
+            if (!change.RepositoryBaselines.ContainsKey(ids[0]) && !change.RepositoryGraphBaselines.ContainsKey(ids[0]))
+            {
+                Invalid(plan, "The selected participant has no retained baseline in this change.");
+                return;
+            }
+        }
         plan.WorkspaceRoots = workspace?.Workspace?.Repositories.Select(member => member.RepositoryPath).ToArray() ?? [];
         plan.WorkspaceParticipants = participants.ToDictionary(member => member.Id,
             member => Path.TrimEndingDirectorySeparator(Path.GetFullPath(member.RepositoryPath)), StringComparer.Ordinal);
-        if (request.RepositoryIds?.Any(id => id != context.RepositoryId && participants.All(member => member.Id != id)) == true)
+        if (scopedStory && request.RepositoryIds is not { Count: > 0 }
+            || request.RepositoryIds?.Any(id => id != context.RepositoryId && participants.All(member => member.Id != id)) == true)
         {
             Invalid(plan, "The selected scope includes an unregistered owned repository.");
             return;
@@ -176,13 +198,21 @@ internal sealed partial class DocumentationMaintenanceService(
                     "Restore the participant registration or reconcile the recorded change scope.", required);
             }
         }
+        var inspectAuthority = !scopedStory || request.RepositoryIds!.Contains(context.RepositoryId, StringComparer.Ordinal);
+        var projectionPrefix = context.DocumentationRoot.TrimEnd('/') + "/references/workspace-observed-";
+        string[]? storyProjections = inspectAuthority ? request.StoryOutputs?.Where(path => path.StartsWith(projectionPrefix, StringComparison.Ordinal)
+            && path.EndsWith(".md", StringComparison.Ordinal) && path.IndexOfAny(['/', '\\'], projectionPrefix.Length) < 0).ToArray() : [];
+        var inspectProjections = request.Workspace && (!scopedStory || storyProjections is { Length: > 0 });
         var assessments = new List<CisReferenceAssessment>();
-        InspectRepository(plan, context, request.BaseRevision ?? change?.BaseRevision, change, assessments);
+        if (inspectAuthority)
+            InspectRepository(plan, context, request.BaseRevision ?? change?.BaseRevision, change, assessments);
         if (plan.Invalid) return;
 
         var inspectedParticipants = new List<(CisRepositoryContext Context, bool Required)>();
         foreach (var member in participants.OrderBy(item => item.Id, StringComparer.Ordinal))
         {
+            var selected = request.RepositoryIds is not { Count: > 0 } selectedIds || selectedIds.Contains(member.Id, StringComparer.Ordinal);
+            if (scopedStory && !selected && !inspectProjections) continue;
             var participant = repositories.Resolve(member.RepositoryPath);
             if (participant.Context is not { } owned || !participant.IsSuccess || owned.RepositoryId != member.Id)
             {
@@ -195,7 +225,6 @@ internal sealed partial class DocumentationMaintenanceService(
                 continue;
             }
 
-            var selected = request.RepositoryIds is not { Count: > 0 } selectedIds || selectedIds.Contains(member.Id, StringComparer.Ordinal);
             var required = selected || request.Publication || plan.WorkspaceMembershipChanged;
             InspectParticipantPublication(plan, owned, required);
             inspectedParticipants.Add((owned, required));
@@ -214,8 +243,8 @@ internal sealed partial class DocumentationMaintenanceService(
         if (!awaitingWorkspaceRecovery) InspectWorkspaceParticipantRecovery(plan, context);
         foreach (var (participant, required) in inspectedParticipants)
             if (!plan.UnsettledParticipants.Contains(participant.RepositoryId)) InspectParticipantPublication(plan, participant, required);
-        if (request.Workspace && !plan.Invalid)
-            InspectProjections(plan, context, participants, assessments);
+        if (inspectProjections && !plan.Invalid)
+            InspectProjections(plan, context, participants, assessments, storyProjections);
         foreach (var check in plan.ScopeChecks) check();
         InspectPlannedCatalog(plan);
         if (plan.SubmittedResolution is not null && !plan.ResolutionMatched && !plan.Invalid)

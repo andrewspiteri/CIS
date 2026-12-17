@@ -1,9 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Cis.Abstractions;
 
-namespace Cis.Modules.Testing;
+namespace Cis.Abstractions;
 
 /// <summary>Reads a reviewed C# production scope and asks Git for actual changed lines, including new files.</summary>
 internal sealed partial class ChangedProductionScope

@@ -244,6 +244,7 @@ public sealed partial class DeliveryWorkflowTests
         public bool PublicationReady { get; set; }
         public List<(string Repository, string? Base, string? Change)> Checks { get; } = [];
         public List<(string Workspace, string? Change, IReadOnlyList<string>? Repositories)> WorkspaceChecks { get; } = [];
+        public List<(string Workspace, string? Change, IReadOnlyList<string> Repositories, IReadOnlyList<string> Outputs)> ScopedStoryChecks { get; } = [];
         public List<(string Workspace, string Change)> WorkspacePublications { get; } = [];
 
         public CisDocumentationMaintenanceReport Check(string repositoryPath, string? baseRevision = null, string? changeId = null)
@@ -256,6 +257,13 @@ public sealed partial class DeliveryWorkflowTests
             IReadOnlyList<string>? repositoryIds = null)
         {
             WorkspaceChecks.Add((workspacePath, changeId, repositoryIds));
+            return Report("workspace", Ready);
+        }
+
+        public CisDocumentationMaintenanceReport CheckScopedStoryWorkspace(string workspacePath, string? changeId,
+            IReadOnlyList<string> repositoryIds, IReadOnlyList<string> requiredOutputs)
+        {
+            ScopedStoryChecks.Add((workspacePath, changeId, repositoryIds, requiredOutputs));
             return Report("workspace", Ready);
         }
 

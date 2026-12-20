@@ -94,6 +94,8 @@ An affected workspace participant has a local `workspace-pending.json` in its re
 
 When only a settled graph publication remains, preview and apply again in its original repository or workspace scope. Use the `workspaceParticipants` map in `graph-pending.json` to restore any original participant registrations. If an older workspace marker lacks that map, recover the original participant IDs and absolute paths from the registry used for the publication. Record that verified map in the marker while holding the publication locks before retrying.
 
+For a participant-only publication, retry with the original `--workspace`, `--participant` and `--change`. The marker retains the participant ID, its registered path and the change ID. If an older CIS runtime rejects this marker after a rollback, preserve it and use a runtime that supports participant recovery.
+
 ## Exit codes
 
 | Code | Meaning |

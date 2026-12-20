@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cis.Abstractions;
 
 namespace Cis.Modules.Docs;
@@ -15,7 +16,8 @@ internal sealed partial class DocumentationMaintenanceService
     private const string RollbackSuffix = ".rollback";
 
     private sealed record PublicationTarget(Write Write, byte[]? Original, string Displaced);
-    private sealed record GraphPublication(string RepositoryId, bool Workspace, string ScopePath, string PlanHash,
+    private sealed record GraphPublication(string RepositoryId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool? Workspace, string ScopePath, string PlanHash,
         string? TransactionId = null, IReadOnlyDictionary<string, string>? WorkspaceParticipants = null,
         string? ParticipantId = null, string? ParticipantChangeId = null);
     private sealed record PublicationRecovery(string TransactionId, bool OwnsNewGraphMarker, string? InheritedGraphMarkerDigest,
@@ -337,7 +339,9 @@ internal sealed partial class DocumentationMaintenanceService
             {
                 [participantId] = verified.WorkspaceParticipants[participantId],
             };
-        var marker = new GraphPublication(authority.RepositoryId, verified.Request.Workspace,
+        // A participant marker must be rejected by readers that only understand Boolean
+        // repository and workspace modes. Those readers accept a subset participant map.
+        var marker = new GraphPublication(authority.RepositoryId, participantId is null ? verified.Request.Workspace : null,
             PublicationScopePath(verified), verified.Hash, transactionId,
             verified.Request.Workspace ? participantPaths : null, participantId,
             participantId is null ? null : verified.Request.ChangeId);
@@ -355,14 +359,15 @@ internal sealed partial class DocumentationMaintenanceService
     private static GraphPublication ReadGraphPublication(Plan plan, string marker)
     {
         var publication = JsonSerializer.Deserialize<GraphPublication>(File.ReadAllText(marker), ResolutionJson);
+        var participant = PublicationParticipant(plan);
         if (publication is null || publication.RepositoryId != plan.Authority!.RepositoryId
-            || publication.Workspace != plan.Request.Workspace
-            || publication.ParticipantId != PublicationParticipant(plan)
-            || publication.ParticipantId is not null && !string.Equals(
-                publication.ParticipantChangeId, plan.Request.ChangeId, StringComparison.OrdinalIgnoreCase)
+            || publication.Workspace != plan.Request.Workspace && !(participant is not null && publication.Workspace is null)
+            || publication.ParticipantId != participant
+            || !string.Equals(publication.ParticipantChangeId, participant is null ? null : plan.Request.ChangeId,
+                StringComparison.OrdinalIgnoreCase)
             || !string.Equals(publication.ScopePath, PublicationScopePath(plan), CisPathSafety.PlatformComparison))
             throw new InvalidDataException("The pending graph publication does not match the selected repository or workspace scope.");
-        if (publication.Workspace && (publication.WorkspaceParticipants is null
+        if (plan.Request.Workspace && (publication.WorkspaceParticipants is null
             || publication.WorkspaceParticipants.Any(member => !plan.WorkspaceParticipants.TryGetValue(member.Key, out var path)
                 || !string.Equals(member.Value, path, CisPathSafety.PlatformComparison))))
             throw new InvalidDataException("The pending graph publication still requires its original workspace participants.");
@@ -382,7 +387,7 @@ internal sealed partial class DocumentationMaintenanceService
             var publication = ReadGraphPublication(final, marker);
             var refreshPath = publication.ParticipantId is { } participant
                 ? publication.WorkspaceParticipants![participant] : publication.ScopePath;
-            if (graphRefresh is null || !graphRefresh.Refresh(refreshPath, publication.Workspace && publication.ParticipantId is null))
+            if (graphRefresh is null || !graphRefresh.Refresh(refreshPath, publication.Workspace == true && publication.ParticipantId is null))
             {
                 Add(final, authority.RepositoryId, "CIS-DOC-MAINT-010", PendingGraph,
                     "Canonical files are settled, but the final graph did not build.",

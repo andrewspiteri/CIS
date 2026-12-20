@@ -17,7 +17,11 @@ public sealed partial class AgentService
     private static readonly UTF8Encoding StrictStoryEvidenceUtf8 = new(false, true);
 
     private sealed record StoryNativeVerification(TestRunManifest Manifest, TestSuiteExecution Suite,
-        string? CoverageSha256, IReadOnlyList<(string Name, string Content)> Files);
+        string? CoverageSha256, string ReviewEvidence);
+
+    internal sealed record StoryVerifiedTestCase(string Id, string Name, string Status);
+
+    internal sealed record StoryTrxCaseProjection(string ReportSha256, IReadOnlyList<StoryVerifiedTestCase> Cases);
 
     internal sealed record StorySuiteReports(string TrxPath, string? CoveragePath);
 
@@ -37,11 +41,10 @@ public sealed partial class AgentService
                 && obligation.SharedGateIds.Contains("unit", StringComparer.Ordinal))) return null;
 
         var existingSuite = DeclaredStoryNativeUnitSuite(work.Task.VerificationObligations);
-        if (implementation.TaskContractDigest != CisStoryEngineeringContract.Digest(work)
-            || !work.Task.RequiredOutputs.Contains(profile, StringComparer.FromComparison(CisPathSafety.PlatformComparison)))
+        if (!work.Task.RequiredOutputs.Contains(profile, StringComparer.FromComparison(CisPathSafety.PlatformComparison)))
         {
             if (existingSuite is not null)
-                throw new InvalidDataException("Existing native unit evidence requires the exact approved task contract and its test-suite profile output.");
+                throw new InvalidDataException("Existing native unit evidence requires the test-suite profile as an approved task output.");
             return null;
         }
         var before = ReadFrozenStoryDocument(root, candidate.Baseline, profile);
@@ -58,10 +61,14 @@ public sealed partial class AgentService
         }
         else
         {
-            if (before is null || after is null || !AppendsStoryTestSuiteRows(before, after)) return null;
-            suites = StoryAppendedTrxSuites(before, after);
+            if (before == after) return null;
+            if (before is null || after is null || StoryAppendedTrxSuites(before, after) is not { } appended)
+                throw ProtectedStoryDocument(profile);
+            suites = appended;
         }
         if (suites.Count == 0) return null;
+        if (implementation.TaskContractDigest != CisStoryEngineeringContract.Digest(work))
+            throw new InvalidDataException("Native unit evidence requires the exact approved task contract.");
         var missing = "Native build and selected-unit evidence is missing, invalid or stale for " + candidate.Repository.Id
             + " implementation " + implementation.RunId + ". The candidate is retained. In its native worktree, run the authorized workflow "
             + "with successful build and unit steps, then use cis test reconcile --run <workflow-run-id> --suite <suite-id> "
@@ -107,39 +114,35 @@ public sealed partial class AgentService
         if (headers.Length != 1) return new Dictionary<string, StorySuiteReports>();
         var selected = rows.Skip(Array.IndexOf(rows, headers[0]) + 1)
             .Where(row => row[0].Equals(suiteId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return selected.Length == 1 && selected[0][0] == suiteId
-            ? ReadStoryTrxSuites(headers[0], selected) : new Dictionary<string, StorySuiteReports>();
+        return selected.Length == 1 && selected[0][0] == suiteId && ReadStoryTrxSuites(headers[0], selected) is { } suites
+            ? suites : new Dictionary<string, StorySuiteReports>();
     }
 
-    internal static IReadOnlyDictionary<string, StorySuiteReports> StoryAppendedTrxSuites(string before, string after)
-    {
-        var retained = before.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
-        var updated = after.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
-        if (!updated.StartsWith(retained + "\n", StringComparison.Ordinal)) return new Dictionary<string, StorySuiteReports>();
-        var header = retained.Split('\n').Select(StoryMarkdownCells).LastOrDefault(IsStorySuiteHeader);
-        return header is null ? new Dictionary<string, StorySuiteReports>()
-            : ReadStoryTrxSuites(header, updated[(retained.Length + 1)..].Split('\n').Select(StoryMarkdownCells));
-    }
+    internal static IReadOnlyDictionary<string, StorySuiteReports>? StoryAppendedTrxSuites(string before, string after)
+        => StoryAppendedTestSuiteRows(before, after) is { } addition ? ReadStoryTrxSuites(addition.Header, addition.Rows) : null;
 
     private static bool IsStorySuiteHeader(string[] cells)
         => cells.Length > 0 && cells[0].Equals("Suite ID", StringComparison.OrdinalIgnoreCase);
 
-    private static IReadOnlyDictionary<string, StorySuiteReports> ReadStoryTrxSuites(string[] header, IEnumerable<string[]> rows)
+    private static IReadOnlyDictionary<string, StorySuiteReports>? ReadStoryTrxSuites(string[] header, IEnumerable<string[]> rows)
     {
         var suites = new Dictionary<string, StorySuiteReports>(StringComparer.Ordinal);
         var layer = Array.FindIndex(header, cell => cell.Equals("Layer", StringComparison.OrdinalIgnoreCase));
         var format = Array.FindIndex(header, cell => cell.Equals("Result format", StringComparison.OrdinalIgnoreCase));
         var path = Array.FindIndex(header, cell => cell.Equals("Result path", StringComparison.OrdinalIgnoreCase));
         var coverage = Array.FindIndex(header, cell => cell.Equals("Coverage path", StringComparison.OrdinalIgnoreCase));
-        if (layer < 0 || format < 0 || path < 0) return suites;
+        if (layer < 0 || format < 0 || path < 0) return null;
         foreach (var row in rows)
         {
-            if (row.Length != header.Length || !SafeStoryNativeId(row[0]) || !row[layer].Equals("unit", StringComparison.OrdinalIgnoreCase)
-                || !row[format].Equals("trx", StringComparison.OrdinalIgnoreCase) || !row[path].EndsWith(".trx", StringComparison.OrdinalIgnoreCase)
-                || !row[path].StartsWith(StoryNativeTestResults, StringComparison.OrdinalIgnoreCase)) continue;
-            var coveragePath = coverage >= 0 && row[coverage].StartsWith(StoryNativeCoverageResults, StringComparison.OrdinalIgnoreCase)
+            if (row.Length != header.Length || !SafeStoryNativeId(row[0])) return null;
+            if (!row[layer].Equals("unit", StringComparison.OrdinalIgnoreCase)
+                || !row[format].Equals("trx", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!row[path].EndsWith(".trx", StringComparison.OrdinalIgnoreCase)
+                || !row[path].StartsWith(StoryNativeTestResults, CisPathSafety.PlatformComparison) || !SafeRelative(row[path])) return null;
+            var coveragePath = coverage >= 0 && row[coverage].StartsWith(StoryNativeCoverageResults, CisPathSafety.PlatformComparison)
                 && row[coverage].EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? row[coverage] : null;
-            if (!suites.TryAdd(row[0], new(row[path], coveragePath))) return new Dictionary<string, StorySuiteReports>();
+            if (coveragePath is not null && !SafeRelative(coveragePath)) return null;
+            if (!suites.TryAdd(row[0], new(row[path], coveragePath))) return null;
         }
         return suites;
     }
@@ -159,9 +162,7 @@ public sealed partial class AgentService
                 || !SafeStoryNativeId(manifest.RunId) || !SafeStoryNativeId(manifest.WorkflowId)) return null;
             var suite = manifest.Suites[0];
             if (!suites.TryGetValue(suite.SuiteId, out var reports) || suite is not { Layer: "unit", Status: "passed", Failed: 0, Skipped: 0 }
-                || suite.Total is <= 0 or > 100 || suite.Total != suite.Passed || suite.Cases?.Count != suite.Total
-                || suite.Cases.Any(test => test is null || test.Status != "passed" || test.Id is not { Length: <= 200 }
-                    || test.Name is not { Length: > 0 and <= 500 }) || suite.Cases.Sum(test => test.Id.Length + test.Name.Length) > 16_000) return null;
+                || suite.Total <= 0 || suite.Total != suite.Passed || suite.Cases?.Count != suite.Total) return null;
 
             var workflowRoot = StoryNativeWorkflows + manifest.RunId + "/";
             var workflowText = ReadStoryNativeText(root, workflowRoot + "state.json", workflowRoot);
@@ -173,19 +174,27 @@ public sealed partial class AgentService
                 || workflow.WorkflowDigest != manifest.WorkflowDigest || workflow.CreatedAtUtc != manifest.StartedAtUtc
                 || workflow.UpdatedAtUtc != manifest.CompletedAtUtc || definition is null
                 || Sha(definition.TrimStart('\uFEFF')) != workflow.WorkflowDigest || !StoryNativeWorkflowBindsSuite(definition, suite.SuiteId)
-                || SuccessfulStoryNativeStep(workflow.Steps, "build") is null
+                || SuccessfulStoryNativeStep(workflow.Steps, "build") is not { } build
                 || SuccessfulStoryNativeStep(workflow.Steps, "unit") is not { } unit) return null;
 
             var resultPath = reports.TrxPath.Replace("{run-id}", workflow.RunId, StringComparison.Ordinal)
                 .Replace("{attempt}", unit.Attempt.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
             var nativeResult = ReadStoryBoundArtifact(root, manifest, suite, unit, "test-result", resultPath, StoryNativeTestResults);
             if (nativeResult is null || ReadStoryBoundArtifact(root, manifest, suite, unit, "workflow-log",
-                workflowRoot + unit.OutputPath, workflowRoot) is null || !StoryTrxCasesMatch(nativeResult, suite.Cases)) return null;
+                workflowRoot + unit.OutputPath, workflowRoot) is null
+                || ProjectStoryTrxCases(nativeResult, suite.Cases) is not { } nativeCases) return null;
             var coverageHash = reports.CoveragePath is { } coveragePath
                 ? ReadStoryCoverageDigest(root, coveragePath, manifest, suite, unit) : null;
             if (reports.CoveragePath is not null && coverageHash is null) return null;
-            return new(manifest, suite, coverageHash,
-                [("workflow-state.json", workflowText!), ("test-manifest.json", manifestText!), ("unit-result.trx", nativeResult)]);
+            var evidence = JsonSerializer.Serialize(new
+            {
+                workflowStateSha256 = Sha(workflowText!),
+                reconciliationManifestSha256 = Sha(manifestText!),
+                steps = new[] { build, unit }.Select(step => new { step.Id, step.Status, step.ExitCode, step.Attempt }),
+                nativeCases.ReportSha256,
+                nativeCases.Cases
+            }, JsonOptions);
+            return new(manifest, suite, coverageHash, evidence);
         }
         catch (Exception error) when (error is JsonException or IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or XmlException)
@@ -237,14 +246,28 @@ public sealed partial class AgentService
             && unit[0][column].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(suite, StringComparer.Ordinal);
     }
 
-    private static bool StoryTrxCasesMatch(string report, IReadOnlyList<TestCaseExecution> cases)
+    internal static StoryTrxCaseProjection? ProjectStoryTrxCases(string report, IReadOnlyList<TestCaseExecution> cases)
     {
+        if (cases.Count == 0 || cases.Any(test => test is null || test.Status != "passed" || test.Id is not { Length: <= 200 }
+            || test.Name is not { Length: > 0 and <= 500 }) || cases.Sum(test => test.Id.Length + test.Name.Length) > 16_000) return null;
+
         using var content = new StringReader(report.TrimStart('\uFEFF'));
         using var reader = XmlReader.Create(content, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
-        var results = XDocument.Load(reader).Descendants().Where(node => node.Name.LocalName == "UnitTestResult").ToArray();
-        return results.Length == cases.Count && results.All(node => (string?)node.Attribute("outcome") == "Passed")
-            && results.Select(node => (string?)node.Attribute("testName")).Order(StringComparer.Ordinal)
-                .SequenceEqual(cases.Select(test => test.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        var results = XDocument.Load(reader).Descendants().Where(node => node.Name.LocalName == "UnitTestResult");
+        var nativeCases = new List<StoryVerifiedTestCase>();
+        foreach (var result in results)
+        {
+            if ((string?)result.Attribute("testName") is not { Length: > 0 and <= 500 } name
+                || !string.Equals((string?)result.Attribute("outcome"), "Passed", StringComparison.OrdinalIgnoreCase)
+                || SanitizeImplementation(name) != name) return null;
+            nativeCases.AddRange(CisTestCaseIds.FromName(name).Select(id => new StoryVerifiedTestCase(id, name, "passed")));
+            if (nativeCases.Count > cases.Count) return null;
+        }
+
+        var expected = cases.Select(test => new StoryVerifiedTestCase(test.Id, test.Name, test.Status))
+            .OrderBy(test => test.Name, StringComparer.Ordinal).ThenBy(test => test.Id, StringComparer.Ordinal);
+        return nativeCases.OrderBy(test => test.Name, StringComparer.Ordinal).ThenBy(test => test.Id, StringComparer.Ordinal)
+            .SequenceEqual(expected) ? new(Sha(report), nativeCases) : null;
     }
 
     private static string? ReadStoryNativeText(string root, string relative, string allowedPrefix)

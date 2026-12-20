@@ -97,9 +97,18 @@ public sealed partial class FeatureIntakeTests
                 Assert.Contains(_manifest!.Scope!.Id, request.Prompt, StringComparison.Ordinal);
                 Assert.Contains(_manifest.Artifacts.Single(artifact => artifact.Kind == "coverage-result").Digest,
                     request.Prompt, StringComparison.Ordinal);
-                var evidence = Assert.Single(request.EvidenceDirectories);
-                Assert.Equal(File.ReadAllBytes(Path.Combine(_implementationDirectory!, _manifestPath!)),
-                    File.ReadAllBytes(Assert.Single(Directory.GetFiles(evidence, "*-test-manifest.json"))));
+                var evidenceDirectory = Assert.Single(request.EvidenceDirectories);
+                var evidence = Assert.Single(Directory.GetFiles(evidenceDirectory));
+                Assert.EndsWith("-verified-unit.json", evidence, StringComparison.Ordinal);
+                using var proof = JsonDocument.Parse(File.ReadAllBytes(evidence));
+                Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(_implementationDirectory!, _manifestPath!)))),
+                    proof.RootElement.GetProperty("reconciliationManifestSha256").GetString());
+                Assert.Equal(_manifest.Artifacts.Single(artifact => artifact.Kind == "test-result").Digest,
+                    proof.RootElement.GetProperty("reportSha256").GetString());
+                var projected = Assert.Single(proof.RootElement.GetProperty("cases").EnumerateArray());
+                var native = Assert.Single(Assert.Single(_manifest.Suites).Cases);
+                Assert.Equal((native.Id, native.Name, native.Status), (projected.GetProperty("id").GetString(),
+                    projected.GetProperty("name").GetString(), projected.GetProperty("status").GetString()));
                 return new(CisAgentRunStates.Succeeded, 0, "envelope-review", JsonSerializer.Serialize(new
                 {
                     summary = "Reviewed the scoped envelope result and its native evidence.",

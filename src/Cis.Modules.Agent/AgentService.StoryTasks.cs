@@ -264,8 +264,10 @@ public sealed partial class AgentService
                 { errors.Add("The implementation changed Git history. Its work is retained for inspection and was not applied."); return Result("failed"); }
                 var candidate = CreateIsolatedSnapshot(context, target with { RepositoryPath = workingPath }, NewRunId(), diagnostics);
                 if (candidate is null) { errors.AddRange(diagnostics); return Result("failed"); }
-                candidates.Add(new(target, workingPath, baseline, candidate, executed));
+                var frozen = new StoryCandidate(target, workingPath, baseline, candidate, executed);
+                candidates.Add(frozen);
                 if (!CheckpointFirstRepresentative()) return Result("held");
+                ValidateFreshStoryImplementationOutputs(work, binding, frozen);
             }
             bool CheckpointFirstRepresentative()
             {

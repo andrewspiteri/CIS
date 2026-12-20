@@ -249,12 +249,17 @@ the approved story and an exact path in the canonical work scope. The workflow p
 protected document metadata. The test-suite profile can accept appended suite rows when
 the approved task explicitly includes that profile.
 
-When a scoped task adds a TRX unit suite to the profile, run the approved workflow in the
-implementation checkout and [reconcile the selected suite](cis_test_reconcile.md).
-The reviewer receives the verified build and unit records, native result, and any
-bound changed-production coverage for the same candidate it sees in the detached
-review checkout. Missing or stale required evidence holds review and preserves the
-candidate so an operator can finish verification in its retained checkout.
+When a scoped task adds a TRX unit suite to the profile, use an approved workflow with
+step IDs `build` and `unit`. Bind the selected TRX suite to `unit`. Run the workflow
+in the implementation checkout and [reconcile the selected suite](cis_test_reconcile.md).
+A workflow with different step IDs still holds review after a successful rerun.
+
+The reviewer receives verified build and unit outcomes, test case IDs, names and
+outcomes, and any bound changed-production coverage for the same candidate it sees in
+the detached review checkout. CIS records the hashes of the original workflow state,
+reconciliation manifest and TRX report. The raw artifacts stay in the implementation
+checkout. Missing or stale required evidence holds review and preserves the candidate
+so an operator can finish verification in its retained checkout.
 
 To renew verification with an existing TRX suite, name it in a native unit obligation's
 evidence expectations as `Native unit suite: <suite-id>`. Include the active test-suite

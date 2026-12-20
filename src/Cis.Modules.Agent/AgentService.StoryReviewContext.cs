@@ -24,15 +24,11 @@ public sealed partial class AgentService
             if (SanitizeImplementation(diff) != diff) throw new InvalidDataException("The task diff contains credential-shaped content. Inspect the retained implementation before review.");
             entries.Add((candidate, diff));
             if (ReadStoryNativeUnitEvidence(work, binding, candidate) is not { } native) continue;
-            var nativeParts = new List<StoryEvidencePart>();
-            foreach (var (name, content) in native.Files)
-            {
-                var relative = $"{RootPath}/story-evidence/{batchId}/round-{round}/native-{entries.Count}-{name}";
-                var path = StorySafePath(authority.RepositoryPath, relative);
-                WriteAtomic(path, content);
-                nativeParts.Add(new(path, ShaFile(path), content.Length));
-            }
-            parts.AddRange(nativeParts);
+            var evidencePath = StorySafePath(authority.RepositoryPath,
+                $"{RootPath}/story-evidence/{batchId}/round-{round}/native-{entries.Count}-verified-unit.json");
+            WriteAtomic(evidencePath, native.ReviewEvidence);
+            var nativePart = new StoryEvidencePart(evidencePath, ShaFile(evidencePath), native.ReviewEvidence.Length);
+            parts.Add(nativePart);
             nativeInputDigests.Add(candidate.Repository.Id, native.Manifest.InputDigest!);
             nativeProofs.Add(new
             {
@@ -50,7 +46,7 @@ public sealed partial class AgentService
                     native.Suite.Coverage.UninstrumentedChangedFiles, native.Suite.Coverage.BaseRevision,
                     noExecutableChangedLines = native.Suite.Coverage.MeasuredLines == 0, sha256 = native.CoverageSha256
                 },
-                cases = native.Suite.Cases.Select(test => new { test.Id, test.Name, test.Status }), parts = nativeParts
+                cases = native.Suite.Cases.Select(test => new { test.Id, test.Name, test.Status }), parts = new[] { nativePart }
             });
         }
         var inline = JsonSerializer.Serialize(entries.Select(entry => new
@@ -63,7 +59,7 @@ public sealed partial class AgentService
         }), JsonOptions);
         const string coverage = "Context coverage: this packet contains candidate diffs and implementation results. Unchanged callers, contracts and operational consequences require source inspection. A fresh graph or an accurate diff does not establish sufficient context; report material omissions before recommending ready.";
         var nativeContext = nativeProofs.Count == 0 ? "" : "\nCIS verified the following native build and selected-unit evidence against the exact candidate inputs. "
-            + "The frozen workflow state, reconciliation manifest and native report are read-only evidence. Check the named case outcomes against the task criteria. "
+            + "The frozen evidence records verified steps, case outcomes and hashes of the original workflow state, reconciliation manifest and TRX report. Check the named case outcomes against the task criteria. "
             + "A qualified result with no executable changed lines may support coverage inapplicability. Applicable coverage still requires the adopted threshold. "
             + "These records establish execution and result integrity within their reported scope.\n" + JsonSerializer.Serialize(nativeProofs, JsonOptions) + "\n";
         if (inline.Length <= 200_000) return new(coverage + nativeContext + "\n" + inline, parts, nativeInputDigests);

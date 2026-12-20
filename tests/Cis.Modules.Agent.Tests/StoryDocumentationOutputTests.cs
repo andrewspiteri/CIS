@@ -26,6 +26,9 @@ public sealed class StoryDocumentationOutputTests
         ---
 
         """;
+    private const string SuiteTable = "| Suite ID | Layer | Result format | Result path | Command |\n"
+        + "| --- | --- | --- | --- | --- |\n"
+        + "| existing | unit | junit | .cis/local/testing/results/existing.xml | dotnet test tests/Existing |\n";
 
     [Fact]
     public void DocumentationOutputNeedsBothExactAuthorizationsAndAnAllowedPath()
@@ -55,14 +58,21 @@ public sealed class StoryDocumentationOutputTests
     [Fact]
     public void AdoptedTestProfileAllowsAppendingSuitesWithThePublishedContentPreserved()
     {
-        var existing = ProfileHeader + "# Native tests\n\n| Test | Command |\n| --- | --- |\n| Existing | dotnet test tests/Existing |\n";
-        var proposed = existing + "| New | dotnet test tests/New |\n";
+        const string notes = "\n## Selected scope\n\nThese test suites keep their declared scope.\n";
+        const string appended = "| new | unit | junit | .cis/local/testing/results/new.xml | dotnet test tests/New |\n";
+        var existing = ProfileHeader + "# Native tests\n\n" + SuiteTable + notes;
+        var proposed = ProfileHeader + "# Native tests\n\n" + SuiteTable + appended + notes;
         Assert.True(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, proposed));
+        Assert.True(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing[..^notes.Length], proposed[..^notes.Length]));
+        Assert.Empty(AgentService.StoryAppendedTrxSuites(existing, proposed)!);
         Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, null, proposed));
         Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ReferencePath, existing, proposed));
         Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, proposed.Replace("Active", "Draft")));
         Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, proposed.Replace("tests/Existing", "tests/Other")));
         Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, proposed + "Other prose."));
+        Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, existing + appended));
+        Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing,
+            existing.Replace("| existing", appended + "| existing")));
     }
 
     [Fact]
@@ -81,22 +91,40 @@ public sealed class StoryDocumentationOutputTests
     }
 
     [Fact]
-    public void NativeReviewOnlySelectsAppendedUnitTrxRowsUnderTheNativeResultsRoot()
+    public void NativeReviewSelectsAppendedUnitTrxRowsBeforeUnchangedProse()
     {
         const string profile = "| Suite ID | Layer | Result format | Result path | Coverage path |\n"
             + "| --- | --- | --- | --- | --- |\n"
             + "| existing | unit | trx | .cis/local/testing/results/existing.trx | |\n";
         const string result = ".cis/local/testing/results/{run-id}/candidate.trx";
         const string coverage = ".cis/local/testing/results/candidate-coverage.xml";
+        const string notes = "\nExisting profile prose.\n";
         var proposed = profile + $"| candidate | unit | trx | {result} | {coverage} |\n"
-            + "| unrelated | component | trx | .cis/local/testing/results/unrelated.trx | |\n"
+            + "| unrelated | frontend-component | trx | .cis/local/testing/results/unrelated.trx | |\n"
             + "| unsupported | unit | junit | .cis/local/testing/results/unsupported.xml | |\n"
-            + "| outside | unit | trx | .cis/local/other/outside.trx | |\n";
+            + notes;
 
-        var suite = Assert.Single(AgentService.StoryAppendedTrxSuites(profile, proposed));
+        var suite = Assert.Single(AgentService.StoryAppendedTrxSuites(profile + notes, proposed)!);
         Assert.Equal("candidate", suite.Key);
         Assert.Equal(new AgentService.StorySuiteReports(result, coverage), suite.Value);
-        Assert.Empty(AgentService.StoryAppendedTrxSuites(profile, proposed.Replace("existing.trx", "changed.trx")));
+        Assert.Null(AgentService.StoryAppendedTrxSuites(profile + notes, proposed.Replace("existing.trx", "changed.trx")));
+    }
+
+    [Theory]
+    [InlineData("EXISTING", "junit", ".cis/local/testing/results/duplicate.xml")]
+    [InlineData("CANDIDATE", "junit", ".cis/local/testing/results/duplicate.xml")]
+    [InlineData("CANDIDATE", "trx", ".cis/local/testing/results/duplicate.trx")]
+    [InlineData("invalid id", "junit", ".cis/local/testing/results/invalid.xml")]
+    [InlineData("outside", "trx", ".cis/local/other/outside.trx")]
+    [InlineData("invalid-result", "trx", ".cis/local/testing/results/invalid.xml")]
+    public void InvalidSuiteRegistrationCannotBecomeAnEmptyNativeProofSelection(string id, string format, string path)
+    {
+        var existing = ProfileHeader + SuiteTable;
+        var proposed = existing + "| candidate | unit | trx | .cis/local/testing/results/candidate.trx | dotnet test |\n"
+            + $"| {id} | unit | {format} | {path} | dotnet test |\n";
+
+        Assert.False(AgentService.StoryDocumentContentsAuthorized(Repository, ProfilePath, existing, proposed));
+        Assert.Null(AgentService.StoryAppendedTrxSuites(existing, proposed));
     }
 
     [Fact]

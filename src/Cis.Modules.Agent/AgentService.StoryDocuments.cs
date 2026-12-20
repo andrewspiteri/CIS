@@ -78,19 +78,55 @@ public sealed partial class AgentService
                 && current.StableId?.StartsWith(repository.Id + ":reference:", StringComparison.Ordinal) == true
             || before is not null && current is { Type: "test-suite-profile", Status: "Active" }
                 && path.Equals(repository.DocumentationRoot.TrimEnd('/') + "/references/test-suite-profile.md", CisPathSafety.PlatformComparison)
-                && AppendsStoryTestSuiteRows(before, after);
+                && StoryAppendedTrxSuites(before, after) is not null;
     }
 
-    private static bool AppendsStoryTestSuiteRows(string before, string after)
+    private sealed record StoryTestSuiteAddition(string[] Header, IReadOnlyList<string[]> Rows);
+
+    private static StoryTestSuiteAddition? StoryAppendedTestSuiteRows(string before, string after)
     {
-        var existing = before.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
-        var proposed = after.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
-        if (!proposed.StartsWith(existing + "\n", StringComparison.Ordinal)) return false;
-        var lastRow = existing[(existing.LastIndexOf('\n') + 1)..];
-        if (!lastRow.StartsWith('|') || !lastRow.EndsWith('|')) return false;
-        var columns = lastRow.Count(character => character == '|');
-        var appended = proposed[(existing.Length + 1)..].Split('\n');
-        return appended.All(row => row.StartsWith('|') && row.EndsWith('|') && row.Count(character => character == '|') == columns);
+        var existing = ProfileLines(before);
+        var proposed = ProfileLines(after);
+        var added = proposed.Length - existing.Length;
+        if (added <= 0) return null;
+
+        var cells = existing.Select(StoryMarkdownCells).ToArray();
+        var headerIndex = Array.FindIndex(cells, IsStorySuiteHeader);
+        if (headerIndex < 0 || headerIndex + 1 >= cells.Length
+            || Array.FindIndex(cells, headerIndex + 1, IsStorySuiteHeader) >= 0) return null;
+        var header = cells[headerIndex];
+        var separator = cells[headerIndex + 1];
+        if (header.Length < 5 || header.Distinct(StringComparer.OrdinalIgnoreCase).Count() != header.Length
+            || separator.Length != header.Length || !separator.All(cell =>
+                cell.Contains('-') && cell.All(character => character is '-' or ':'))) return null;
+
+        var insertion = headerIndex + 2;
+        while (insertion < cells.Length && cells[insertion].Length > 0) insertion++;
+        if (!existing.AsSpan(0, insertion).SequenceEqual(proposed.AsSpan(0, insertion))
+            || !existing.AsSpan(insertion).SequenceEqual(proposed.AsSpan(insertion + added))) return null;
+
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in cells.Skip(headerIndex + 2).Where(row => row.Length >= 5))
+        {
+            if (row.All(cell => cell.All(character => character is '-' or ':' or ' '))) continue;
+            if (!ids.Add(row[0])) return null;
+        }
+
+        var rows = new List<string[]>(added);
+        foreach (var line in proposed.AsSpan(insertion, added))
+        {
+            var row = StoryMarkdownCells(line);
+            if (!line.TrimEnd().EndsWith('|') || row.Length != header.Length || !SafeStoryNativeId(row[0])
+                || !ids.Add(row[0])) return null;
+            rows.Add(row);
+        }
+        return new(header, rows);
+
+        static string[] ProfileLines(string content)
+        {
+            var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+            return (normalized.EndsWith('\n') ? normalized[..^1] : normalized).Split('\n');
+        }
     }
 
     private sealed record StoryDocumentMetadata(string Text, string Type, string Status, string? StableId);

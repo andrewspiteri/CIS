@@ -10,8 +10,11 @@ public sealed partial class MutationRunService
     private readonly ICisNativeWorkController? _nativeWork;
     private readonly ICisOwnedStorageController? _ownedStorage;
 
-    public MutationRunService(ICisNativeWorkController? nativeWork = null, ICisOwnedStorageController? ownedStorage = null)
-        => (_nativeWork, _ownedStorage) = (nativeWork, ownedStorage);
+    private readonly ICisNativeArtifactRetention? _retention;
+
+    public MutationRunService(ICisNativeWorkController? nativeWork = null, ICisOwnedStorageController? ownedStorage = null,
+        ICisNativeArtifactRetention? retention = null)
+        => (_nativeWork, _ownedStorage, _retention) = (nativeWork, ownedStorage, retention);
 
     public MutationRunResult Run(MutationRunOptions options) => Run(options, CancellationToken.None);
 
@@ -147,6 +150,12 @@ public sealed partial class MutationRunService
                 Pilot = pilot ?? new NativeCorrectnessPilotResult("legacy-unaccounted", false, null,
                 "This non-adopted diagnostic does not supply governed representative-runner readiness.")
             };
+            if (work is not null && _retention is not null && result.ExitCode == 0
+                && result.NativeExecution?.SafelyStopped == true && !cancellationToken.IsCancellationRequested)
+            {
+                var holds = _retention.RetireSupersededRuns(repository, input.Profile.Id, work, lease);
+                if (holds.Count > 0) result = result with { Diagnostics = result.Diagnostics.Concat(holds).ToArray() };
+            }
             return Complete(result);
         }
         catch (Exception error) when (Expected(error))

@@ -876,26 +876,39 @@ internal sealed partial class RepositoryStarterBinder
         Rules apply only to immediate entries beneath the declared `.cis/local/` path.
         Canonical Markdown and user-managed repository files are never eligible.
 
-        | Family | Path | Retain days | Keep latest | Action | Maximum bytes |
-        |---|---|---:|---:|---|---:|
-        | graph | .cis/local/graph | 0 | 0 | preserve |
-        | api | .cis/local/api | 0 | 0 | preserve |
-        | references | .cis/local/references | 0 | 0 | preserve |
-        | frontend | .cis/local/frontend | 0 | 0 | preserve |
-        | policy-impact | .cis/local/impact | 0 | 0 | preserve |
-        | index-cards | .cis/local/index-cards | 0 | 0 | preserve |
-        | brd-question-suggestions | .cis/local/brd/questions | 0 | 0 | preserve |
-        | context | .cis/local/context | 30 | 20 | archive |
-        | workflows | .cis/local/workflows | 30 | 20 | archive |
-        | testing | .cis/local/testing/runs | 30 | 10 | archive |
-        | mutation-runs | .cis/local/testing/mutation/runs | 1 | 2 | delete | 536870912 |
-        | security | .cis/local/security/runs | 30 | 10 | archive |
-        | ci | .cis/local/ci | 14 | 20 | archive |
-        | diagnostics | .cis/local/diagnostics | 30 | 20 | archive |
-        | agents | .cis/local/agents | 30 | 20 | archive |
-        | generation | .cis/local/generate | 30 | 20 | archive |
-        | ai-cache | .cis/local/ai/cache | 7 | 50 | delete |
-        | ai-qualification | .cis/local/ai/qualification | 90 | 20 | archive |
+        | Family | Path | Retain days | Keep latest | Action | Maximum bytes | Maximum files |
+        |---|---|---:|---:|---|---:|---:|
+        | graph | .cis/local/graph | 0 | 0 | preserve | | |
+        | api | .cis/local/api | 0 | 0 | preserve | | |
+        | references | .cis/local/references | 0 | 0 | preserve | | |
+        | frontend | .cis/local/frontend | 0 | 0 | preserve | | |
+        | policy-impact | .cis/local/impact | 0 | 0 | preserve | | |
+        | index-cards | .cis/local/index-cards | 0 | 0 | preserve | | |
+        | brd-question-suggestions | .cis/local/brd/questions | 0 | 0 | preserve | | |
+        | context | .cis/local/context | 30 | 20 | archive | | |
+        | workflows | .cis/local/workflows | 30 | 20 | archive | | |
+        | testing | .cis/local/testing/runs | 30 | 10 | archive | | |
+        | mutation-runs | .cis/local/testing/mutation/runs | 1 | 2 | delete | 536870912 | 10000 |
+        | mutation-profile | .cis/local/testing/mutation/*/runs | 1 | 2 | delete | 536870912 | 10000 |
+        | incremental-profile | .cis/local/testing/incremental/*/reports | 0 | 0 | preserve | | |
+        | security | .cis/local/security/runs | 30 | 10 | archive | | |
+        | ci | .cis/local/ci | 14 | 20 | archive | | |
+        | diagnostics | .cis/local/diagnostics | 30 | 20 | archive | | |
+        | agents | .cis/local/agents/runs | 0 | 0 | preserve | | |
+        | agent-worktrees | .cis/local/agents/worktrees | 0 | 0 | preserve | | |
+        | agent-workspaces | .cis/local/agents/workspaces | 0 | 0 | preserve | | |
+        | agent-implementation | .cis/local/agents/implementation | 0 | 0 | preserve | | |
+        | archive-pairs | .cis/local/artifacts/archive | 0 | 0 | preserve | 2147483648 | 200 |
+        | retrieved-copies | .cis/local/artifacts/retrieved | 14 | 2 | delete | 536870912 | 10000 |
+        | restore-staging | .cis/local/artifacts/restore | 14 | 2 | preserve | 536870912 | 10000 |
+        | cleanup-history | .cis/local/artifacts/cleanup | 90 | 50 | delete | 16777216 | 500 |
+        | generation | .cis/local/generate | 30 | 20 | archive | | |
+        | ai-cache | .cis/local/ai/cache | 7 | 50 | delete | | |
+        | ai-qualification | .cis/local/ai/qualification | 90 | 20 | archive | | |
+
+        Run `cis artifacts inventory --format agent` for file counts, logical bytes and unclassified roots. Use `--under .cis/local/testing` for a breakdown and `--digests` only for integrity work. A family filter limits detailed ranking. Check scan warnings and skipped links before comparing totals. Use the existing owner association for governed paths.
+
+        The optional last two columns set per-family byte and file limits. They never authorize removal. Each `*/runs` or `*/reports` template expands separately for each profile, including retired profiles. An explicit path takes precedence. Current summaries, required reports, recovery controls and unresolved work stay protected. A successful governed mutation can retire up to four known settled, superseded runs under delegated cleanup. Manual deletion still requires a reviewed plan and `--yes`. Archive pairs and recovery staging require an owner decision when over budget. Review retrieval copies before cleanup and preserve unique edits separately.
 
         These family limits cover configured live data only. Governed native work and artifact writes also require the existing owner's finite storage allocation: numeric maximum bytes, explicit owned roots, an in-ceiling restoration reserve and cleanup delegation. A reference, native profile or new run ID grants no capacity. Declared roots count live output, archives/manifests, retrieval copies, known agents data and exact owned native scratch; overlapping paths count once and separate copies separately. Explicit count-only build/scratch roots in registered owned repositories remain protected and never grant deletion authority. Pending growth and bounded accounting-write headroom remain conservatively reserved until safely settled. Inventory/plan remain read-only; use the inherited association or --change/--task/--authority/--parent-execution/--actor. Preserve current required, active/uncertain and accounting evidence. Confirm only delegated eligible cleanup; freed bytes never reset time or attempts. Archive management is not a delete family, and ordinary archive restore does not spend native baseline-recovery time reserve.
 

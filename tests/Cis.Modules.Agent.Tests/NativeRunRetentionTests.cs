@@ -60,7 +60,8 @@ public sealed partial class AgentExecutionTests
             | mutation-runs | .cis/local/testing/mutation/retention/runs | 1 | 2 | delete |
             """);
         var association = new CisNativeWorkOptions("CIS-0001", "WORK-090", AuthorityPath: repository.Path, Actor: WorkActor);
-        var runner = new MutationRunService(controller, controller);
+        var retention = new ArtifactRetentionService(resolver, nativeWork: controller, ownedStorage: controller);
+        var runner = new MutationRunService(controller, controller, retention);
         MutationRunResult Run() => runner.Run(new(repository.Path, "native-retention.json", "canary")
         { Work = association, MaximumSeconds = 45 }, TestContext.Current.CancellationToken);
 
@@ -78,7 +79,6 @@ public sealed partial class AgentExecutionTests
         foreach (var file in Directory.EnumerateFiles(failedDirectory, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(file, old);
         Directory.SetLastWriteTimeUtc(failedDirectory, old);
 
-        var retention = new ArtifactRetentionService(resolver, nativeWork: controller, ownedStorage: controller);
         var plan = retention.Plan(repository.Path, "mutation-runs", association);
 
         Assert.True(plan.ExitCode == 0, string.Join("; ", plan.Errors));
@@ -92,5 +92,11 @@ public sealed partial class AgentExecutionTests
         Assert.Contains(protectedPaths, path => string.Equals(path, currentSummary, CisPathSafety.PlatformComparison));
         Assert.DoesNotContain(protectedPaths, path => string.Equals(path, supersededSummary, CisPathSafety.PlatformComparison));
         Assert.DoesNotContain(protectedPaths, path => string.Equals(path, supersededReport, CisPathSafety.PlatformComparison));
+
+        var settled = Run();
+        Assert.True(settled.ExitCode == 0, string.Join(" ", settled.Diagnostics));
+        Assert.False(Directory.Exists(failedDirectory), string.Join(" ", settled.Diagnostics));
+        Assert.True(File.Exists(currentSummary));
+        Assert.True(File.Exists(Path.Combine(repository.Path, settled.SummaryPath!)));
     }
 }

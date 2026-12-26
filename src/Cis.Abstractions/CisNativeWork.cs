@@ -100,6 +100,12 @@ public interface ICisNativeWorkScope : IDisposable
     CisAgentWorkResult Finish(string status, string? summary, IReadOnlyList<string>? evidence);
 }
 
+/// <summary>Optional postflight on the existing native owner and exclusive testing lease.</summary>
+public interface ICisNativeArtifactRetention
+{
+    IReadOnlyList<string> RetireSupersededRuns(string repository, string profileId, ICisNativeWorkScope owner, FileStream lease);
+}
+
 public static class CisNativeWorkEnvironment
 {
     public const string Authority = "CIS_WORK_AUTHORITY";

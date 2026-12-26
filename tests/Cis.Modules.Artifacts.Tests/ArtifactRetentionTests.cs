@@ -108,8 +108,9 @@ public sealed partial class ArtifactRetentionTests
         var finding = Assert.Single(new ArtifactDoctorCheck(service).Inspect(context));
 
         Assert.Equal("CIS-ARTIFACT-DOCTOR-002", finding.Code);
-        // Explicit plans still require a real digest and cannot silently reuse a health summary.
-        Assert.Throws<IOException>(() => service.Plan(repository.Path));
+        Assert.Empty(service.Plan(repository.Path).Errors);
+        Assert.Empty(Assert.Single(service.Inventory(repository.Path).Entries).Digest);
+        Assert.NotEmpty(service.Plan(repository.Path, includeDigests: true).Errors);
     }
 
     [Fact]
@@ -152,7 +153,7 @@ public sealed partial class ArtifactRetentionTests
         repository.Age(".cis/local/runs/tree/nested/b.txt", stamp);
         Directory.CreateDirectory(System.IO.Path.Combine(repository.Path, ".cis/local/runs/empty"));
 
-        var entries = repository.Service().Plan(repository.Path).Entries;
+        var entries = repository.Service().Plan(repository.Path, includeDigests: true).Entries;
 
         var tree = Assert.Single(entries, entry => entry.Path.EndsWith("/tree", StringComparison.Ordinal));
         Assert.Equal(8, tree.SizeBytes);
@@ -235,7 +236,7 @@ public sealed partial class ArtifactRetentionTests
         var path = System.IO.Path.Combine(repository.Path, ".cis", "local", "runs", "active", "step.log");
         using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
 
-        var inventory = repository.Service().Inventory(repository.Path, "runs");
+        var inventory = repository.Service().Inventory(repository.Path, "runs", includeDigests: true);
 
         Assert.Empty(inventory.Errors);
         Assert.Single(inventory.Entries);
@@ -570,6 +571,113 @@ public sealed partial class ArtifactRetentionTests
         var rewritten = manifest with { ZipDigest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))) };
         var manifestPath = System.IO.Path.Combine(repository.Path, ".cis/local/artifacts/archive", manifest.ArchiveId + ".json");
         File.WriteAllText(manifestPath, JsonSerializer.Serialize(rewritten, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    [Fact]
+    public void CensusCountsUnknownAndManagementOnceAndCanDrillIntoARoot()
+    {
+        using var repo = Fixture.Create();
+        repo.Write(".cis/local/cache/a.bin", "1234");
+        repo.Write(".cis/local/custom/other/a.bin", "12");
+        repo.Write(".cis/local/custom/nested/.cis/local/cache/b.bin", "123");
+        repo.Write(".cis/local/artifacts/archive/a.zip", "123456");
+        repo.Write(".cis/local/artifacts/retrieved/a.copy", "1");
+        var plan = repo.Service().Inventory(repo.Path);
+        Assert.Empty(plan.Errors);
+        Assert.True(plan.Census!.Complete);
+        Assert.Equal(5, plan.Census.Files);
+        Assert.Equal(16, plan.Census.Bytes);
+        Assert.Equal(5, plan.Census.UnknownBytes);
+        Assert.Single(plan.Entries);
+        Assert.False(plan.DigestsIncluded);
+        var child = repo.Service().Inventory(repo.Path, under: ".cis/local/custom");
+        Assert.Equal(2, child.Census!.Usage.Count);
+        Assert.Equal(5, child.Census.Bytes);
+        Assert.NotEmpty(repo.Service().Inventory(repo.Path, under: ".cis/local/../outside").Errors);
+    }
+
+    [Fact]
+    public void FilePressureRetiresOnlyEligibleChildrenEvenWhenProtectedBytesRemainOverBudget()
+    {
+        using var repo = Fixture.Create();
+        repo.Write("docs/cis/references/local-artifact-retention.md", """
+            | cache | .cis/local/cache | 90 | 1 | delete | 1 | 2 |
+            """);
+        repo.Write(".cis/local/cache/current/a", "12345");
+        repo.Write(".cis/local/cache/current/b", "1");
+        repo.Write(".cis/local/cache/old/output", "2");
+        repo.Age(".cis/local/cache/old/output", new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Utc));
+        var service = repo.Service();
+        var plan = service.Plan(repo.Path);
+        Assert.Empty(plan.Errors);
+        Assert.True(Assert.Single(plan.FamilyStorage).BudgetBlocked);
+        Assert.NotEmpty(plan.Warnings);
+        Assert.Equal(3, plan.FamilyStorage[0].LiveFiles);
+        Assert.Equal(1, plan.FamilyStorage[0].CandidateFiles);
+        var clean = service.Clean(repo.Path, "cache", true);
+        Assert.Equal("cleaned", clean.Status);
+        Assert.Equal(".cis/local/cache/old", Assert.Single(clean.Removed));
+        Assert.True(File.Exists(System.IO.Path.Combine(repo.Path, ".cis/local/cache/current/a")));
+        Assert.False(service.Clean(repo.Path, "cache", true).Applied);
+    }
+
+    [Fact]
+    public void ProfileRulesSeparateRunsAndPinCurrentEvidenceIndependentlyOfAge()
+    {
+        using var repo = Fixture.Create();
+        repo.Write("docs/cis/references/local-artifact-retention.md", """
+            | mutation | .cis/local/testing/mutation/*/runs | 0 | 0 | delete | | 0 |
+            | incremental | .cis/local/testing/incremental/*/reports | 0 | 0 | preserve |
+            """);
+        const string mutation = ".cis/local/testing/mutation/";
+        repo.Write(mutation + "p/latest-run.json", """{"profileId":"p","summaryPath":".cis/local/testing/mutation/p/runs/a/summary.json"}""");
+        repo.Write(mutation + "p/runs/a/summary.json", "current");
+        repo.Write(mutation + "p/runs/b/summary.json", "superseded");
+        repo.Write(mutation + "retired/runs/z/summary.json", "uncertain");
+        repo.Write(".cis/local/testing/incremental/i/reports/result.json", "current");
+        var plan = repo.Service().Plan(repo.Path);
+        Assert.Equal(3, plan.Rules.Count);
+        Assert.Equal(mutation + "p/runs/b", Assert.Single(plan.Entries, x => x.Candidate).Path);
+        Assert.Equal(3, plan.Entries.Count(x => x.Protected));
+        repo.Write(mutation + "native-scratch.json", "{}");
+        Assert.DoesNotContain(repo.Service().Plan(repo.Path, "mutation-p").Entries, row => row.Candidate);
+        File.Delete(Path.Combine(repo.Path, mutation, "native-scratch.json"));
+        using (var lease = new FileStream(Path.Combine(repo.Path, mutation, "run.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.NotEmpty(repo.Service().Clean(repo.Path, "mutation-p", true).Errors);
+            Assert.True(File.Exists(Path.Combine(repo.Path, mutation, "p/runs/b/summary.json")));
+        }
+        Assert.Equal("cleaned", repo.Service().Clean(repo.Path, "mutation-p", true).Status);
+        repo.Write(mutation + "p/latest-run.json", "{}");
+        Assert.NotEmpty(repo.Service().Plan(repo.Path, "mutation-p").Errors);
+    }
+
+    [Fact]
+    public void DoctorSamplesUnknownRootsAndExactProfileOverridesWildcard()
+    {
+        using var repo = Fixture.Create();
+        repo.Write("docs/cis/references/local-artifact-retention.md", """
+            | template | .cis/local/testing/mutation/*/runs | 0 | 1 | delete |
+            | existing | .cis/local/testing/mutation/sample/runs | 0 | 0 | preserve |
+            """);
+        repo.Write(".cis/local/testing/mutation/sample/runs/r/summary.json", "held");
+        repo.Write(".cis/local/legacy/deep/data", "unknown");
+        var service = repo.Service();
+        Assert.Equal("existing", Assert.Single(service.Plan(repo.Path).Rules).Family);
+        var context = new CisRepositoryContextResolver().Resolve(repo.Path).Context!;
+        Assert.Contains(".cis/local/legacy", Assert.Single(new ArtifactDoctorCheck(service).Inspect(context)).Evidence);
+    }
+
+    [Fact]
+    public void FileLimitCanRetireAnOtherwiseYoungEntryWithoutBytePressure()
+    {
+        using var repo = Fixture.Create();
+        repo.Write("docs/cis/references/local-artifact-retention.md", "| runs | .cis/local/runs | 365 | 1 | delete | | 1 |");
+        repo.Write(".cis/local/runs/one", "a");
+        repo.Write(".cis/local/runs/two", "b");
+        var result = repo.Service().Plan(repo.Path);
+        Assert.True(Assert.Single(result.FamilyStorage).BudgetExceeded);
+        Assert.Single(result.Entries, x => x.Candidate);
     }
 
     private sealed class Fixture : IDisposable

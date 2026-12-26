@@ -13,12 +13,12 @@ public sealed partial class ArtifactRetentionService
 
     public ArtifactOperationResult Compact(string repositoryPath, string family, bool confirmed, CisNativeWorkOptions? association = null)
         => GovernedOperation(repositoryPath, "compact", association, confirmed,
-            () => EstimateGrowth(Inventory(repositoryPath, family, association), archive: true),
+            () => EstimateGrowth(InspectFamilies(repositoryPath, family, association), archive: true),
             () => CompactCore(repositoryPath, family, confirmed), family);
 
     public ArtifactOperationResult Clean(string repositoryPath, string family, bool confirmed, CisNativeWorkOptions? association = null)
         => GovernedOperation(repositoryPath, "clean", association, confirmed,
-            () => EstimateGrowth(Inventory(repositoryPath, family, association), archive: false),
+            () => EstimateGrowth(InspectFamilies(repositoryPath, family, association), archive: false),
             () => CleanCore(repositoryPath, family, confirmed), family);
 
     public ArtifactOperationResult Retrieve(string repositoryPath, string archiveId, string? entry = null, CisNativeWorkOptions? association = null)
@@ -34,21 +34,25 @@ public sealed partial class ArtifactRetentionService
 
     private ArtifactOperationResult GovernedOperation(string repositoryPath, string operation, CisNativeWorkOptions? association,
         bool confirmed, Func<long> growth, Func<ArtifactOperationResult> execute, string? family = null,
-        Func<IReadOnlyList<string>>? destinations = null)
+        Func<IReadOnlyList<string>>? destinations = null, ICisNativeWorkScope? producer = null)
     {
         if (!confirmed) return execute(); // Existing confirmation semantics make no writes.
         var nativeWork = NativeWorkController;
         var ownedStorage = OwnedStorageController;
-        if (nativeWork is null)
-            return CisNativeWorkEnvironment.RequiresController(repositoryPath, association)
-                ? Failed(["Governed artifact expansion needs the composed native work/storage authority. Supply its canonical association; no unaccounted write was started."])
-                : execute() with { OwnedStorage = new("unaccounted", false, null, []) };
-        var admission = nativeWork.Admit(new(repositoryPath, "artifacts/" + operation + "/" + Guid.NewGuid().ToString("N"),
-            "artifacts-" + operation, 3600, association));
-        if (!admission.Allowed) return Failed(admission.Errors);
-        if (!admission.Required || admission.Scope is null)
-            return execute() with { OwnedStorage = new("unaccounted", false, null, []) };
-        var scope = admission.Scope;
+        var scope = producer;
+        if (scope is null)
+        {
+            if (nativeWork is null)
+                return CisNativeWorkEnvironment.RequiresController(repositoryPath, association)
+                    ? Failed(["Governed artifact expansion needs the composed native work/storage authority. Supply its canonical association; no unaccounted write was started."])
+                    : ExecuteUnaccounted(repositoryPath, family, destinations, execute);
+            var admission = nativeWork.Admit(new(repositoryPath, "artifacts/" + operation + "/" + Guid.NewGuid().ToString("N"),
+                "artifacts-" + operation, 3600, association));
+            if (!admission.Allowed) return Failed(admission.Errors);
+            if (!admission.Required || admission.Scope is null)
+                return ExecuteUnaccounted(repositoryPath, family, destinations, execute);
+            scope = admission.Scope;
+        }
         var boundAssociation = new CisNativeWorkOptions(scope.Reference.ChangeId, scope.Reference.TaskId,
             AuthorityPath: scope.AuthorityPath, Actor: scope.Actor);
         CisOwnedStorageAdmission? reserved = null;
@@ -93,9 +97,9 @@ public sealed partial class ArtifactRetentionService
             {
                 var targets = destinations?.Invoke() ?? [];
                 var testingRoot = Path.GetFullPath(Path.Combine(repositoryPath, ".cis/local/testing"));
-                if (targets.Any(path => UnderStoragePath(testingRoot, path))
-                    || family is not null && Inventory(repositoryPath, family, boundAssociation).Entries.Any(item =>
-                        item.Path == ".cis/local/testing" || item.Path.StartsWith(".cis/local/testing/", StringComparison.Ordinal)))
+                if (producer is null && (targets.Any(path => UnderStoragePath(testingRoot, path))
+                    || family is not null && InspectFamilies(repositoryPath, family, boundAssociation).Entries.Any(item =>
+                        item.Path == ".cis/local/testing" || item.Path.StartsWith(".cis/local/testing/", StringComparison.Ordinal))))
                 {
                     var nativeLock = Path.Combine(repositoryPath, ".cis/local/testing/mutation/run.lock");
                     var lockClaim = ownedStorage.Reserve(scope.AuthorityPath, scope.Reference, operation, maximumGrowth,
@@ -141,8 +145,11 @@ public sealed partial class ArtifactRetentionService
             _artifactWork.Value = null;
             if (reserved?.ReservationId is { } reservation)
                 settled = ownedStorage!.Settle(scope.AuthorityPath, scope.Reference, reservation, safelyStopped: true);
-            finished = scope.Finish(outcome?.Status ?? "held", "Artifact " + operation + " completed under its canonical owner.", outcome?.Outputs ?? []);
-            scope.Dispose();
+            if (producer is null)
+            {
+                finished = scope.Finish(outcome?.Status ?? "held", "Artifact " + operation + " completed under its canonical owner.", outcome?.Outputs ?? []);
+                scope.Dispose();
+            }
         }
         outcome ??= Failed(["The artifact operation did not retain an outcome."]);
         var finalStorage = ownedStorage?.Inspect(repositoryPath, boundAssociation) ?? settled;
@@ -155,17 +162,31 @@ public sealed partial class ArtifactRetentionService
         };
     }
 
+    private ArtifactOperationResult ExecuteUnaccounted(string repository, string? family,
+        Func<IReadOnlyList<string>>? destinations, Func<ArtifactOperationResult> execute)
+    {
+        try
+        {
+            var testing = Path.GetFullPath(Path.Combine(repository, ".cis/local/testing"));
+            var needsLease = destinations?.Invoke().Any(path => UnderStoragePath(testing, path)) == true
+                || family is not null && InspectFamilies(repository, family).Entries.Any(item =>
+                    item.Path == ".cis/local/testing" || item.Path.StartsWith(".cis/local/testing/", StringComparison.Ordinal));
+            var path = Path.Combine(testing, "mutation/run.lock");
+            if (needsLease && CisPathSafety.ContainsReparsePoint(Path.GetFullPath(repository), path))
+                return Failed(["The native output lease crosses a link."]);
+            if (needsLease) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var lease = needsLease ? new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None) : null;
+            return execute() with { OwnedStorage = new("unaccounted", false, null, []) };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        { return Failed(["Cannot establish exclusive output access. " + error.Message]); }
+    }
+
     private CisOwnedStorageResult InspectOwnedStorage(string repositoryPath, CisNativeWorkOptions? association)
         => OwnedStorageController?.Inspect(repositoryPath, association)
             ?? (CisNativeWorkEnvironment.RequiresController(repositoryPath, association)
                 ? new("unknown", true, null, ["Owned storage cannot be measured without the composed authority and canonical association; missing ownership is not zero usage."])
                 : new("unaccounted", false, null, []));
-
-    private static LocalArtifactEntry ProtectOwnedEntry(CisRepositoryContext context, LocalArtifactEntry entry, CisOwnedStorageResult owned)
-    {
-        var full = Path.GetFullPath(Path.Combine(context.RepositoryPath, entry.Path));
-        return OwnedPathProtected(full, owned) ? entry with { Candidate = false, Action = "retain", Protected = true } : entry;
-    }
 
     private static bool OwnedPathProtected(string full, CisOwnedStorageResult owned)
     {

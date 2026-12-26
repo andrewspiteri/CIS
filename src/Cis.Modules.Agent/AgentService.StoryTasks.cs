@@ -552,11 +552,43 @@ public sealed partial class AgentService
                 }
                 throw;
             }
+            // Only the final applied pair is disposable. Earlier correction inputs, research
+            // workspaces and incomplete continuations remain independent recovery evidence.
+            if (work.Repositories.Count > 0 && updates.All(AdoptionStillMatches))
+            {
+                foreach (var candidate in candidates)
+                {
+                    var review = runs.Last(run => run.RepositoryId == candidate.Repository.Id && run.Stage == "Review");
+                    var implementation = candidate.Implementation.Run!.Manifest;
+                    try
+                    {
+                        // The immutable Git objects remain available even after reflog expiry.
+                        StoryGit(candidate.Repository.RepositoryPath, ["update-ref", "refs/cis/reviewed/" + review.RunId, candidate.Candidate, ""]);
+                        RetireStoryTree(context, candidate, review.RunId, review.WorkingDirectory, candidate.Candidate);
+                        RetireStoryTree(context, candidate, implementation.RunId, candidate.WorkingDirectory, candidate.Baseline);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+                    {
+                        progress?.Invoke(new("warning", "Retained isolated work for " + review.RunId + ". " + Limit(error.Message)));
+                    }
+                }
+            }
             return Result("reviewed", true);
         }
         catch (OperationCanceledException) { errors.Add("Task execution was cancelled. Agent evidence remains available."); return Result("cancelled"); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or InvalidOperationException or JsonException)
         { errors.Add(error.Message); return Result("failed"); }
+
+        static bool AdoptionStillMatches(StoryFileUpdate update)
+        {
+            try
+            {
+                return update.Replacement is null ? !File.Exists(update.Target) && !Directory.Exists(update.Target)
+                    : File.Exists(update.Target) && !CisPathSafety.IsReparsePoint(update.Target)
+                        && File.ReadAllBytes(update.Target).SequenceEqual(update.Replacement);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        }
 
         void AddRun(AgentResult result, string repository, string stage, CisStoryModelChoice choice, int round = 1)
         {

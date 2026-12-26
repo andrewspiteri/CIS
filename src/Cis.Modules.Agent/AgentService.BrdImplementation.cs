@@ -18,8 +18,7 @@ public sealed partial class AgentService
         [".ts", ".tsx", ".js", ".jsx", ".cs", ".java", ".kt", ".py", ".go", ".rs", ".rb", ".php", ".sql", ".html", ".vue", ".svelte"],
         StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ImplementationExcludedDirectories = new(
-        ["node_modules", "vendor", "dist", "build", "bin", "obj", "coverage", "artifacts", "docs", "documentation",
-         "__pycache__", "venv", "target", "generated", "migrations"], StringComparer.OrdinalIgnoreCase);
+        [.. GeneratedSnapshotPaths(), "vendor", "docs", "documentation", "venv", "generated", "migrations"], StringComparer.OrdinalIgnoreCase);
 
     private sealed record ImplementationFile(string Path, string Area, string Role, string SourceDigest,
         string Digest, long Bytes, int Lines, bool Redacted);

@@ -13,9 +13,11 @@ cis:
 
 ## Scope
 
-CIS applies retention only to configured immediate entries below `.cis/local/`. Paths containing traversal, paths outside that root, and the artifact-management tree itself are invalid. Canonical Markdown, source, configuration, and user-managed files are never candidates.
+Explicit inventory and plan walk regular files beneath `.cis/local` once for the census, including legacy, unconfigured and management paths. Group logical bytes and files by immediate root, family and disposition. `--under` changes the census scope. Show available volume bytes separately. Skip links, report skipped counts and surface inaccessible paths as incomplete. Doctor samples top-level names and inspects configured candidate metadata without a whole-store census. Ordinary inventory omits entry digests unless `--digests` is requested. Archive verification and deletion recheck exact content.
 
-Each family defines a repository-relative path, age in days, number of newest entries to retain, and one action. An optional sixth `Maximum bytes` column sets a non-negative integer byte budget for the family's live entries. Existing five-column profiles and empty budget cells retain age-only behavior. Family paths must not overlap or include the artifact-management tree.
+Only declared immediate entries can be candidates. Reject traversal, overlapping paths and the management root. Permit specific management leaves under the existing ownership checks. Never archive management data recursively or independently evict an archive and its manifest. Completed cleanup receipts can expire under policy. Pending, partial and malformed managed receipts stay protected.
+
+A family declares path, age, newest entries to retain and action. Optional sixth and seventh integer columns limit live bytes and files. Missing cells leave those dimensions unbounded. Only mutation profile runs and preserved incremental profile reports support single profile wildcards. Rank each profile independently, giving explicit paths precedence. Current native evidence and active or uncertain output remain protected.
 
 - `preserve`: report size and hashes, never remove;
 - `archive`: compact eligible entries into a verified reversible ZIP;
@@ -23,13 +25,15 @@ Each family defines a repository-relative path, age in days, number of newest en
 
 Inventory and plan are read-only. Compact, clean, and restore require explicit `--yes` confirmation.
 
-## Byte-pressure planning
+## Planning and producer settlement
 
-Entries are ordered newest first using the latest contained file timestamp, with path as a stable tie-breaker. `Keep latest` always protects that many entries. Outside that allowance, entries older than the age limit are eligible as before. If the remaining live bytes exceed `Maximum bytes`, the oldest additional unprotected entries become eligible even if they are younger than the age limit. A `preserve` family never gains removal candidates.
+Rank entries by most recent contained file time, breaking ties by path. Retain the newest configured count. Select eligible old entries, then the oldest remaining unprotected entries until both budget dimensions fit or no candidates remain. Report live, eligible and projected usage, protected bytes and unmet limits. A protected overage permits independent eligible cleanup with a warning. A blocked budget with no candidates requires owner review. Unknown roots grant no authority.
 
-Plans report live, protected, candidate, and projected live bytes for each family, with separate `budgetExceeded` and `budgetBlocked` flags. If protected entries alone exceed the budget, planning reports an error and destructive actions remain blocked until the policy is reviewed. It never deletes protected entries to make the numbers fit. A budget is a planning trigger, not a filesystem quota or an automatic cleanup schedule. Concurrent writers can increase usage after planning; review candidates after their writers finish.
+Report configured live bytes, management bytes and ZIP bytes separately. Count management entries once and include ZIP bytes only once. The census also covers unconfigured local output. Use the owner inventory for exact registered external scratch and outstanding reservations. Never add overlapping totals.
 
-Results separately report configured live bytes, archive ZIP bytes, and the whole artifact-management tree, including manifests, tombstones and retrieval copies. `totalReportedBytes` is configured live bytes plus management bytes; archive bytes are already included in management and must not be added twice. Unconfigured local paths and scratch directories elsewhere are outside that total. Archiving can increase the overall footprint and does not establish a bounded disk policy.
+The manual confirmation rule is independent of delegated producer retirement. Successful mutation postflight under the existing native lease may retire up to four eligible summaries and their stopped run output after verifying original settlement, authority, task and cleanup delegation. Preserve current native results, protected paths, time and attempt accounting. Recovery rechecks exact scratch location and stop evidence. Expiration alone cannot prove termination. A pending cleanup receipt identifies intent. Only the recorded removed paths establish successful deletion.
+
+Freeze tracked changes and required new source inputs without copying generated stores. Only after verified application may the final detached story worktrees be removed through Git, preserving the reviewed commit and run evidence. Keep unfinished work and earlier correction inputs. A repeated read-only review can retire a previous equivalent disposable workspace while retaining the latest copy and both review receipts.
 
 ## Archive integrity
 

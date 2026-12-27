@@ -16,6 +16,11 @@ public sealed class ArtifactDoctorCheck(ArtifactRetentionService service) : ICis
                 "Rerun idempotent initialization or repair the canonical retention profile.",
                 "cis artifacts plan --format agent", "review-required")];
         var candidates = result.Candidates.Count;
+        if (candidates == 0 && result.Unknown.Count > 0)
+            return [new("CIS-ARTIFACT-DOCTOR-003", "info", Name,
+                "The local root sample contains unclassified entries. Their size and ownership require inventory.",
+                result.Unknown, "Inspect total usage before assigning any retention policy.",
+                "cis artifacts inventory --format agent", "review-required")];
         if (candidates == 0) return [];
         return [new("CIS-ARTIFACT-DOCTOR-002", "info", Name,
             $"{candidates} derived local artifact entries are eligible for configured retention actions.",

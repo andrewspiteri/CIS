@@ -844,9 +844,10 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
                 Math.Min(30, timeoutSeconds), Math.Min(300, timeoutSeconds), executable.Path, executable.Digest,
                 selectedTransport, scopeDigest);
             InitializeRun(context, manifest);
-            return ExecuteRun(context, provider, manifest, envelope, BuildBrdReviewPrompt(envelope),
+            var reviewed = ExecuteRun(context, provider, manifest, envelope, BuildBrdReviewPrompt(envelope),
                 approveWithinCeiling: false, cancellationToken, diagnostics, diagnosis, progress,
                 requireBrdReview: true);
+            return RetireSupersededReview(context, reviewed);
         }
         finally { ReleaseLock(lockPath); }
     }
@@ -2013,6 +2014,8 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
             "workspaces", runId, SafeFile(context.RepositoryId));
         try
         {
+            if (Directory.Exists(root) || CisPathSafety.ContainsReparsePoint(context.RepositoryPath, root))
+                throw new IOException("Scratch workspace must be fresh and unlinked.");
             Directory.CreateDirectory(root);
             foreach (var relative in artifacts)
             {
@@ -2710,6 +2713,13 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
         var result = CisProcessSafety.Run(start, TimeSpan.FromSeconds(30), 64 * 1024); if (result.TimedOut || result.ExitCode != 0) { diagnostics.Add("ERROR: Isolated Git worktree creation failed: " + Limit(result.StandardError)); return null; }
         return (worktree, true);
     }
+    private static string[] GeneratedSnapshotPaths() =>
+    [
+        ".git", ".cis/local", "bin", "obj", ".vs", "artifacts", ".artifacts", "node_modules", "packages",
+        "TestResults", "StrykerOutput", "BenchmarkDotNet.Artifacts", ".stryker-tmp", "coverage", ".nuget",
+        ".venv", "__pycache__", "dist", "build", "target", "verification-scratch"
+    ];
+
     private static string? CreateIsolatedSnapshot(CisRepositoryContext authority, CisWorkspaceRepository target, string runId, List<string> diagnostics)
     {
         var root = Path.Combine(authority.RepositoryPath, RootPath.Replace('/', Path.DirectorySeparatorChar), "snapshots", runId);
@@ -2740,7 +2750,11 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
             foreach (var step in new[]
             {
                 parent is null ? new[] { "read-tree", "--empty" } : new[] { "read-tree", parent },
-                new[] { "add", "-A", "--", "." },
+                // Keep tracked fixtures (even under names such as bin) and their exact edits.
+                // Exclusions apply only to new inputs. They also prune nested repositories' stores.
+                new[] { "add", "-u", "--", "." },
+                new[] { "add", "-A", "--", "." }.Concat(GeneratedSnapshotPaths().Select(
+                    name => ":(exclude,icase,glob)**/" + name + "/**")).ToArray(),
             })
             {
                 var result = Git(target.RepositoryPath, step, environment);

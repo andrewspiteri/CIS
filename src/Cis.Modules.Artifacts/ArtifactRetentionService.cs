@@ -35,46 +35,92 @@ public sealed partial class ArtifactRetentionService
         _ownedStorageFactory = ownedStorageFactory;
     }
 
-    public ArtifactOperationResult Inventory(string repositoryPath, string? family = null, CisNativeWorkOptions? association = null)
+    public ArtifactOperationResult Inventory(string repositoryPath, string? family = null, CisNativeWorkOptions? association = null,
+        bool includeDigests = false, string? under = null)
+        => InspectFamilies(repositoryPath, family, association, includeDigests, census: true, under: under);
+
+    public ArtifactOperationResult Plan(string repositoryPath, string? family = null, CisNativeWorkOptions? association = null,
+        bool includeDigests = false, string? under = null)
+    {
+        var inventory = Inventory(repositoryPath, family, association, includeDigests, under);
+        return inventory with { Status = inventory.Errors.Count == 0 ? "planned" : inventory.Status };
+    }
+
+    private ArtifactOperationResult InspectFamilies(string repositoryPath, string? family, CisNativeWorkOptions? association = null,
+        bool includeDigests = false, bool census = false, string? under = null, bool verifyCandidates = false)
     {
         var context = Resolve(repositoryPath, out var errors);
         if (context is null) return Failed(errors);
         var rules = ReadRules(context, errors);
+        var censusRules = rules;
         if (!string.IsNullOrWhiteSpace(family)) rules = rules.Where(rule => rule.Family.Equals(family, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (rules.Count == 0 && !string.IsNullOrWhiteSpace(family)) errors.Add($"Artifact family is not configured: {family}");
         var owned = InspectOwnedStorage(repositoryPath, association ?? _artifactWork.Value?.Association);
         errors.AddRange(owned.Errors);
-        var entries = rules.SelectMany(rule => ReadEntries(context, rule, errors)).Select(entry => ProtectOwnedEntry(context, entry, owned)).ToArray();
-        return Result(context, errors.Count == 0 ? "inventoried" : "invalid", rules, entries, ReadArchives(context), [], errors, false, reuseEntries: true)
-            with
-        { OwnedStorage = owned };
+        var entries = new List<LocalArtifactEntry>();
+        foreach (var rule in rules)
+        {
+            try
+            {
+                foreach (var item in ReadEntries(context, rule, errors, owned))
+                {
+                    var digest = includeDigests || verifyCandidates && item.Candidate;
+                    entries.Add(digest ? item with { Digest = HashEntry(Path.Combine(context.RepositoryPath, item.Path)) } : item);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"Could not inspect {rule.Family}: {ex.Message}");
+            }
+        }
+        var totals = census ? Census(context, under, entries, owned, censusRules) : null;
+        if (totals is not null) errors.AddRange(totals.Warnings);
+        var warnings = new List<string>();
+        if (totals is not null && owned.Storage is { } storage && storage.OwnedBytes > storage.MaximumBytes)
+            warnings.Add($"Owner usage exceeds its ceiling by {storage.OwnedBytes - storage.MaximumBytes} bytes. "
+                + $"Protected owner bytes: {storage.ProtectedBytes}. Unclassified bytes in the selected census: {totals.UnknownBytes}. "
+                + "Neither figure grants deletion authority.");
+        var result = Result(context, errors.Count == 0 ? "inventoried" : "invalid", rules, entries, ReadArchives(context), [], errors, false, reuseEntries: true);
+        return result with { OwnedStorage = owned, Census = totals, DigestsIncluded = includeDigests, Warnings = [.. result.Warnings, .. warnings] };
     }
 
-    public ArtifactOperationResult Plan(string repositoryPath, string? family = null, CisNativeWorkOptions? association = null)
-    {
-        var inventory = Inventory(repositoryPath, family, association);
-        return inventory with { Status = inventory.Errors.Count == 0 ? "planned" : inventory.Status };
-    }
-
-    // Doctor only needs eligibility. Content digests remain mandatory in explicit plans
-    // and destructive operations; a health check must not read every retained file.
-    internal (IReadOnlyList<string> Candidates, IReadOnlyList<string> Errors) InspectRetention(string repositoryPath)
+    internal (IReadOnlyList<string> Candidates, IReadOnlyList<string> Errors, IReadOnlyList<string> Unknown) InspectRetention(string repositoryPath)
     {
         var context = Resolve(repositoryPath, out var errors);
-        if (context is null) return ([], errors);
+        if (context is null) return ([], errors, []);
         var rules = ReadRules(context, errors);
         var candidates = new List<string>();
         foreach (var rule in rules)
         {
-            if (rule.Action == "preserve" && rule.MaximumBytes is null)
+            if (rule.Action == "preserve" && rule.MaximumBytes is null && rule.MaximumFiles is null)
             {
                 _ = FullLocalPath(context, rule.Path, errors);
                 continue;
             }
-            candidates.AddRange(RankEntries(context, rule, errors, candidatesOnly: true)
-                .Where(entry => entry.Candidate).Select(entry => Relative(context, entry.Metadata.Path)));
+            try
+            {
+                candidates.AddRange(RankEntries(context, rule, errors, candidatesOnly: true)
+                    .Where(entry => entry.Candidate).Select(entry => Relative(context, entry.Metadata.Path)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { errors.Add($"Incomplete family {rule.Family}: {ex.Message}"); }
         }
-        return (candidates, errors);
+        var unknown = new List<string>();
+        var local = Path.Combine(context.RepositoryPath, ".cis/local");
+        try
+        {
+            if (Directory.Exists(local) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, local))
+                foreach (var item in new DirectoryInfo(local).EnumerateFileSystemInfos("*", MetadataOptions(false)).Take(128))
+                {
+                    var prefix = ".cis/local/" + item.Name;
+                    if (prefix != StateRoot && !rules.Any(rule => rule.Path.Equals(prefix, CisPathSafety.PlatformComparison)
+                        || rule.Path.StartsWith(prefix + "/", CisPathSafety.PlatformComparison))) unknown.Add(prefix);
+                    if (unknown.Count == 10) break;
+                }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { errors.Add("Incomplete local root sample. " + ex.Message); }
+        return (candidates, errors, unknown);
     }
 
     private ArtifactOperationResult CompactCore(string repositoryPath, string family, bool confirmed)
@@ -82,7 +128,7 @@ public sealed partial class ArtifactRetentionService
         var context = Resolve(repositoryPath, out var errors);
         if (context is null) return Failed(errors);
         if (!confirmed) errors.Add("Compaction removes verified source entries after archiving; pass --yes after reviewing the plan.");
-        var inventory = Inventory(repositoryPath, family);
+        var inventory = InspectFamilies(repositoryPath, family, verifyCandidates: confirmed);
         errors.AddRange(inventory.Errors);
         var rule = inventory.Rules.SingleOrDefault();
         if (rule is null) errors.Add($"Artifact family is not configured: {family}");
@@ -110,26 +156,28 @@ public sealed partial class ArtifactRetentionService
         var manifest = new ArtifactArchiveManifest(1, archiveId, _clock().ToUniversalTime().ToString("O"), family,
             Relative(context, zipPath), Sha256File(zipPath), candidates);
         AtomicWrite(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions) + Environment.NewLine);
+        var removed = new List<string>();
         foreach (var candidate in candidates)
-            try { CheckArtifactWork(); DeleteEntry(context, candidate.Path); }
+            try { CheckArtifactWork(); RemoveVerified(context, candidate); removed.Add(candidate.Path); }
             catch (InvalidDataException exception) { errors.Add(exception.Message); break; }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
             { errors.Add($"Archived but could not remove {candidate.Path}: {exception.Message}"); }
         return Result(context, errors.Count == 0 ? "compacted" : "partial", inventory.Rules, candidates, ReadArchives(context),
-            [Relative(context, zipPath), Relative(context, manifestPath)], errors, true);
+            [Relative(context, zipPath), Relative(context, manifestPath)], errors, true) with { Removed = removed };
     }
 
-    private ArtifactOperationResult CleanCore(string repositoryPath, string family, bool confirmed)
+    private ArtifactOperationResult CleanCore(string repositoryPath, string family, bool confirmed, IReadOnlySet<string>? selected = null)
     {
         var context = Resolve(repositoryPath, out var errors);
         if (context is null) return Failed(errors);
         if (!confirmed) errors.Add("Cleanup deletes derived entries; pass --yes after reviewing the plan.");
-        var inventory = Inventory(repositoryPath, family);
+        var inventory = InspectFamilies(repositoryPath, family, verifyCandidates: confirmed && selected is null);
         errors.AddRange(inventory.Errors);
         var rule = inventory.Rules.SingleOrDefault();
         if (rule is null) errors.Add($"Artifact family is not configured: {family}");
         else if (!rule.Action.Equals("delete", StringComparison.OrdinalIgnoreCase)) errors.Add($"Family '{family}' uses action '{rule.Action}', not delete.");
-        var candidates = inventory.Entries.Where(entry => entry.Candidate).ToArray();
+        var candidates = inventory.Entries.Where(entry => entry.Candidate && (selected is null || selected.Contains(entry.Path)))
+            .Select(entry => selected is null ? entry : entry with { Digest = HashEntry(Path.Combine(context.RepositoryPath, entry.Path)) }).ToArray();
         if (errors.Count > 0) return Result(context, "failed", inventory.Rules, candidates, ReadArchives(context), [], errors, false);
         if (candidates.Length == 0) return Result(context, "unchanged", inventory.Rules, [], ReadArchives(context), [], [], false);
         var id = $"CLEAN-{_clock().ToUniversalTime():yyyyMMddHHmmss}-{ShortDigest(string.Join('\n', candidates.Select(item => item.Path)))}";
@@ -137,20 +185,22 @@ public sealed partial class ArtifactRetentionService
             ?? Path.Combine(context.RepositoryPath, StateRoot.Replace('/', Path.DirectorySeparatorChar), "cleanup", id + ".json");
         id = Path.GetFileNameWithoutExtension(recordPath);
         Directory.CreateDirectory(Path.GetDirectoryName(recordPath)!);
-        File.WriteAllText(recordPath, JsonSerializer.Serialize(new
+        var removed = new List<string>();
+        var created = _clock().ToUniversalTime().ToString("O");
+        void Record(string status) => AtomicWrite(recordPath, JsonSerializer.Serialize(new
         {
-            schemaVersion = 1,
-            cleanupId = id,
-            createdUtc = _clock().ToUniversalTime().ToString("O"),
-            family,
-            entries = candidates
+            schemaVersion = 1, cleanupId = id, createdUtc = created, family, entries = candidates, status, removed
         }, JsonOptions) + Environment.NewLine);
+        Record("pending");
         foreach (var candidate in candidates)
-            try { CheckArtifactWork(); DeleteEntry(context, candidate.Path); }
+            try { CheckArtifactWork(); RemoveVerified(context, candidate); removed.Add(candidate.Path); }
             catch (InvalidDataException exception) { errors.Add(exception.Message); break; }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
             { errors.Add($"Could not remove {candidate.Path}: {exception.Message}"); }
-        return Result(context, errors.Count == 0 ? "cleaned" : "partial", inventory.Rules, candidates, ReadArchives(context), [Relative(context, recordPath)], errors, true);
+        var status = errors.Count == 0 ? "cleaned" : "partial";
+        Record(status);
+        return Result(context, status, inventory.Rules, candidates, ReadArchives(context), [Relative(context, recordPath)], errors, true)
+            with { Removed = removed };
     }
 
     public ArtifactOperationResult Archives(string repositoryPath, CisNativeWorkOptions? association = null)
@@ -226,16 +276,24 @@ public sealed partial class ArtifactRetentionService
         var path = Path.Combine(context.DocumentationPath, ProfilePath.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(path)) { errors.Add($"Artifact retention profile is missing: {ProfilePath}"); return []; }
         var rules = new List<ArtifactRetentionRule>();
+        var templates = new List<ArtifactRetentionRule>();
         foreach (var line in File.ReadLines(path))
         {
             if (!line.TrimStart().StartsWith('|')) continue;
             var cells = line.Trim().Trim('|').Split('|').Select(cell => cell.Trim()).ToArray();
             if (cells.Length < 5 || cells[0].Equals("Family", StringComparison.OrdinalIgnoreCase) || cells.All(cell => cell.All(ch => ch is '-' or ':' or ' '))) continue;
             long? maximumBytes = null;
-            if (cells.Length > 6 || cells.Length == 6 && cells[5].Length > 0
+            if (cells.Length > 7 || cells.Length >= 6 && cells[5].Length > 0
                 && (!long.TryParse(cells[5], NumberStyles.None, CultureInfo.InvariantCulture, out var parsedBudget) || parsedBudget < 0))
             { errors.Add($"Invalid artifact byte budget: {line.Trim()}"); continue; }
-            if (cells.Length == 6 && cells[5].Length > 0) maximumBytes = long.Parse(cells[5], CultureInfo.InvariantCulture);
+            long? maximumFiles = null;
+            if (cells.Length == 7 && cells[6].Length > 0)
+            {
+                if (!long.TryParse(cells[6], NumberStyles.None, CultureInfo.InvariantCulture, out var files) || files < 0)
+                { errors.Add($"Invalid artifact file budget: {line.Trim()}"); continue; }
+                maximumFiles = files;
+            }
+            if (cells.Length >= 6 && cells[5].Length > 0) maximumBytes = long.Parse(cells[5], CultureInfo.InvariantCulture);
             var familyPath = cells[1].Replace('\\', '/').TrimEnd('/');
             if (!int.TryParse(cells[2], out var days) || days < 0 || !int.TryParse(cells[3], out var latest) || latest < 0
                 || familyPath.Contains("..", StringComparison.Ordinal) || !familyPath.StartsWith(".cis/local/", StringComparison.Ordinal)
@@ -244,8 +302,12 @@ public sealed partial class ArtifactRetentionService
                     && (!IsDisposableManagementFamily(familyPath) || cells[4] == "archive")
                 || cells[4] is not ("preserve" or "archive" or "delete"))
             { errors.Add($"Invalid artifact retention row: {line.Trim()}"); continue; }
-            rules.Add(new(cells[0], familyPath, days, latest, cells[4], maximumBytes));
+            var template = new ArtifactRetentionRule(cells[0], familyPath, days, latest, cells[4], maximumBytes)
+                { MaximumFiles = maximumFiles };
+            if (familyPath.Contains('*')) templates.Add(template);
+            else rules.Add(template);
         }
+        foreach (var template in templates) ExpandProfiles(context, template, rules, errors);
         foreach (var conflict in rules.GroupBy(rule => rule.Family, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1)) errors.Add($"Duplicate artifact family: {conflict.Key}");
         for (var index = 0; index < rules.Count; index++)
             foreach (var other in rules.Skip(index + 1))
@@ -261,43 +323,71 @@ public sealed partial class ArtifactRetentionService
             path.Equals(StateRoot + "/" + directory, StringComparison.OrdinalIgnoreCase)
             || path.StartsWith(StateRoot + "/" + directory + "/", StringComparison.OrdinalIgnoreCase));
 
-    private IReadOnlyList<LocalArtifactEntry> ReadEntries(CisRepositoryContext context, ArtifactRetentionRule rule, List<string> errors)
-        => RankEntries(context, rule, errors).Select((entry, index) => new LocalArtifactEntry(
+    private IReadOnlyList<LocalArtifactEntry> ReadEntries(CisRepositoryContext context, ArtifactRetentionRule rule,
+        List<string> errors, CisOwnedStorageResult owned)
+        => RankEntries(context, rule, errors, owned: owned).Select(entry => new LocalArtifactEntry(
             rule.Family, Relative(context, entry.Metadata.Path), entry.Metadata.Kind,
-            entry.Metadata.Size, HashEntry(entry.Metadata.Path), entry.Metadata.LastWrite.ToUniversalTime().ToString("O"),
+            entry.Metadata.Size, "", entry.Metadata.LastWrite.ToUniversalTime().ToString("O"),
             entry.Candidate, entry.Candidate ? rule.Action : "retain")
-        { Protected = rule.Action == "preserve" || index < rule.KeepLatest || ContainsWorkControlState(context, entry.Metadata.Path) }).ToArray();
+        { Protected = entry.Protected, FileCount = entry.Metadata.Files }).ToArray();
 
-    private IReadOnlyList<(EntryMetadata Metadata, bool Candidate)> RankEntries(
-        CisRepositoryContext context, ArtifactRetentionRule rule, List<string> errors, bool candidatesOnly = false)
+    private sealed record RankedEntry(EntryMetadata Metadata, bool Candidate, bool Protected);
+
+    private IReadOnlyList<RankedEntry> RankEntries(CisRepositoryContext context, ArtifactRetentionRule rule, List<string> errors,
+        bool candidatesOnly = false, CisOwnedStorageResult? owned = null)
     {
         var full = FullLocalPath(context, rule.Path, errors);
         if (full is null || !File.Exists(full) && !Directory.Exists(full)) return [];
         FileSystemInfo[] children = File.Exists(full) ? [new FileInfo(full)] :
             new DirectoryInfo(full).EnumerateFileSystemInfos("*", MetadataOptions(recursive: false)).ToArray();
-        // If every entry is protected by KeepLatest, no age or size can make one eligible.
-        // Doctor can avoid traversing large retained trees; explicit plans still report them.
-        if (candidatesOnly && rule.MaximumBytes is null && children.Length <= rule.KeepLatest) return [];
+        if (candidatesOnly && rule.MaximumBytes is null && rule.MaximumFiles is null && children.Length <= rule.KeepLatest) return [];
         var ranked = children.Select(ReadEntryMetadata).OrderByDescending(item => item.LastWrite)
             .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
         var cutoff = _clock().ToUniversalTime().AddDays(-rule.RetainDays);
-        var candidates = ranked.Select((item, index) =>
-            !ContainsWorkControlState(context, item.Path) && rule.Action != "preserve"
-                && index >= rule.KeepLatest && item.LastWrite.ToUniversalTime() < cutoff).ToArray();
-        var remaining = ranked.Where((_, index) => !candidates[index]).Sum(item => item.Size);
-        if (rule.MaximumBytes is { } maximum)
+        var required = CurrentNativeRun(context, rule, errors);
+        var rows = ranked.Select((item, index) =>
         {
-            for (var index = ranked.Length - 1; index >= rule.KeepLatest && remaining > maximum && rule.Action != "preserve"; index--)
-            {
-                if (candidates[index] || ContainsWorkControlState(context, ranked[index].Path)) continue;
-                candidates[index] = true;
-                remaining -= ranked[index].Size;
-            }
-            if (remaining > maximum)
-                errors.Add($"Artifact family '{rule.Family}' exceeds its {maximum} byte budget: {remaining} protected bytes remain; review the retention policy or budget before cleanup.");
+            var protect = rule.Action == "preserve" || index < rule.KeepLatest || ContainsWorkControlState(context, item.Path)
+                || required is not null && (UnderStoragePath(required, item.Path) || !File.Exists(Path.Combine(item.Path, "summary.json")))
+                || rule.Path == StateRoot + "/archive" && Path.GetFileName(item.Path).StartsWith("ARC-", StringComparison.Ordinal)
+                || rule.Path == StateRoot + "/cleanup" && Path.GetFileName(item.Path).StartsWith("CLEAN-", StringComparison.Ordinal)
+                    && !CompletedReceipt(item.Path)
+                || owned is not null && OwnedPathProtected(item.Path, owned);
+            return new RankedEntry(item, !protect && item.LastWrite.ToUniversalTime() < cutoff, protect);
+        }).ToArray();
+        if (rule.MaximumBytes is null && rule.MaximumFiles is null) return rows;
+        var remaining = rows.Where(row => !row.Candidate).Sum(row => row.Metadata.Size);
+        var count = rows.Where(row => !row.Candidate).Sum(row => row.Metadata.Files);
+        for (var index = rows.Length - 1; index >= 0 && Exceeds(rule, remaining, count); index--)
+        {
+            if (rows[index].Candidate || rows[index].Protected) continue;
+            rows[index] = rows[index] with { Candidate = true };
+            remaining -= rows[index].Metadata.Size;
+            count -= rows[index].Metadata.Files;
         }
-        return ranked.Select((item, index) => (item, candidates[index])).ToArray();
+        if (candidatesOnly && Exceeds(rule, remaining, count))
+            errors.Add($"Artifact family '{rule.Family}' still exceeds the budget with {remaining} bytes in {count} protected files.");
+        return rows;
     }
+
+    private static bool CompletedReceipt(string path)
+    {
+        if (!File.Exists(path)
+            || new FileInfo(path).Length is <= 0 or > 1048576) return false;
+        try
+        {
+            using var receipt = JsonDocument.Parse(File.ReadAllBytes(path));
+            var root = receipt.RootElement;
+            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("status", out var state)
+                && state.ValueKind == JsonValueKind.String && state.GetString() == "cleaned"
+                && root.TryGetProperty("cleanupId", out var id) && id.ValueKind == JsonValueKind.String
+                && id.GetString() == Path.GetFileNameWithoutExtension(path);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool Exceeds(ArtifactRetentionRule rule, long bytes, long files)
+        => bytes > rule.MaximumBytes || files > rule.MaximumFiles;
 
     private static bool ContainsWorkControlState(CisRepositoryContext context, string path)
     {
@@ -310,7 +400,7 @@ public sealed partial class ArtifactRetentionService
         });
     }
 
-    private sealed record EntryMetadata(string Path, string Kind, long Size, DateTimeOffset LastWrite);
+    private sealed record EntryMetadata(string Path, string Kind, long Size, DateTimeOffset LastWrite, long Files = 1);
 
     private static EnumerationOptions MetadataOptions(bool recursive) => new()
     {
@@ -324,17 +414,18 @@ public sealed partial class ArtifactRetentionService
     {
         if (entry is FileInfo file) return new(file.FullName, "file", file.Length, file.LastWriteTimeUtc);
         var directory = (DirectoryInfo)entry;
-        long size = 0;
+        long size = 0, files = 0;
         DateTime? latest = null;
         // FileInfo from enumeration already contains metadata. Reopening a path to stat it
         // separately for size and timestamp turned one traversal into thousands of syscalls.
         foreach (var child in directory.EnumerateFiles("*", MetadataOptions(recursive: true)))
         {
             size = checked(size + child.Length);
+            files++;
             var written = child.LastWriteTimeUtc;
             if (latest is null || written > latest) latest = written;
         }
-        return new(directory.FullName, "directory", size, latest ?? directory.LastWriteTimeUtc);
+        return new(directory.FullName, "directory", size, latest ?? directory.LastWriteTimeUtc, files);
     }
 
     private static void AddToArchive(CisRepositoryContext context, ZipArchive archive, LocalArtifactEntry candidate, Action? checkpoint = null)
@@ -455,8 +546,8 @@ public sealed partial class ArtifactRetentionService
     private static IReadOnlyList<ArtifactArchiveManifest> ReadArchives(CisRepositoryContext context)
     {
         var root = Path.Combine(context.RepositoryPath, StateRoot.Replace('/', Path.DirectorySeparatorChar), "archive");
-        if (!Directory.Exists(root)) return [];
-        return Directory.EnumerateFiles(root, "*.json").Where(path => new FileInfo(path).Length <= 5 * 1024 * 1024)
+        if (!Directory.Exists(root) || CisPathSafety.ContainsReparsePoint(context.RepositoryPath, root)) return [];
+        return Directory.EnumerateFiles(root, "*.json", MetadataOptions(false)).Where(path => new FileInfo(path).Length <= 5 * 1024 * 1024)
             .Select(path => { try { return JsonSerializer.Deserialize<ArtifactArchiveManifest>(File.ReadAllText(path), JsonOptions); } catch { return null; } })
             .Where(item => item is not null && item.SchemaVersion == 1 && ValidArchiveId(item.ArchiveId))
             .Cast<ArtifactArchiveManifest>().OrderByDescending(item => item.CreatedUtc, StringComparer.Ordinal).ToArray();
@@ -482,15 +573,21 @@ public sealed partial class ArtifactRetentionService
         return target;
     }
 
-    private static void DeleteEntry(CisRepositoryContext context, string relative)
+    private void RemoveVerified(CisRepositoryContext context, LocalArtifactEntry candidate)
     {
+        var relative = candidate.Path;
         var errors = new List<string>(); var full = FullLocalPath(context, relative, errors) ?? throw new InvalidOperationException(string.Join("; ", errors));
+        var owned = InspectOwnedStorage(context.RepositoryPath, _artifactWork.Value?.Association);
+        if (!owned.Allowed || OwnedPathProtected(full, owned) || ContainsWorkControlState(context, full)
+            || !string.Equals(candidate.Digest, HashEntry(full), StringComparison.Ordinal))
+            throw new InvalidOperationException("Entry changed or is now protected. Review a new plan.");
         if (File.Exists(full)) File.Delete(full);
         else if (Directory.Exists(full))
         {
             if (CisPathSafety.ContainsReparsePointInTree(full)) throw new InvalidOperationException("Artifact directory crosses a symbolic link or cannot be safely inspected.");
             Directory.Delete(full, true);
         }
+        else throw new IOException("Entry disappeared before removal.");
     }
     private static string HashEntry(string path)
     {
@@ -580,42 +677,50 @@ public sealed partial class ArtifactRetentionService
         var owned = reuseEntries ? null : InspectOwnedStorage(context.RepositoryPath, _artifactWork.Value?.Association);
         if (owned is not null) storageErrors.AddRange(owned.Errors);
         var families = new List<ArtifactFamilyStorage>();
+        var warnings = new List<string>();
         foreach (var rule in rules)
         {
-            var ranked = reuseEntries
-                ? entries.Where(entry => entry.Family.Equals(rule.Family, StringComparison.OrdinalIgnoreCase))
-                    .Select(entry => (Size: entry.SizeBytes, entry.Candidate, entry.Protected)).ToArray()
-                : RankEntries(context, rule, storageErrors).Select((entry, index) =>
+            try
+            {
+                var ranked = reuseEntries
+                    ? entries.Where(entry => entry.Family.Equals(rule.Family, StringComparison.OrdinalIgnoreCase)).ToArray()
+                    : ReadEntries(context, rule, storageErrors, owned!).ToArray();
+                var live = ranked.Sum(item => item.SizeBytes);
+                var count = ranked.Sum(item => item.FileCount);
+                var candidates = ranked.Where(item => item.Candidate).Sum(item => item.SizeBytes);
+                var removable = ranked.Where(item => item.Candidate).Sum(item => item.FileCount);
+                var protectedBytes = ranked.Where(entry => entry.Protected).Sum(entry => entry.SizeBytes);
+                var blocked = Exceeds(rule, live - candidates, count - removable);
+                if (blocked)
                 {
-                    var protect = rule.Action == "preserve" || index < rule.KeepLatest
-                        || ContainsWorkControlState(context, entry.Metadata.Path)
-                        || OwnedPathProtected(entry.Metadata.Path, owned!);
-                    return (Size: entry.Metadata.Size, Candidate: entry.Candidate && !protect, Protected: protect);
-                }).ToArray();
-            long live = ranked.Sum(item => item.Size);
-            long candidates = ranked.Where(item => item.Candidate).Sum(item => item.Size);
-            long protectedBytes = ranked.Where(entry => entry.Protected).Sum(entry => entry.Size);
-            if (rule.MaximumBytes is { } familyLimit && live - candidates > familyLimit)
-                storageErrors.Add($"Artifact family '{rule.Family}' cannot meet its byte budget while current or required entries remain protected.");
-            families.Add(new(rule.Family, live, protectedBytes, candidates, live - candidates, rule.MaximumBytes,
-                rule.MaximumBytes is { } maximum && live > maximum,
-                rule.MaximumBytes is { } limit && live - candidates > limit));
+                    var message = $"Artifact family '{rule.Family}' cannot meet its budget with {protectedBytes} protected bytes and {count - removable} retained files.";
+                    if (ranked.Any(item => item.Candidate) || applied) warnings.Add(message);
+                    else storageErrors.Add(message);
+                }
+                families.Add(new(rule.Family, live, protectedBytes, candidates, live - candidates, rule.MaximumBytes,
+                    Exceeds(rule, live, count), blocked) { LiveFiles = count, CandidateFiles = removable, MaximumFiles = rule.MaximumFiles });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { storageErrors.Add($"Incomplete family {rule.Family}: {ex.Message}"); }
         }
         long management = 0, archiveBytes = 0;
         var root = FullLocalPath(context, StateRoot, storageErrors);
         if (root is not null && Directory.Exists(root))
+        try
         {
             management = ReadEntryMetadata(new DirectoryInfo(root)).Size;
             var archiveRoot = Path.Combine(root, "archive");
-            if (Directory.Exists(archiveRoot))
+            if (Directory.Exists(archiveRoot) && !CisPathSafety.ContainsReparsePoint(context.RepositoryPath, archiveRoot))
                 archiveBytes = new DirectoryInfo(archiveRoot).EnumerateFiles("*.zip", MetadataOptions(recursive: false)).Sum(file => file.Length);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { storageErrors.Add($"Incomplete management totals: {ex.Message}"); }
         long configured = families.Sum(family => family.LiveBytes);
         var configuredManagement = families.Where(family => rules.Any(rule => rule.Family == family.Family
             && IsDisposableManagementFamily(rule.Path))).Sum(family => family.LiveBytes);
         return new(status, context.RepositoryPath, rules, entries, archives, outputs, storageErrors.Distinct(StringComparer.Ordinal).ToArray(), applied)
         {
-            FamilyStorage = families,
+            FamilyStorage = families, Warnings = warnings,
             Storage = new(configured, archiveBytes, management, checked(configured + management - configuredManagement)),
             OwnedStorage = owned
         };

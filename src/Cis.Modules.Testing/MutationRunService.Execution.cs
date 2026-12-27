@@ -21,6 +21,7 @@ public sealed partial class MutationRunService
         string? scratchMarker = null;
         string? cleanupError = null;
         MutationNativeExecution? execution = null;
+        NativeScratch? registration = null;
         var launched = false;
         IReadOnlyList<string> ownedPaths = storageReservation?.Admission.Result.Storage?.OwnedPaths ?? [];
         var operation = storageReservation?.Admission.Operation;
@@ -34,10 +35,10 @@ public sealed partial class MutationRunService
             : checked(operation.InitialBytes + operation.MaximumGrowthBytes);
         var arguments = command.Select(value => value.Replace("{output}", output, StringComparison.Ordinal)).ToArray();
         var segment = Convert.ToBase64String(Guid.NewGuid().ToByteArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var nativeTemporaryRoot = OperatingSystem.IsLinux() ? Path.GetTempPath() : storage;
+        var nativeTemporaryRoot = OperatingSystem.IsLinux() ? Path.GetTempPath() : Resolve(storage, ".tmp");
         nativeTemporary = OperatingSystem.IsLinux()
             ? Path.Combine(nativeTemporaryRoot, NativeScratchPrefix(storage) + segment[..15])
-            : Resolve(storage, ".tmp/" + segment);
+            : Path.Combine(nativeTemporaryRoot, segment);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -119,11 +120,8 @@ public sealed partial class MutationRunService
             // Unix-domain sockets include TMPDIR in their 108-byte path limit. A repository
             // path is unbounded, so Linux scratch must use the host's short temporary root.
             // The guard accounts for this owned scratch in both budgets and checks both disks.
-            if (OperatingSystem.IsLinux())
-            {
-                scratchMarker = Resolve(storage, "native-scratch.json");
-                RecoverNativeScratch(nativeTemporaryRoot, storage, scratchMarker, scope, workController, ownedStorage);
-            }
+            scratchMarker = Resolve(storage, "native-scratch.json");
+            RecoverNativeScratch(nativeTemporaryRoot, storage, scratchMarker, scope, workController, ownedStorage);
             Require(!OperatingSystem.IsLinux() || Encoding.UTF8.GetByteCount(nativeTemporary) <= 40,
                 "Native temporary path is too long for Unix-domain sockets. Set TMPDIR to a short, owned temporary root.");
             Require(!CisPathSafety.ContainsReparsePoint(Path.GetPathRoot(nativeTemporary)!, nativeTemporary),
@@ -139,10 +137,10 @@ public sealed partial class MutationRunService
                 operation = claim.Operation ?? throw new InvalidDataException(
                     "The admitted native storage operation lost its attributed growth domain.");
             }
-            if (scratchMarker is not null)
-                AtomicJson(scratchMarker, new NativeScratch(nativeTemporary, scope is null
+            registration = new NativeScratch(nativeTemporary, scope is null
                     ? DateTimeOffset.UtcNow.AddSeconds(profile.TimeoutSeconds + 45) : DateTimeOffset.UtcNow.Add(scope.Remaining))
-                { WorkReference = scope?.Reference, AuthorityPath = scope?.AuthorityPath });
+                { WorkReference = scope?.Reference, AuthorityPath = scope?.AuthorityPath };
+            AtomicJson(scratchMarker, registration);
             Directory.CreateDirectory(nativeTemporary);
             ownsNativeTemporary = true;
             var environment = IncrementalTestService.PilotNativeEnvironment(profile.Environment,
@@ -355,7 +353,13 @@ public sealed partial class MutationRunService
             if (!launched) scope?.Returned(true);
             if (ownsNativeTemporary && (execution?.SafelyStopped == true || !launched))
             {
-                try { DeleteOwnedNativeTemporary(OperatingSystem.IsLinux() ? Path.GetTempPath() : storage, nativeTemporary!); }
+                try
+                {
+                    // A wall-clock deadline is not proof of process exit. Leave a retryable receipt
+                    // even if Windows still has an open handle after the guard returned.
+                    AtomicJson(scratchMarker!, registration! with { SafelyStopped = true });
+                    DeleteOwnedNativeTemporary(nativeTemporaryRoot, nativeTemporary!);
+                }
                 catch (Exception error) when (Expected(error)) { cleanupError = "Owned native temporary cleanup failed: " + error.Message; }
             }
             if (scratchMarker is not null && cleanupError is null && ownsNativeTemporary
@@ -380,6 +384,7 @@ public sealed partial class MutationRunService
     {
         public CisAgentWorkReference? WorkReference { get; init; }
         public string? AuthorityPath { get; init; }
+        public bool SafelyStopped { get; init; }
     }
 
     private static string NativeScratchPrefix(string storage)
@@ -392,15 +397,19 @@ public sealed partial class MutationRunService
         Require(!CisPathSafety.IsReparsePoint(marker) && new FileInfo(marker).Length <= 4096, "Invalid native scratch recovery marker.");
         var prior = JsonSerializer.Deserialize<NativeScratch>(File.ReadAllText(marker), Json)
             ?? throw new InvalidDataException("Invalid native scratch recovery marker.");
-        Require(string.Equals(Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(prior.Path) ?? ""),
-            Path.TrimEndingDirectorySeparator(root), StringComparison.Ordinal)
-            && Path.GetFileName(prior.Path).StartsWith(NativeScratchPrefix(storage), StringComparison.Ordinal)
-            && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(prior.Path), @"\Acis-[a-f0-9]{6}-[A-Za-z0-9_-]{15}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
-            "Native scratch recovery requires its original short temporary root.");
+        var name = Path.GetFileName(prior.Path);
+        var pattern = OperatingSystem.IsLinux()
+            ? @"\A" + NativeScratchPrefix(storage) + @"[A-Za-z0-9_-]{15}\z"
+            : @"\A[A-Za-z0-9_-]{22}\z";
+        Require(!string.IsNullOrEmpty(name) && System.Text.RegularExpressions.Regex.IsMatch(name, pattern,
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+            && string.Equals(prior.Path, Path.Combine(root, name), CisPathSafety.PlatformComparison)
+            && !CisPathSafety.ContainsReparsePoint(Path.GetPathRoot(prior.Path)!, prior.Path),
+            "Native scratch recovery requires its original unlinked temporary root and exact owned name.");
         if (prior.WorkReference is not { } reference)
         {
-            Require(prior.UntilUtc <= DateTimeOffset.UtcNow,
-                "Previous native scratch may still be active until " + prior.UntilUtc.ToString("O") + ".");
+            Require(prior.SafelyStopped && prior.AuthorityPath is null,
+                "Previous native scratch has no confirmed stop. Preserve the workspace for its original owner.");
             Require(scope is null, "Historical native scratch has no exact work reference. Retire that disposable scratch through its original storage owner before continuing.");
             DeleteOwnedNativeTemporary(root, prior.Path);
             File.Delete(marker);

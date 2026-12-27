@@ -1080,6 +1080,14 @@ public sealed partial class AgentExecutionTests
         Assert.True(File.Exists(reviewPath));
         Assert.Contains("BRD-REV-001", File.ReadAllText(reviewPath), StringComparison.Ordinal);
         Assert.Contains(result.Run.Artifacts, item => item.Path == "brd-review.md" && item.Valid);
+
+        var repeated = service.ReviewBrd(repository.Path, "reviewer", null, 60, true, "Andrew Spiteri",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, repeated.ExitCode);
+        Assert.True(Directory.Exists(repeated.Run!.Manifest.WorkingDirectory));
+        Assert.False(Directory.Exists(result.Run.Manifest.WorkingDirectory), string.Join(" ", repeated.Diagnostics));
+        var retained = service.Show(repository.Path, result.Run.Manifest.RunId);
+        Assert.Contains(retained.Run!.Artifacts, item => item.Path == "brd-review.md" && item.Valid);
     }
 
     [Fact]
@@ -1245,9 +1253,15 @@ public sealed partial class AgentExecutionTests
         using var repository = AgentRepository.Create(git: true);
         repository.AddEligibleChange();
         repository.Write("tracked-baseline.txt", "committed\n");
+        repository.Write("fixtures/bin/required.cs", "original");
+        repository.Git("add", "-f", "fixtures/bin/required.cs");
         repository.CommitAll("eligible change");
         repository.Write("tracked-baseline.txt", "current working tree\n");
         repository.Write("untracked-planning-baseline.txt", "approved uncommitted plan\n");
+        repository.Write("fixtures/bin/required.cs", "dirty");
+        string[] generated = ["nested/.cis/local/graph/prior.db", "nested/obj/generated.cs", "fixtures/bin/other.dll",
+            "previous/StrykerOutput/project/copy.cs", "TestResults/old.trx", "packages/tool/payload.cs"];
+        foreach (var path in generated) repository.Write(path, "generated");
         var service = new AgentService(new CisRepositoryContextResolver(), [new FakeProvider(writeFile: true)], clock: Clock);
 
         var result = service.Run(repository.Path, "CIS-0001", "WORK-090", "fake", CisAgentRunModes.Implement,
@@ -1260,6 +1274,9 @@ public sealed partial class AgentExecutionTests
             result.Run.Manifest.WorkingDirectory, "untracked-planning-baseline.txt")).ReplaceLineEndings("\n"));
         Assert.Equal(["generated.txt"], result.Run.Result!.ChangedFiles);
         Assert.Equal("current working tree\n", repository.Read("tracked-baseline.txt"));
+        var workspace = result.Run.Manifest.WorkingDirectory;
+        Assert.Equal("dirty", File.ReadAllText(System.IO.Path.Combine(workspace, "fixtures/bin/required.cs")));
+        Assert.All(generated, path => Assert.False(File.Exists(System.IO.Path.Combine(workspace, path)), path));
     }
 
     [Fact]

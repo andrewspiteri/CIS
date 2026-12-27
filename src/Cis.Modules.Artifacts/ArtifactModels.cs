@@ -6,7 +6,10 @@ public sealed record ArtifactRetentionRule(
     int RetainDays,
     int KeepLatest,
     string Action,
-    long? MaximumBytes = null);
+    long? MaximumBytes = null)
+{
+    public long? MaximumFiles { get; init; }
+}
 
 public sealed record ArtifactFamilyStorage(
     string Family,
@@ -16,7 +19,22 @@ public sealed record ArtifactFamilyStorage(
     long PlannedLiveBytes,
     long? MaximumBytes,
     bool BudgetExceeded,
-    bool BudgetBlocked);
+    bool BudgetBlocked)
+{
+    public long LiveFiles { get; init; }
+    public long CandidateFiles { get; init; }
+    public long? MaximumFiles { get; init; }
+}
+
+public sealed record ArtifactUsage(string Root, string? Family, string Disposition, long Files, long Bytes);
+public sealed record ArtifactCensus(string Scope, IReadOnlyList<ArtifactUsage> Usage,
+    IReadOnlyList<string> Warnings, int SkippedLinks, long? AvailableFreeBytes)
+{
+    public bool Complete => Warnings.Count == 0;
+    public long Files => Usage.Sum(item => item.Files);
+    public long Bytes => Usage.Sum(item => item.Bytes);
+    public long UnknownBytes => Usage.Where(item => item.Disposition == "unknown").Sum(item => item.Bytes);
+}
 
 public sealed record ArtifactStorageTotals(
     long ConfiguredLiveBytes,
@@ -35,6 +53,7 @@ public sealed record LocalArtifactEntry(
     string Action)
 {
     public bool Protected { get; init; }
+    public long FileCount { get; init; }
 }
 
 public sealed record ArtifactArchiveManifest(
@@ -58,6 +77,10 @@ public sealed record ArtifactOperationResult(
 {
     public IReadOnlyList<ArtifactFamilyStorage> FamilyStorage { get; init; } = [];
     public ArtifactStorageTotals? Storage { get; init; }
+    public ArtifactCensus? Census { get; init; }
+    public bool DigestsIncluded { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyList<string> Removed { get; init; } = [];
     public Cis.Abstractions.CisOwnedStorageResult? OwnedStorage { get; init; }
     public Cis.Abstractions.CisAgentWorkResult? Work { get; init; }
     public int ExitCode => Errors.Count > 0 ? 4 : 0;

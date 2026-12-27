@@ -139,6 +139,13 @@ public sealed partial class AgentExecutionTests
         Assert.NotEqual(provider.Requests[0].WorkingDirectory, provider.Requests[1].WorkingDirectory);
         Assert.All(provider.Requests, request => Assert.NotEqual(repository.Path, request.WorkingDirectory));
         Assert.Equal(mode == "ready", result.Applied);
+        Assert.All(provider.Requests, request => Assert.Equal(!result.Applied, Directory.Exists(request.WorkingDirectory)));
+        if (result.Applied)
+        {
+            var review = result.Runs.Single(run => run.Stage == "Review");
+            Assert.Equal("implemented", repository.Git("show", "refs/cis/reviewed/" + review.RunId + ":app.txt"));
+            Assert.DoesNotContain("/agents/worktrees/", repository.Git("worktree", "list", "--porcelain").Replace('\\', '/'));
+        }
         Assert.Equal(mode == "ready" ? "implemented" : mode == "concurrent" ? "user edit" : "original", File.ReadAllText(Path.Combine(repository.Path, "app.txt")));
         if (mode == "findings") { Assert.Equal("changes-requested", result.Status); Assert.NotEmpty(result.Findings); }
         if (mode is "malformed-review" or "review-writes") Assert.Equal("review-failed", result.Status);

@@ -336,7 +336,7 @@ public sealed partial class TestingModule : ICisModule
             return 2;
         }
         var result = WithNativeCancellation(token => new MutationRunService(services.GetService<ICisNativeWorkController>(),
-            services.GetService<ICisOwnedStorageController>()).Run(options, token));
+            services.GetService<ICisOwnedStorageController>(), services.GetService<ICisNativeArtifactRetention>()).Run(options, token));
         if (format == "json") Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
         else if (format == "agent")
         {

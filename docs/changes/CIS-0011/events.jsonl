@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-26T21:56:23.0391431\u002B00:00","changeId":"CIS-0011","type":"change-created","data":{"title":"Bound verification storage and account for unclassified output","baseline":"5a5ec8ef61934a80d707dd9e07fcac34bea665a1","graphBuildId":"sha256:7db917fd36b22de77ff283faca1b53d54460a3f43d9d5cee50a5042d8f6e6c44"}}
+{"timestamp":"2026-12-26T21:56:59.2845535\u002B00:00","changeId":"CIS-0011","type":"impact-analysed","data":{"findingCount":"1","roots":"1","truncated":"false"}}
+{"timestamp":"2026-12-26T22:34:10.5531692\u002B00:00","changeId":"CIS-0011","type":"impact-analysed","data":{"findingCount":"8","roots":"5","truncated":"false"}}

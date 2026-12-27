@@ -13,30 +13,46 @@ cis:
 
 Rules apply only to immediate entries beneath the declared `.cis/local/` path. Canonical Markdown and user-managed repository files are never eligible.
 
-| Family | Path | Retain days | Keep latest | Action | Maximum bytes |
-|---|---|---:|---:|---|---:|
-| graph | .cis/local/graph | 0 | 0 | preserve | |
-| api | .cis/local/api | 0 | 0 | preserve | |
-| references | .cis/local/references | 0 | 0 | preserve | |
-| frontend | .cis/local/frontend | 0 | 0 | preserve | |
-| policy-impact | .cis/local/impact | 0 | 0 | preserve | |
-| index-cards | .cis/local/index-cards | 0 | 0 | preserve | |
-| brd-question-suggestions | .cis/local/brd/questions | 0 | 0 | preserve | |
-| context | .cis/local/context | 30 | 20 | archive | |
-| workflows | .cis/local/workflows | 30 | 20 | archive | |
-| testing | .cis/local/testing/runs | 30 | 10 | archive | |
-| mutation-runs | .cis/local/testing/mutation/cis-safety/runs | 1 | 2 | delete | 536870912 |
-| security | .cis/local/security/runs | 30 | 10 | archive | |
-| ci | .cis/local/ci | 14 | 20 | archive | |
-| diagnostics | .cis/local/diagnostics | 30 | 20 | archive | |
-| agents | .cis/local/agents | 30 | 20 | archive | |
-| generation | .cis/local/generate | 30 | 20 | archive | |
-| ai-cache | .cis/local/ai/cache | 7 | 50 | delete | |
-| ai-qualification | .cis/local/ai/qualification | 90 | 20 | archive | |
+| Family | Path | Retain days | Keep latest | Action | Maximum bytes | Maximum files |
+|---|---|---:|---:|---|---:|---:|
+| graph | .cis/local/graph | 0 | 0 | preserve | | |
+| api | .cis/local/api | 0 | 0 | preserve | | |
+| references | .cis/local/references | 0 | 0 | preserve | | |
+| frontend | .cis/local/frontend | 0 | 0 | preserve | | |
+| policy-impact | .cis/local/impact | 0 | 0 | preserve | | |
+| index-cards | .cis/local/index-cards | 0 | 0 | preserve | | |
+| brd-question-suggestions | .cis/local/brd/questions | 0 | 0 | preserve | | |
+| context | .cis/local/context | 30 | 20 | archive | | |
+| workflows | .cis/local/workflows | 30 | 20 | archive | | |
+| testing | .cis/local/testing/runs | 30 | 10 | archive | | |
+| mutation-runs | .cis/local/testing/mutation/cis-safety/runs | 1 | 2 | delete | 536870912 | 10000 |
+| mutation-legacy | .cis/local/testing/mutation/runs | 1 | 2 | delete | 536870912 | 10000 |
+| mutation-profile | .cis/local/testing/mutation/*/runs | 1 | 2 | delete | 536870912 | 10000 |
+| incremental-profile | .cis/local/testing/incremental/*/reports | 0 | 0 | preserve | | |
+| security | .cis/local/security/runs | 30 | 10 | archive | | |
+| ci | .cis/local/ci | 14 | 20 | archive | | |
+| diagnostics | .cis/local/diagnostics | 30 | 20 | archive | | |
+| agents | .cis/local/agents/runs | 0 | 0 | preserve | | |
+| agent-worktrees | .cis/local/agents/worktrees | 0 | 0 | preserve | | |
+| agent-workspaces | .cis/local/agents/workspaces | 0 | 0 | preserve | | |
+| agent-implementation | .cis/local/agents/implementation | 0 | 0 | preserve | | |
+| archive-pairs | .cis/local/artifacts/archive | 0 | 0 | preserve | 2147483648 | 200 |
+| retrieved-copies | .cis/local/artifacts/retrieved | 14 | 2 | delete | 536870912 | 10000 |
+| restore-staging | .cis/local/artifacts/restore | 14 | 2 | preserve | 536870912 | 10000 |
+| cleanup-history | .cis/local/artifacts/cleanup | 90 | 50 | delete | 16777216 | 500 |
+| generation | .cis/local/generate | 30 | 20 | archive | | |
+| ai-cache | .cis/local/ai/cache | 7 | 50 | delete | | |
+| ai-qualification | .cis/local/ai/qualification | 90 | 20 | archive | | |
 
-`Maximum bytes` is optional. A missing or empty cell means no byte budget; existing five-column profiles remain valid. Values are integer bytes, so 536870912 means 512MiB. Newest entries protected by `Keep latest` remain protected under byte pressure. Outside that allowance, age makes an entry eligible; if projected live usage is still over budget, the oldest remaining unprotected entries also become eligible before reaching that age. `preserve` never removes entries.
+## Inspect and retire output
 
-Review `cis artifacts plan --family mutation-runs --format agent` after run writers finish. It reports the bytes eligible for removal and the projected live size. If the newest two runs alone exceed 512MiB, planning reports the unmet budget and blocks cleanup; review the protected allowance or budget explicitly. The profile does not cap writes or schedule deletion. Cleanup requires a separate `cis artifacts clean --family mutation-runs --yes` after plan review. A deletion leaves hashes, not recoverable content.
+Run `cis artifacts inventory --format agent` for file counts, logical bytes and unclassified roots. Use `--under .cis/local/testing` for a breakdown and `--digests` only for integrity work. A family filter limits detailed ranking. Check scan warnings and skipped links before comparing totals. Use the existing owner association for governed paths.
+
+The optional last two columns set per-family byte and file limits. They never authorize removal. Each `*/runs` or `*/reports` template expands separately for each profile, including retired profiles. An explicit path takes precedence. Current summaries, required reports, recovery controls and unresolved work stay protected. A successful governed mutation can retire up to four known settled, superseded runs under delegated cleanup. Manual deletion still requires a reviewed plan and `--yes`. Archive pairs and recovery staging require an owner decision when over budget. Review retrieval copies before cleanup and preserve unique edits separately.
+
+Older five- and six-column profiles remain valid. On this repository `mutation-runs` continues to target the safety profile. `mutation-legacy` covers the flat layout. In starter profiles the existing `mutation-runs` stays flat. For other current profiles, use `mutation-profile-<id>`. The `agents` family addresses run receipts. Worktrees, workspaces and implementation snapshots are separately protected. Use Git to retire verified applied worktrees. Never delete the agents umbrella by age.
+
+Age or pressure can select only unprotected entries. Where eligible entries coexist with a protected overage, the plan warns that the remaining data still exceeds the limit. Where there is nothing eligible, review the owner budget. The census includes unknown paths which cannot satisfy a cleanup target without a specific owner decision. Registered external scratch is accounted for by the owner inventory outside the local census.
 
 Diagnostic and iteration artifacts are transient. Keep a native failing report and
 only the context needed to investigate an open issue. Delete successful canary

@@ -246,6 +246,31 @@ public sealed partial class MutationRunServiceTests
         }
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ScratchRecoveryRequiresConfirmedStopAndExactOwnerEvenAfterExpiry(bool stopped, bool inScope)
+    {
+        if (OperatingSystem.IsLinux()) return; // Local .tmp layout, including Windows.
+        using var fixture = new Target();
+        var storage = fixture.Full(MutationRunService.LocalRoot);
+        var path = Path.Combine(storage, inScope ? ".tmp" : "another", new string('A', 22));
+        Directory.CreateDirectory(path);
+        var other = Path.Combine(storage, ".tmp", new string('B', 22));
+        Directory.CreateDirectory(other);
+        var marker = Path.Combine(storage, "native-scratch.json");
+        File.WriteAllText(marker, JsonSerializer.Serialize(new
+        {
+            path, untilUtc = DateTimeOffset.UtcNow.AddHours(-2), safelyStopped = stopped
+        }));
+        var result = fixture.Run();
+        Assert.Equal(stopped && inScope, result.ExitCode == 0);
+        Assert.Equal(!stopped || !inScope, Directory.Exists(path));
+        Assert.Equal(!stopped || !inScope, File.Exists(marker));
+        Assert.True(Directory.Exists(other));
+    }
+
     [Fact]
     public void ExplicitNativeTemporaryDirectoryOverridesArePreserved()
     {

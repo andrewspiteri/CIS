@@ -18,6 +18,7 @@ public sealed class ArtifactsModule : ICisModule
         services.AddSingleton(provider => new ArtifactRetentionService(provider.GetRequiredService<ICisRepositoryContextResolver>(),
             nativeWorkFactory: () => provider.GetService<ICisNativeWorkController>(),
             ownedStorageFactory: () => provider.GetService<ICisOwnedStorageController>()));
+        services.AddSingleton<ICisNativeArtifactRetention>(provider => provider.GetRequiredService<ArtifactRetentionService>());
         services.AddSingleton<ICisRepositoryDoctorCheck, ArtifactDoctorCheck>();
     }
 
@@ -35,11 +36,15 @@ public sealed class ArtifactsModule : ICisModule
         commands.Add(root);
     }
 
-    private static Command Read(string name, string description, Func<string, string?, CisNativeWorkOptions?, ArtifactOperationResult> action)
+    private static Command Read(string name, string description, Func<string, string?, CisNativeWorkOptions?, bool, string?, ArtifactOperationResult> action)
     {
         var command = new Command(name, description); var repo = Repo(); var family = new Option<string?>("--family"); var format = Format();
+        var digests = new Option<bool>("--digests") { Description = "Read payloads to include exact entry digests." };
+        var under = new Option<string?>("--under") { Description = "Break down a directory below .cis/local by immediate child." };
+        command.Options.Add(digests); command.Options.Add(under);
         command.Options.Add(repo); command.Options.Add(family); command.Options.Add(format); var work = AddWorkOptions(command);
-        command.SetAction(parse => Render(action(parse.GetValue(repo)!, parse.GetValue(family), work.Read(option => parse.GetValue(option))), parse.GetValue(format)!));
+        command.SetAction(parse => Render(action(parse.GetValue(repo)!, parse.GetValue(family), work.Read(option => parse.GetValue(option)),
+            parse.GetValue(digests), parse.GetValue(under)), parse.GetValue(format)!));
         return command;
     }
 
@@ -91,7 +96,15 @@ public sealed class ArtifactsModule : ICisModule
                 if (owned.Storage is { } usage) Console.WriteLine($"ownedBytes={usage.OwnedBytes};protectedOwnedBytes={usage.ProtectedBytes};reservedOwnedBytes={usage.ReservedBytes};remainingOwnedBytes={usage.RemainingBytes};maximumOwnedBytes={usage.MaximumBytes};restorationBytes={usage.RestorationBytes};storageOwner={usage.AuthorityRepositoryId}/{usage.ChangeId}/{usage.OwnerTaskId};ceilingReference={Clean(usage.CeilingReference)}");
             }
             if (result.Work?.Work is { } accounting) Console.WriteLine($"workOwner={accounting.AuthorityRepositoryId}/{accounting.ChangeId}/{accounting.OwnerTaskId};consumedMilliseconds={accounting.Task?.ConsumedMilliseconds};reservedMilliseconds={accounting.Task?.ReservedMilliseconds};remainingMilliseconds={accounting.Task?.RemainingMilliseconds};usedAttempts={accounting.Task?.UsedAttempts}");
-            foreach (var usage in result.FamilyStorage) Console.WriteLine($"family={Clean(usage.Family)};liveBytes={usage.LiveBytes};protectedBytes={usage.ProtectedBytes};candidateBytes={usage.CandidateBytes};plannedLiveBytes={usage.PlannedLiveBytes};maximumBytes={usage.MaximumBytes};budgetExceeded={usage.BudgetExceeded.ToString().ToLowerInvariant()};budgetBlocked={usage.BudgetBlocked.ToString().ToLowerInvariant()}");
+            if (result.Census is { } census)
+            {
+                Console.WriteLine($"scope={Clean(census.Scope)};files={census.Files};logicalBytes={census.Bytes};unknownBytes={census.UnknownBytes};freeBytes={census.AvailableFreeBytes};complete={census.Complete.ToString().ToLowerInvariant()};linksSkipped={census.SkippedLinks};digests={result.DigestsIncluded.ToString().ToLowerInvariant()}");
+                foreach (var item in census.Usage)
+                    Console.WriteLine($"root={Clean(item.Root)};family={Clean(item.Family ?? "")};disposition={item.Disposition};files={item.Files};bytes={item.Bytes}");
+            }
+            foreach (var warning in result.Warnings) Console.WriteLine($"warning={Clean(warning)}");
+            foreach (var removed in result.Removed) Console.WriteLine($"removed={Clean(removed)}");
+            foreach (var usage in result.FamilyStorage) Console.WriteLine($"family={Clean(usage.Family)};liveBytes={usage.LiveBytes};protectedBytes={usage.ProtectedBytes};candidateBytes={usage.CandidateBytes};plannedLiveBytes={usage.PlannedLiveBytes};maximumBytes={usage.MaximumBytes};liveFiles={usage.LiveFiles};candidateFiles={usage.CandidateFiles};maximumFiles={usage.MaximumFiles};budgetExceeded={usage.BudgetExceeded.ToString().ToLowerInvariant()};budgetBlocked={usage.BudgetBlocked.ToString().ToLowerInvariant()}");
             foreach (var entry in result.Entries) Console.WriteLine($"entry={Clean(entry.Path)};family={Clean(entry.Family)};kind={entry.Kind};bytes={entry.SizeBytes};candidate={entry.Candidate.ToString().ToLowerInvariant()};protected={entry.Protected.ToString().ToLowerInvariant()};action={entry.Action};digest={entry.Digest}");
             foreach (var archive in result.Archives) Console.WriteLine($"archive={archive.ArchiveId};family={Clean(archive.Family)};entries={archive.Entries.Count};digest={archive.ZipDigest};path={Clean(archive.ZipPath)}");
             foreach (var output in result.Outputs) Console.WriteLine($"output={Clean(output)}");
@@ -103,11 +116,18 @@ public sealed class ArtifactsModule : ICisModule
             if (result.Storage is { } storage) Console.WriteLine($"Configured live entries: {storage.ConfiguredLiveBytes} bytes; artifact management: {storage.ManagementBytes} bytes (including {storage.ArchiveBytes} archive bytes); total reported: {storage.TotalReportedBytes} bytes.");
             if (result.OwnedStorage is { } owned)
                 Console.WriteLine(owned.Storage is { } ownedUsage
-                    ? $"Owner storage: {ownedUsage.OwnedBytes} physical bytes, {ownedUsage.ProtectedBytes} protected, {ownedUsage.ReservedBytes} reserved, {ownedUsage.RemainingBytes} remaining; ceiling {ownedUsage.MaximumBytes}, restoration reserve {ownedUsage.RestorationBytes}. {ownedUsage.Coverage}"
+                    ? $"Owner storage: {ownedUsage.OwnedBytes} logical bytes, {ownedUsage.ProtectedBytes} protected, {ownedUsage.ReservedBytes} reserved, {ownedUsage.RemainingBytes} remaining; ceiling {ownedUsage.MaximumBytes}, restoration reserve {ownedUsage.RestorationBytes}. {ownedUsage.Coverage}"
                     : $"Owner storage: {owned.Status}; {(owned.Required ? "resolve the canonical owner and finite allocation" : "unaccounted diagnostic coverage")}.");
-            foreach (var usage in result.FamilyStorage.Where(usage => usage.MaximumBytes is not null))
-                Console.WriteLine($"- {usage.Family}: {usage.LiveBytes} live bytes; {usage.CandidateBytes} eligible bytes; {usage.PlannedLiveBytes} bytes after the plan; budget {usage.MaximumBytes} bytes{(usage.BudgetBlocked ? "; BLOCKED by protected entries" : "")}.");
-            foreach (var entry in result.Entries) Console.WriteLine($"- {entry.Family}: {entry.Path}; {entry.SizeBytes} bytes; {entry.Action}; {entry.Digest[..12]}");
+            if (result.Census is { } census)
+            {
+                Console.WriteLine($"{census.Scope}: {census.Files:N0} files, {census.Bytes:N0} logical bytes, {census.UnknownBytes:N0} unclassified bytes, {census.SkippedLinks} links skipped. Free bytes on volume: {census.AvailableFreeBytes:N0}.");
+                foreach (var item in census.Usage)
+                    Console.WriteLine($"- {item.Root} ({item.Family ?? "unconfigured"}, {item.Disposition}) {item.Files:N0} files, {item.Bytes:N0} bytes");
+            }
+            foreach (var warning in result.Warnings) Console.WriteLine($"WARNING: {warning}");
+            foreach (var usage in result.FamilyStorage.Where(usage => usage.MaximumBytes is not null || usage.MaximumFiles is not null))
+                Console.WriteLine($"- {usage.Family}: {usage.LiveBytes} live bytes; {usage.CandidateBytes} eligible bytes; {usage.PlannedLiveBytes} bytes after the plan; budget {usage.MaximumBytes} bytes, {usage.MaximumFiles} files{(usage.BudgetBlocked ? "; BLOCKED by protected entries" : "")}.");
+            foreach (var entry in result.Entries) Console.WriteLine($"- {entry.Family}: {entry.Path}; {entry.SizeBytes} bytes; {entry.Action}; {(entry.Digest.Length >= 12 ? entry.Digest[..12] : "digest omitted")}");
             foreach (var error in result.Errors) Console.WriteLine($"ERROR: {error}");
         }
         else { Console.Error.WriteLine("Unsupported format. Use human, json, or agent."); return 2; }

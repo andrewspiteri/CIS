@@ -18,15 +18,16 @@ public sealed partial class DefinitionWizardTests
         var businessPath = Path.Combine(sources.Path, "Supplied BRD.md");
         var technicalPath = Path.Combine(sources.Path, "Supplied Technical Intent.md");
         File.WriteAllText(businessPath, AuthoritativeBusinessSource);
-        var technical = AuthoritativeTechnicalSource.Replace(
+        var originalTechnical = AuthoritativeTechnicalSource.ReplaceLineEndings("\n");
+        var technical = originalTechnical.Replace(
             "#### Decision closure\nNo open technical decisions remain. All technical choices are closed for the current phase.",
             """
             #### Open technical decisions
             | ID | Decision | Required before | Status | Resolution |
             | --- | --- | --- | --- | --- |
             | TI-DEC-900 | Select the current-phase rollback owner. | Before rollout | Open | An accountable owner has not been selected. |
-            """, StringComparison.Ordinal);
-        Assert.NotEqual(AuthoritativeTechnicalSource, technical);
+            """.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.NotEqual(originalTechnical, technical);
         if (missingPrimaryStore)
             technical = technical.Replace("| Persistence | The primary data store is PostgreSQL. |\n", "", StringComparison.Ordinal);
         File.WriteAllText(technicalPath, technical);

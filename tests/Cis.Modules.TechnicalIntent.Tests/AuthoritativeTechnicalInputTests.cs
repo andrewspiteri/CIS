@@ -8,7 +8,7 @@ namespace Cis.Modules.TechnicalIntent.Tests;
 
 public sealed partial class TechnicalIntentWorkflowTests
 {
-    private const string SuppliedTechnicalDirection = """
+    private static readonly string SuppliedTechnicalDirection = """
 # Supplied product direction
 
 #### Business baseline
@@ -60,7 +60,7 @@ No cloud services are required. Preserve the 45 seconds timeout default and its 
 
 #### Decision closure
 No open technical decisions remain. All technical choices are closed for the current phase.
-""";
+""".ReplaceLineEndings("\n");
 
     private static string SelectTechnicalDirection(WorkspaceEnvironment environment, string content)
     {

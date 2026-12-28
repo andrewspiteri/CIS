@@ -239,27 +239,33 @@ public sealed class EngineeringAdoptionTests
         Assert.Contains(doctor.InspectScopedDocumentationStory(repo.Context, [output]), finding => finding.Code == "CIS-ENGINEERING-001");
     }
 
-    [Fact]
-    public void ScopedBackendAlignmentKeepsProjectOwnershipAndVerifiedSuiteAuthority()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScopedBackendAlignmentKeepsProjectOwnershipAndVerifiedSuiteAuthority(bool useSourceOutputs)
     {
         using var repo = new Fixture();
         Assert.Equal(0, new RepositoryInitializer().Initialize(new(repo.Path, "docs", false, true)).ExitCode);
         const string product = "docs/specs/product-intent-spec.md";
         const string profile = "docs/references/test-suite-profile.md";
         const string ownership = "docs/references/repository-profile.md";
-        const string source = "src/Library/Library.csproj";
-        const string tests = "tests/Library.Tests/Library.Tests.csproj";
+        const string libraryProject = "src/Library/Library.csproj";
+        const string testProject = "tests/Library.Tests/Library.Tests.csproj";
+        const string librarySource = "src/Library/Controls/Rule.cs";
+        const string testSource = "tests/Library.Tests/RuleTests.cs";
         const string other = "source-inputs/VERIFY_BUNDLE.py";
-        string[] outputs = [source, tests, profile];
+        string[] outputs = useSourceOutputs ? [librarySource, testSource, profile] : [libraryProject, testProject, profile];
         repo.Write(product, repo.Read(product) + "\n## Maintainer workspace directions\n\nKeep this product context.\n");
         repo.Write(other, "print('retained verification')\n");
-        repo.Write(source, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-        repo.Write(tests, """
+        repo.Write(libraryProject, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write(testProject, """
             <Project Sdk="Microsoft.NET.Sdk">
               <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" /></ItemGroup>
               <ItemGroup><PackageReference Include="MSTest.TestFramework" Version="4.5.1" /></ItemGroup>
             </Project>
             """);
+        repo.Write(librarySource, "public static class Rule { }\n");
+        repo.Write(testSource, "public sealed class RuleTests { }\n");
         var adoptedProfile = repo.Read(profile).Replace("status: Active", "status: \"Active\"", StringComparison.Ordinal) + "\n"
             + "| contracts-unit | Library | unit | MSTest | dotnet test tests/Library.Tests/Library.Tests.csproj | . | trx | "
             + ".cis/local/testing/results/unit.trx | - | - | .NET 10 SDK | contract changes | local | retain-on-failure |\n";
@@ -291,16 +297,37 @@ public sealed class EngineeringAdoptionTests
         Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, [.. outputs, other], hasVerifiedNativeUnitWorkflow: true),
             finding => finding.Code == "CIS-ENGINEERING-004" && finding.Evidence.Any(path => path.EndsWith(": source-inputs", StringComparison.Ordinal)));
 
+        if (useSourceOutputs)
+        {
+            const string neighboringSource = "tests/Library.TestsExtra/UnrelatedTests.cs";
+            repo.Write(neighboringSource, "public sealed class UnrelatedTests { }\n");
+            var missingTestOutput = doctor.InspectScopedBackendStory(repo.Context,
+                [librarySource, neighboringSource, profile], hasVerifiedNativeUnitWorkflow: true);
+            Assert.Contains(missingTestOutput, finding => finding.Code == "CIS-ENGINEERING-002"
+                && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
+        }
+
         repo.Write(profile, adoptedProfile.Replace("status: \"Active\"", "status: \"Draft\"", StringComparison.Ordinal));
         Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true),
             finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(profile, StringComparison.Ordinal)));
         Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, [.. outputs, "../outside"], hasVerifiedNativeUnitWorkflow: true),
             finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
 
+        var adoptedPolicy = repo.Read(EngineeringAssessmentService.PolicyPath);
         repo.Write(EngineeringAssessmentService.PolicyPath,
             """{"schemaVersion":1,"requireTaskCompletion":true,"minimumCoverageLines":94}""");
         Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true),
             finding => finding.Code == "CIS-ENGINEERING-001");
+
+        if (useSourceOutputs)
+        {
+            repo.Write(profile, adoptedProfile);
+            repo.Write(EngineeringAssessmentService.PolicyPath, adoptedPolicy);
+            repo.Write("tests/Library.Tests/Comparison.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            var ambiguousTestOutput = doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true);
+            Assert.Contains(ambiguousTestOutput, finding => finding.Code == "CIS-ENGINEERING-002"
+                && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
+        }
     }
 
     [Fact]

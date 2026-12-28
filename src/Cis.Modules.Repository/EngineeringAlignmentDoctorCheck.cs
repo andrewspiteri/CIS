@@ -63,13 +63,33 @@ public sealed class EngineeringAlignmentDoctorCheck(RepositoryInitializer initia
             return Inspect(context);
         var projects = new RepositoryClassifier().Classify(context.RepositoryPath).Components
             .Where(component => component.Languages.Contains("csharp", StringComparer.Ordinal)
-                && component.Evidence.Any(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && IsStoryOutput(path, outputs)))
+                && component.Evidence.Any(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)))
             .ToArray();
-        if (!projects.Any(component => component.Roles.Contains("test-automation", StringComparer.Ordinal))
-            || !projects.Any(component => component.Roles.Contains("shared-library", StringComparer.Ordinal)))
+        var storyProjects = projects.Where(component => component.Evidence.Any(path =>
+                path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && IsStoryOutput(path, outputs)))
+            .Concat(outputs.Where(path => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                .Select(path => FindSourceProject(context, path, projects))
+                .OfType<RepositoryComponentClassification>())
+            .ToArray();
+        if (!storyProjects.Any(component => component.Roles.Contains("test-automation", StringComparer.Ordinal))
+            || !storyProjects.Any(component => component.Roles.Contains("shared-library", StringComparer.Ordinal)))
             return Inspect(context);
         var hasUnitProfile = hasVerifiedNativeUnitWorkflow && HasActiveStoryTestProfile(context, outputs);
         return Inspect(context, new StoryScope(outputs, Backend: true, VerifiedNativeUnit: hasUnitProfile));
+    }
+
+    private static RepositoryComponentClassification? FindSourceProject(CisRepositoryContext context, string path,
+        IReadOnlyList<RepositoryComponentClassification> projects)
+    {
+        if (!IsRegularExistingFile(context, path)) return null;
+        var source = Path.GetFullPath(path, context.RepositoryPath);
+        // Containing roots form an ancestry chain. Two projects at the closest root leave ownership ambiguous.
+        var closest = projects.Where(project =>
+                CisPathSafety.TryResolveUnderRoot(context.RepositoryPath, project.Root, out var root, allowRoot: true)
+                && CisPathSafety.IsUnderRoot(root, source))
+            .GroupBy(project => project.Root, StringComparer.FromComparison(CisPathSafety.PlatformComparison))
+            .MaxBy(group => group.Key.Length);
+        return closest?.Count() == 1 ? closest.Single() : null;
     }
 
     private IReadOnlyList<CisRepositoryDoctorFinding> Inspect(CisRepositoryContext context, StoryScope? scope)

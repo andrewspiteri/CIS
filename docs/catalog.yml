@@ -2806,3 +2806,23 @@ documents:
     type: implementation-plan
     status: active
     authority: derived
+  - id: change-impact-studio:change:cis-0006:proposal
+    path: docs/changes/CIS-0006/proposal.md
+    type: change-proposal
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0006:task:work-001
+    path: docs/changes/CIS-0006/agent-tasks/WORK-001.md
+    type: agent-task
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0006:plan
+    path: docs/changes/CIS-0006/plan.md
+    type: delivery-plan
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0006:verification
+    path: docs/changes/CIS-0006/verification.md
+    type: verification-record
+    status: draft
+    authority: canonical

@@ -846,6 +846,12 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
     private static string Cell(string value) => value.Replace('|', '/').Replace("\r", " ").Replace("\n", " ").Trim();
 
     public string ReadTaskDigest(string repositoryPath, string changeId, string taskId)
+        => ReadTaskDigestCore(repositoryPath, changeId, taskId, allowRetainedAccounting: false);
+
+    public string ReadRetainedAccountingTaskDigest(string repositoryPath, string changeId, string taskId)
+        => ReadTaskDigestCore(repositoryPath, changeId, taskId, allowRetainedAccounting: true);
+
+    private string ReadTaskDigestCore(string repositoryPath, string changeId, string taskId, bool allowRetainedAccounting)
     {
         var change = _changes.Read(repositoryPath, changeId)
             ?? throw new InvalidDataException("Change dossier was not found for task review.");
@@ -858,7 +864,30 @@ public sealed partial class PlanningService : ICisEngineeringTaskContractReader
             var authority = OutcomeAuthority(change) ?? throw new InvalidDataException("The outcome authorization is missing.");
             if (OutcomeSeedReadiness(task, plan.WorkItems) is { } seed)
                 throw new InvalidDataException(seed);
-            if (OutcomeTaskValidationAuthority(authority, task, allowHistorical: false) is null)
+            if (allowRetainedAccounting)
+            {
+                // Hydration may read authored imported lists. Historical accounting
+                // cannot silently replace the retained canonical executable contract.
+                var retainedPath = OutcomePlanPath(change);
+                if (CisPathSafety.ContainsReparsePoint(change.RepositoryPath, retainedPath)
+                    || new FileInfo(retainedPath).Length > CisOutcomeAuthority.MaximumBytes)
+                {
+                    throw new InvalidDataException("The retained canonical accounting contract is unsafe or exceeds its existing metadata bound.");
+                }
+                byte[] retainedBytes = File.ReadAllBytes(retainedPath);
+                if (retainedBytes.Length > CisOutcomeAuthority.MaximumBytes)
+                {
+                    throw new InvalidDataException("The retained canonical accounting contract exceeds its existing metadata bound.");
+                }
+                var retained = JsonSerializer.Deserialize<OutcomePlan>(retainedBytes, OutcomeJson)
+                    ?.WorkItems.SingleOrDefault(item => item.Id == taskId)
+                    ?? throw new InvalidDataException("The retained canonical accounting contract is missing.");
+                if (OutcomeTaskDigest(retained) != OutcomeTaskDigest(task))
+                {
+                    throw new InvalidDataException("The retained accounting contract changed; preserve its original authored contract and canonical row.");
+                }
+            }
+            if (OutcomeTaskValidationAuthority(authority, task, allowHistorical: allowRetainedAccounting) is null)
                 throw new InvalidDataException("The selected task's scope requires targeted authorization.");
             var digest = OutcomeTaskDigest(task);
             if (task.RequirementIds.Count > 0 && ReadPlan(change).Source is { } source)

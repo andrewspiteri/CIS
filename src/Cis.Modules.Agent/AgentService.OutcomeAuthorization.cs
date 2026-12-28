@@ -69,7 +69,7 @@ public sealed partial class AgentService
     }
 
     private void ValidateOutcomeTaskEligibility(CisRepositoryContext context, CisOutcomeAuthorization authorization,
-        string taskText, List<string> diagnostics, bool accountingOnly, bool nativeVerification)
+        string taskText, List<string> diagnostics, bool accountingOnly, bool nativeVerification, bool retainedAccountingOwner = false)
     {
         if (!accountingOnly || nativeVerification)
             foreach (var readiness in _readinessChecks.Select(check => check.Evaluate(context.RepositoryPath))
@@ -86,7 +86,14 @@ public sealed partial class AgentService
         var taskId = Header(taskText, "task_id");
         if (taskId is null) { diagnostics.Add("ERROR: A derived task needs its canonical task identity."); return; }
         var task = ReadOutcomeTask(context, authorization, taskId, requireReadiness: !accountingOnly || nativeVerification);
-        ValidateOutcomeTaskScope(authorization, task);
+        try
+        {
+            ValidateOutcomeTaskScope(authorization, task);
+        }
+        catch (InvalidDataException) when (retainedAccountingOwner && accountingOnly && !nativeVerification)
+        {
+            ValidateRetainedAccountingOwnerScope(context, authorization, task);
+        }
         foreach (var (header, field) in new[] { ("task_type", "taskTypeKey"), ("task_type_version", "taskTypeVersion"),
             ("parent_id", "parentId"), ("work_owner_task_id", "workOwnerTaskId"), ("instance_key", "instanceKey") })
         {
@@ -126,6 +133,48 @@ public sealed partial class AgentService
                 || !string.Equals(CisFrontMatter.Read(content, "gate_status"), "Approved", StringComparison.OrdinalIgnoreCase))
                 diagnostics.Add("ERROR: The selected UI work still needs its applicable design approval.");
         }
+    }
+
+    private void ValidateRetainedAccountingOwnerScope(CisRepositoryContext context,
+        CisOutcomeAuthorization authorization, JsonElement task)
+    {
+        var taskId = task.GetProperty("id").GetString()
+            ?? throw new InvalidDataException("Retained accounting needs the exact canonical task identity.");
+        var status = task.TryGetProperty("status", out var state) ? state.GetString() : null;
+        if (status is not ("Complete" or "Decomposed")
+            || task.TryGetProperty("parentId", out var parent) && parent.ValueKind != JsonValueKind.Null
+            || task.TryGetProperty("workOwnerTaskId", out var declaredOwner) && declaredOwner.ValueKind != JsonValueKind.Null
+                && declaredOwner.GetString() != taskId)
+        {
+            throw new InvalidDataException("Historical accounting applies only to an unchanged completed or decomposed root owner; reconcile unfinished execution scope through the existing plan route.");
+        }
+
+        // No identity projection: require the exact already-persisted root binding.
+        // The ledger mutation still checks its revision, current allocation decision,
+        // finite outer limits, protected reservations, restoration and prior costs.
+        var retained = _workLedger.Read(context, authorization.ChangeId, taskId);
+        if (retained.Errors.Count != 0 || retained.Work is not { Task: not null } existing
+            || existing.TaskId != taskId || existing.OwnerTaskId != taskId
+            || existing.OutcomeAuthorizationId != authorization.Id)
+        {
+            throw new InvalidDataException("Historical accounting cannot establish a new root, transfer an owner or replace its original outcome binding.");
+        }
+
+        if (existing.OriginalAuthorizationDigest is not { Length: > 0 } originalDigest
+            || originalDigest != authorization.Digest
+                && !authorization.History.Any(revision => revision.Digest == originalDigest))
+        {
+            throw new InvalidDataException("Historical accounting requires the existing owner's original approved outcome revision; restore its retained authorization history.");
+        }
+
+        if (_taskContracts is null)
+        {
+            throw new InvalidDataException("The planning task-contract provider is required to validate retained accounting authority.");
+        }
+
+        // Planning reads the retained authored contract and resolves only a real,
+        // validated authorization revision. This digest never authorizes execution.
+        _ = _taskContracts.ReadRetainedAccountingTaskDigest(context.RepositoryPath, authorization.ChangeId, taskId);
     }
 
     private string CaptureSelectedTaskAuthority(CisRepositoryContext context, string changeId, string taskId)

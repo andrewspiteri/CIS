@@ -26,6 +26,9 @@ public sealed record EngineeringDefaultsPolicy(int SchemaVersion, bool RequireTa
 public interface ICisEngineeringTaskContractReader
 {
     string ReadTaskDigest(string repositoryPath, string changeId, string taskId);
+    /// <summary>Validates a retained contract for accounting only; grants no execution authority.</summary>
+    string ReadRetainedAccountingTaskDigest(string repositoryPath, string changeId, string taskId)
+        => throw new InvalidDataException("Retained accounting contract validation is unavailable; load the existing planning task-contract provider.");
     IReadOnlyList<string> ValidateTaskType(string repositoryPath, string key, string version, string category)
         => ["Task type validation is unavailable; load the existing planning task-type provider."];
     IReadOnlyList<CisTaskTypeDefinition> ReadTaskTypes(string repositoryPath) => [];

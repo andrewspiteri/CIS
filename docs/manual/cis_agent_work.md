@@ -116,6 +116,16 @@ The first allocation supplies:
 
 Updates preserve consumption, reservations, restoration capacity, history, and applicable fixed limits. Delegated redistribution must fit the authorized outer allowance. Under legacy fixed-task authority, only the original allocation authority may grant an eligible new root task capacity from unallocated time and logical attempts without altering existing fixed caps. Under delegated outcome authority, the authorized controller distributes that capacity. Neither route clears another owner's holds. A new filename, task decomposition, provider, profile, or source fingerprint cannot create another allowance for the same containing work.
 
+An approved outcome amendment can change a task's scope basis while its completed
+or decomposed accounting root keeps its original contract. For `allocate` and
+`amend-time`, CIS can validate that exact already allocated root against its real
+retained authorization history. Its original owning grant must still be present,
+and its authored contract and canonical row must agree. This does not refresh the
+root's execution scope, create another owner or move earlier costs. Current
+allocation authority, revisions, containing limits, protected restoration and
+independent holds still apply. A current-bound eligible child can use its existing
+inherited owner; historical authority alone cannot start new work.
+
 An ordinary update cannot reduce a task's protected restoration reserve, even when `fixed` is `false` and `allowRedistribution` is `true`. Repeat the existing `restorationSeconds` when updating that task. A lower value, including an omitted field that defaults to zero while a nonzero reserve exists, is rejected with an actionable error. Transfer only unreserved capacity; task consumption, active reservations, and the containing-change reserve remain protected.
 
 This example is synthetic. Replace its values and decision references with the actual authorized allocation, existing task identity, and controller. It does not establish a production allowance.

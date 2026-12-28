@@ -37,7 +37,8 @@ public sealed partial class AgentService
                 return WorkFailure(["Accounting-only first use requires a finite Storage policy with MaximumBytes and explicit owned Roots; a storage-ceiling reference alone grants no capacity."]);
             if (request.Tasks is null || request.Tasks.Count is < 1 or > 1000)
                 return WorkFailure(["Supply a bounded list of canonical task allocations."]);
-            var identities = request.Tasks.Select(task => WorkIdentity(context, changeId, task.TaskId, diagnostics, accountingOnly: true)).ToArray();
+            var identities = request.Tasks.Select(task => WorkIdentity(context, changeId, task.TaskId, diagnostics,
+                accountingOnly: true, retainedAccountingOwner: true)).ToArray();
             if (diagnostics.Count > 0 || identities.Any(identity => identity is null)) return WorkFailure(diagnostics);
             var canonical = identities.Select(identity => identity!).ToArray();
             request = request with { Tasks = request.Tasks.Select((task, index) => task with { TaskId = canonical[index].TaskId }).ToArray() };
@@ -461,7 +462,7 @@ public sealed partial class AgentService
     }
 
     private CisAgentWorkIdentity? WorkIdentity(CisRepositoryContext context, string changeId, string taskId,
-        List<string> diagnostics, bool accountingOnly = false, bool nativeVerification = false)
+        List<string> diagnostics, bool accountingOnly = false, bool nativeVerification = false, bool retainedAccountingOwner = false)
     {
         if (!WorkId(changeId) || !WorkId(taskId))
         { diagnostics.Add("ERROR: Work ownership requires safe canonical change and task identities."); return null; }
@@ -487,7 +488,8 @@ public sealed partial class AgentService
         if (taskPath is null) { diagnostics.Add("ERROR: No canonical approved task was found for work ownership: " + taskId); return null; }
         var bytes = 0;
         var task = ReadAuthorityArtifact(context, Relative(context.RepositoryPath, taskPath), ref bytes).Content;
-        ValidateTaskEligibility(context, changeId, task, diagnostics, accountingOnly: accountingOnly, nativeVerification: nativeVerification);
+        ValidateTaskEligibility(context, changeId, task, diagnostics, accountingOnly: accountingOnly,
+            nativeVerification: nativeVerification, retainedAccountingOwner: retainedAccountingOwner);
         var canonicalTask = (FrontMatter(task, "task_id") ?? Path.GetFileNameWithoutExtension(taskPath)).ToUpperInvariant();
         var outcome = CisOutcomeAuthority.Read(context, changeId);
         string? ParentOf(string content)

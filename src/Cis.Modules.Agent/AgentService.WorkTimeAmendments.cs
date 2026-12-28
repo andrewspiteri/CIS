@@ -11,7 +11,8 @@ public sealed partial class AgentService
         if (context is null) return WorkFailure(diagnostics);
         try
         {
-            var identity = WorkIdentity(context, changeId, taskId, diagnostics, accountingOnly: true);
+            var identity = WorkIdentity(context, changeId, taskId, diagnostics,
+                accountingOnly: true, retainedAccountingOwner: true);
             if (identity is null || diagnostics.Count > 0) return WorkFailure(diagnostics);
             var request = ReadWorkInput<CisAgentWorkTaskTimeAmendmentRequest>(context, inputPath);
             return CurrentWorkView(context, _workLedger.AmendTaskTime(context, identity, request, actor, reason),

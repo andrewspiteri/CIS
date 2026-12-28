@@ -2593,11 +2593,13 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
         catch (JsonException) { return null; }
     }
     private void ValidateTaskEligibility(CisRepositoryContext context, string changeId, string taskText, List<string> diagnostics,
-        IReadOnlyDictionary<string, AgentAuthorityArtifact>? snapshots = null, bool accountingOnly = false, bool nativeVerification = false)
+        IReadOnlyDictionary<string, AgentAuthorityArtifact>? snapshots = null, bool accountingOnly = false,
+        bool nativeVerification = false, bool retainedAccountingOwner = false)
     {
         if (CisOutcomeAuthority.Read(context, changeId) is { } outcome)
         {
-            ValidateOutcomeTaskEligibility(context, outcome, taskText, diagnostics, accountingOnly, nativeVerification);
+            ValidateOutcomeTaskEligibility(context, outcome, taskText, diagnostics, accountingOnly,
+                nativeVerification, retainedAccountingOwner);
             return;
         }
         var total = 0;

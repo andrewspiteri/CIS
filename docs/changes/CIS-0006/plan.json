@@ -1,0 +1,65 @@
+{
+  "authorizationId": "change-impact-studio:CIS-0006:outcome:bbcc7d83cdda489a81fa79581fbf75e4",
+  "actor": "Codex",
+  "workItems": [
+    {
+      "id": "WORK-001",
+      "category": "backend",
+      "complexity": "medium",
+      "parentId": null,
+      "taskPath": "agent-tasks/WORK-001.md",
+      "title": "Repair retained historical accounting-owner updates",
+      "requirementIds": [],
+      "impactIds": [],
+      "dependsOn": [],
+      "acceptanceCriteria": "Current approved allocation/amend-time updates an unchanged previously self-bound Complete/Decomposed historical root via genuine retained authority, without relaxing direct/story/native execution, changing contracts/ancestry, creating a root/child grant, resetting consumption or weakening current outer limits,controller,revision,reservation/restoration/hold checks. Use existing Plan contract validation and ledger; no new accounting mechanism. Build exact candidate and install/prove the authorized consumer allocation, retaining rollback and all historical evidence.",
+      "validation": "Add focused existing service/controller regressions for genuine historical Complete/Decomposed roots and negative changed/missing authority/contract/binding/unallocated child or root cases, current execution refusal and current-child continuation. Run affected Agent ledger/outcome/amendment and Plan lifecycle/contract tests, scoped formatting/build, independent source review. Package/install exact verified candidate and retry only the retained consumer allocation with fresh revision. Include docs and exact measured costs; no broad suite or tooling campaign.",
+      "status": "ReadyForReview",
+      "taskTypeKey": "core.legacy",
+      "taskTypeVersion": "1.0",
+      "approvalGate": "none",
+      "targets": [],
+      "decisionIds": [],
+      "negativeCriteria": [],
+      "requiredOutputs": [],
+      "frontendType": null,
+      "storyId": null,
+      "instanceKey": "outcome:945227df317e4584ba89e8d0cc8120f0",
+      "workOwnerTaskId": null,
+      "authorizationScopeIds": [
+        "historical-accounting"
+      ],
+      "authorizationScopeBasis": "sha256:329288a12aa00c37537276c6b6752cd39fa8036da16367661841c0f76a67e06e",
+      "workPaths": [
+        "src/Cis.Abstractions/CisEngineeringContracts.cs",
+        "src/Cis.Modules.Plan/PlanningService.cs",
+        "src/Cis.Modules.Agent/AgentService.WorkControl.cs",
+        "src/Cis.Modules.Agent/AgentService.WorkTimeAmendments.cs",
+        "src/Cis.Modules.Agent/AgentService.cs",
+        "src/Cis.Modules.Agent/AgentService.OutcomeAuthorization.cs",
+        "tests/Cis.Modules.Agent.Tests",
+        "tests/Cis.Modules.Plan.Tests",
+        "docs/changes/CIS-0006",
+        "docs/manual/cis_agent_work.md"
+      ],
+      "assignee": null,
+      "verificationObligations": [
+        {
+          "id": "task-contract",
+          "criteria": [
+            "Current approved allocation/amend-time updates an unchanged previously self-bound Complete/Decomposed historical root via genuine retained authority, without relaxing direct/story/native execution, changing contracts/ancestry, creating a root/child grant, resetting consumption or weakening current outer limits,controller,revision,reservation/restoration/hold checks. Use existing Plan contract validation and ledger; no new accounting mechanism. Build exact candidate and install/prove the authorized consumer allocation, retaining rollback and all historical evidence."
+          ],
+          "description": "Add focused existing service/controller regressions for genuine historical Complete/Decomposed roots and negative changed/missing authority/contract/binding/unallocated child or root cases, current execution refusal and current-child continuation. Run affected Agent ledger/outcome/amendment and Plan lifecycle/contract tests, scoped formatting/build, independent source review. Package/install exact verified candidate and retry only the retained consumer allocation with fresh revision. Include docs and exact measured costs; no broad suite or tooling campaign.",
+          "evidenceRoute": "review",
+          "evidenceExpectations": [
+            "Add focused existing service/controller regressions for genuine historical Complete/Decomposed roots and negative changed/missing authority/contract/binding/unallocated child or root cases, current execution refusal and current-child continuation. Run affected Agent ledger/outcome/amendment and Plan lifecycle/contract tests, scoped formatting/build, independent source review. Package/install exact verified candidate and retry only the retained consumer allocation with fresh revision. Include docs and exact measured costs; no broad suite or tooling campaign."
+          ],
+          "sharedGateIds": [],
+          "basisReferences": []
+        }
+      ],
+      "contractErrors": []
+    }
+  ],
+  "source": null
+}

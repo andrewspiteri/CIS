@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "changeId": "CIS-0012",
+  "resolutions": [
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:code-quality-architecture"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "322fe6615eec9350c81c0e80764d183f943097c433733ca9a90d1f8295e02fc6",
+      "documentContentDigest": "9ff13f8513e709e423c11ed0f0528c126f911158d4abc63b0a9c624adfd48762",
+      "rationale": "The central-package reference here describes a separate build-quality example. The alignment correction uses classified project ownership within the existing story workflow and introduces no new architecture responsibility.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/specs/code-quality-architecture-plan.md",
+          "locator": "PARR also supplies concrete linting",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "Version=\u002218.1.2\u0022",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Repository/EngineeringAlignmentDoctorCheck.cs",
+          "locator": "FindSourceProject",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:package-catalogue"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "322fe6615eec9350c81c0e80764d183f943097c433733ca9a90d1f8295e02fc6",
+      "documentContentDigest": "9ff13f8513e709e423c11ed0f0528c126f911158d4abc63b0a9c624adfd48762",
+      "rationale": "The YamlDotNet entries identify the same consuming projects and point to central version management. The resolved package moves to the patched release under the existing manifest.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/package-catalogue.md",
+          "locator": "YamlDotNet | cis-modules-docs",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "Version=\u002218.1.2\u0022",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:standards-conformance-matrix"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "322fe6615eec9350c81c0e80764d183f943097c433733ca9a90d1f8295e02fc6",
+      "documentContentDigest": "9ff13f8513e709e423c11ed0f0528c126f911158d4abc63b0a9c624adfd48762",
+      "rationale": "The conformance row points to the pinned SDK and central dependency manifest. The patch continues to use that pinned manifest and the existing CI audit.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/standards-conformance-matrix.md",
+          "locator": "REL-003 | SDK and package dependencies",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "Version=\u002218.1.2\u0022",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:standard:versioning-release"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "322fe6615eec9350c81c0e80764d183f943097c433733ca9a90d1f8295e02fc6",
+      "documentContentDigest": "9ff13f8513e709e423c11ed0f0528c126f911158d4abc63b0a9c624adfd48762",
+      "rationale": "The release standard calls for central package pinning. Version 18.1.2 is pinned in the same manifest, so the existing requirement and release procedure remain accurate.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/standards/versioning-and-release.md",
+          "locator": "dependency updates remain centrally pinned",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "Version=\u002218.1.2\u0022",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    }
+  ],
+  "history": [],
+  "repositoryId": "change-impact-studio",
+  "comparisonBase": "405580507633bb344d09d2997a334b25b1aaba12"
+}

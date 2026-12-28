@@ -67,20 +67,30 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
                 identities.Add((context, identity, result.Count));
                 var metadata = graph.ReadMetadata(repository.RepositoryPath);
                 var errors = required.Diagnostics.ToList();
+                var scopedDocumentation = work.ScopedCompletion && work.Task.Category == "documentation";
+                var scopedBackend = work.ScopedCompletion && work.Task.Category == "backend";
+                var receiptErrors = prepare ? [] : EngineeringCompletionReview.Review(repository.RepositoryPath, receipt, "STORY-" + work.StoryId,
+                    task, policy, metadata, required, identity, taskContractDigest: contract, reviewTaskId: work.Task.Id + "-REVIEW",
+                    documentationRoot: context.DocumentationRoot, implementationTaskId: work.Task.Id + "-IMPLEMENT",
+                    implementationRepository: resolver.Resolve(work.WorkspacePath).Context?.RepositoryPath
+                        ?? throw new InvalidDataException("Story authority context is unavailable for implementation provenance."));
+                if (!prepare || scopedDocumentation)
+                {
+                    var alignment = checks.Where(check => check.Name == "engineering-alignment").ToArray();
+                    if (alignment.Length == 0) errors.Add("Story completion requires the engineering alignment checker.");
+                    var alignmentFindings = alignment.SelectMany(check => scopedDocumentation
+                        ? check.InspectScopedDocumentationStory(context, work.Task.RequiredOutputs)
+                        : scopedBackend ? check.InspectScopedBackendStory(context, work.Task.RequiredOutputs, receiptErrors.Count == 0)
+                        : check.Inspect(context));
+                    errors.AddRange(alignmentFindings.Where(finding => finding.Severity == "error").Select(finding => finding.Message));
+                }
                 string? template = null;
                 if (prepare && errors.Count == 0)
                     template = EngineeringCompletionReview.Serialize(EngineeringCompletionReview.Template("STORY-" + work.StoryId,
                         task, policy, metadata, required, identity, taskContractDigest: contract));
                 if (!prepare)
                 {
-                    var alignment = checks.Where(check => check.Name == "engineering-alignment").ToArray();
-                    if (alignment.Length == 0) errors.Add("Story completion requires the engineering alignment checker.");
-                    errors.AddRange(alignment.SelectMany(check => check.Inspect(context)).Where(finding => finding.Severity == "error").Select(finding => finding.Message));
-                    errors.AddRange(EngineeringCompletionReview.Review(repository.RepositoryPath, receipt, "STORY-" + work.StoryId,
-                        task, policy, metadata, required, identity, taskContractDigest: contract, reviewTaskId: work.Task.Id + "-REVIEW",
-                        documentationRoot: context.DocumentationRoot, implementationTaskId: work.Task.Id + "-IMPLEMENT",
-                        implementationRepository: resolver.Resolve(work.WorkspacePath).Context?.RepositoryPath
-                            ?? throw new InvalidDataException("Story authority context is unavailable for implementation provenance.")));
+                    errors.AddRange(receiptErrors);
                     if (CisExecutionIdentity.Capture(context) != identity) errors.Add("Repository inputs changed during story completion review.");
                 }
                 result.Add(new(repository.Id, relative, template, errors));
@@ -124,7 +134,9 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
         var workspace = File.Exists(Path.Combine(work.WorkspacePath, ".cis/workspace.yml"));
         var changeId = work.ForCanonicalGate().ChangeId;
         var ownedIds = work.Repositories.Where(repository => repository.IsProductOwned).Select(repository => repository.Id).ToArray();
-        var workspaceReport = workspace && ownedIds.Length > 0 ? documentation.CheckWorkspace(work.WorkspacePath, changeId, ownedIds) : null;
+        var workspaceReport = work.ScopedCompletion && ownedIds.Length > 0
+            ? documentation.CheckScopedStoryWorkspace(work.WorkspacePath, changeId, ownedIds, work.Task.RequiredOutputs)
+            : workspace && ownedIds.Length > 0 ? documentation.CheckWorkspace(work.WorkspacePath, changeId, ownedIds) : null;
         for (var index = 0; index < contexts.Count; index++)
         {
             var repository = work.Repositories[index];

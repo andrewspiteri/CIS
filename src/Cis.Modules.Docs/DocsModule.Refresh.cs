@@ -12,6 +12,7 @@ public sealed partial class DocsModule
         var workspace = new Option<string>("--workspace") { Description = "Select a workspace and its owned repositories." };
         var revision = new Option<string>("--base") { Description = "Compare a Git commit with this repository's effective working tree." };
         var change = new Option<string>("--change") { Description = "Use an existing change's declared scope and evidence." };
+        var participant = new Option<string>("--participant") { Description = "Select one owned participant retained by the workspace change." };
         var resolutions = new Option<string>("--resolutions") { Description = "Read version-1 JSON decisions for the selected change in preview or apply mode." };
         var hash = new Option<string>("--plan-hash") { Description = "Exact hash reported by preview. Requires --yes." };
         var yes = new Option<bool>("--yes") { Description = "Apply the previously previewed plan." };
@@ -19,7 +20,7 @@ public sealed partial class DocsModule
         var dryRun = new Option<bool>("--dry-run") { Description = "Preview changes without writing files. This is the default mode." };
         var format = CreateFormatOption();
 
-        foreach (var option in new Option[] { repository, workspace, revision, change, resolutions, hash, yes, check, dryRun, format })
+        foreach (var option in new Option[] { repository, workspace, revision, change, participant, resolutions, hash, yes, check, dryRun, format })
             command.Options.Add(option);
         command.SetAction(parsed =>
         {
@@ -29,6 +30,7 @@ public sealed partial class DocsModule
             var ws = parsed.GetValue(workspace);
             var basis = parsed.GetValue(revision);
             var changeId = parsed.GetValue(change);
+            var participantId = parsed.GetValue(participant);
             var resolutionInput = parsed.GetValue(resolutions);
             var expectedHash = parsed.GetValue(hash);
             var apply = parsed.GetValue(yes);
@@ -37,6 +39,8 @@ public sealed partial class DocsModule
 
             if ((repo is not null || basis is not null) && ws is not null)
                 return InvalidRefresh("Use --workspace without --repo or --base.");
+            if (participantId is not null && (string.IsNullOrWhiteSpace(ws) || string.IsNullOrWhiteSpace(changeId)))
+                return InvalidRefresh("--participant requires --workspace and --change.");
             if (verify && (apply || preview || expectedHash is not null) || preview && (apply || expectedHash is not null))
                 return InvalidRefresh("Select one mode: --check, --dry-run, or --yes with --plan-hash.");
             if (apply != (expectedHash is not null))
@@ -46,7 +50,8 @@ public sealed partial class DocsModule
 
             var mode = verify ? "check" : apply ? "apply" : "preview";
             var report = service.Run(new(ws ?? repo ?? Directory.GetCurrentDirectory(), ws is not null, mode,
-                basis, changeId, expectedHash, resolutionInput));
+                basis, changeId, expectedHash, resolutionInput, RepositoryIds: participantId is null ? null : [participantId],
+                StoryOutputs: participantId is null ? null : [], ParticipantOnly: participantId is not null));
             RenderRefresh(report, outputFormat);
             return report.ExitCode;
         });

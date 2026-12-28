@@ -8,6 +8,9 @@ public interface ICisDocumentationMaintenance
 
     CisDocumentationMaintenanceReport CheckWorkspace(string workspacePath, string? changeId = null,
         IReadOnlyList<string>? repositoryIds = null);
+    CisDocumentationMaintenanceReport CheckScopedStoryWorkspace(string workspacePath, string? changeId,
+        IReadOnlyList<string> repositoryIds, IReadOnlyList<string> requiredOutputs)
+        => CheckWorkspace(workspacePath, changeId, repositoryIds);
     CisDocumentationMaintenanceReport CheckWorkspacePublication(string workspacePath, string changeId)
         => CheckWorkspace(workspacePath, changeId);
 }

@@ -12,17 +12,21 @@ cis:
 
 Governed by `change-impact-studio:spec:projection-dictionary`. CIS seeded 4 row(s) from deterministic repository evidence. Review them before changing this document to Active.
 
-<!-- cis:documentation-maintenance:v1 sha256=2d43c00541e3e6f6a1cf8979fe32d8abb8b96bc61938538949b14e674555bd0d -->
+`ChangedCoverageProjection` measures Cobertura line hits against the configured Git
+comparison. Native test reconciliation and scoped story review use the same projection.
+
+<!-- cis:documentation-maintenance:v1 sha256=d66600a902172e1817507a5562cc35efbf8e2c83c85c22b2b8652320bf14b9b1 -->
 
 ## Observed implementation
 
-Repository `change-impact-studio`. Semantic basis `68a2864112cb8cb6718f31622b8c06bd2ad974746a1a47a73efa49ca50e42dcb`.
+Repository `change-impact-studio`. Semantic basis `d3ecc7c62c96c7fc086751e18eb7be8475626b466a077f164d04081c75f06097`.
 
 | ID | Name | Status | Evidence |
 | --- | --- | --- | --- |
-| ChangedCoverageProjection | ChangedCoverageProjection | Draft | src/Cis.Modules.Testing/ChangedCoverageProjection.cs |
+| ChangedCoverageProjection | ChangedCoverageProjection | Draft | src/Cis.Abstractions/ChangedCoverageProjection.cs |
 | ConceptualProjection | ConceptualProjection | Draft | src/Cis.Modules.References/SourceEvidenceProjectionService.ConceptualModel.cs |
 | PlanProjection | PlanProjection | Draft | src/Cis.Modules.Plan/PlanningService.PlanContent.cs |
+| StoryTrxCaseProjection | StoryTrxCaseProjection | Draft | src/Cis.Modules.Agent/AgentService.StoryNativeEvidence.cs |
 | TaskDocumentProjection | TaskDocumentProjection | Draft | src/Cis.Modules.Graph/TaskDocumentProjection.cs |
 | TrackerTaskProjection | TrackerTaskProjection | Draft | src/Cis.Modules.Tracker/TrackerContracts.cs |
 

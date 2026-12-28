@@ -14,4 +14,17 @@ public static class CisCoverageSelector
             && CisPathSafety.IsUnderRoot(Path.Combine(repository, ".cis/local"), root)
             && !CisPathSafety.ContainsReparsePoint(repository, root);
     }
+
+    public static string ResolveReport(string repository, string selector)
+    {
+        if (!TryResolveRoot(repository, selector, out var root, out var recursive))
+            throw new InvalidDataException("Coverage selector must be a scoped .cis/local/<run>/*/coverage.cobertura.xml (or ** descendant) path without linked parents.");
+        var files = Directory.Exists(root) ? CisPathSafety.EnumerateFiles(root).Take(10_001).ToArray() : [];
+        if (files.Length > 10_000) throw new InvalidDataException("Coverage selection exceeds 10,000 files.");
+        var matches = files.Where(path => Path.GetFileName(path) == "coverage.cobertura.xml"
+            && (recursive || Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar).Length == 2)).ToArray();
+        if (matches.Length != 1 || CisPathSafety.ContainsReparsePoint(repository, matches[0]))
+            throw new InvalidDataException("Coverage selector must match exactly one native report; retain separate run/target directories.");
+        return matches[0];
+    }
 }

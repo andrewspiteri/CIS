@@ -1,16 +1,17 @@
 using System.Globalization;
 using System.Xml.Linq;
-using Cis.Abstractions;
 
-namespace Cis.Modules.Testing;
+namespace Cis.Abstractions;
 
 /// <summary>Projects native Cobertura line hits onto a reviewed Git change scope. It does not run tests.</summary>
-internal static class ChangedCoverageProjection
+public static class ChangedCoverageProjection
 {
-    public static TestCoverageSummary Read(TestResultAdapterContext context, XDocument report)
+    public const string ScopePath = ChangedProductionScope.RelativePath;
+
+    public static TestCoverageSummary Read(string repository, string reportRelativePath, XDocument report)
     {
-        var scope = ChangedProductionScope.Read(context.RepositoryPath);
-        var reported = ReadLines(context.RepositoryPath, report);
+        var scope = ChangedProductionScope.Read(repository);
+        var reported = ReadLines(repository, report);
         var total = 0;
         var covered = 0;
         var uninstrumented = 0;
@@ -30,7 +31,7 @@ internal static class ChangedCoverageProjection
             }
         }
         return new(total == 0 ? 0 : covered * 100d / total, 0, 0, 0, "changed-production",
-            TestResultEvidence.Relative(context.RepositoryPath, context.CoveragePath!), total, covered, scope.BaseRevision,
+            reportRelativePath, total, covered, scope.BaseRevision,
             scope.Lines.Values.Sum(lines => lines.Count), uninstrumented);
     }
 

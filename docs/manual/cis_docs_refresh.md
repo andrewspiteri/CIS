@@ -16,13 +16,14 @@ Check whether required documentation matches the selected implementation scope. 
 
 ```text
 cis docs refresh --repo <path> [--base <revision>] [--change <id>] [--format human|json|agent]
-cis docs refresh --workspace <path> [--change <id>] [--format human|json|agent]
+cis docs refresh --workspace <path> [--change <id> [--participant <owned-id>]] [--format human|json|agent]
 ```
 
 - Default or `--dry-run` previews proposed files and returns a plan hash.
 - `--yes --plan-hash <hash>` verifies the plan against current inputs before applying it.
 - `--check` verifies readiness from current sources and saved documentation. Use it in CI and for final verification.
 - `--resolutions <json-path>` requires `--change` and preview or apply mode. It submits a version-1 JSON disposition against the source and document digests reported for the selected change.
+- `--participant <owned-id>` requires `--workspace` and a change with a retained baseline for that participant. It assesses and refreshes the selected participant's effective working tree and records any supplied disposition in the authority dossier. Workspace publication still checks its full required scope.
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 
@@ -92,6 +93,8 @@ Before retiring the journal after rollback, compare `pending/publication.json` w
 An affected workspace participant has a local `workspace-pending.json` in its recovery directory. Once the files are restored and the graph marker is reconciled, rename the authority's `pending` directory to `settled-<transactionId>`. Re-read each participant marker while still holding the locks. Match its transaction ID against the archived `publication.json`, its authority ID against the authority's `.cis/repository.yml`, and its participant ID against both the local repository ID and the archived participant inventory. Clear matching markers while holding the locks. Preserve the archive and any unmatched markers.
 
 When only a settled graph publication remains, preview and apply again in its original repository or workspace scope. Use the `workspaceParticipants` map in `graph-pending.json` to restore any original participant registrations. If an older workspace marker lacks that map, recover the original participant IDs and absolute paths from the registry used for the publication. Record that verified map in the marker while holding the publication locks before retrying.
+
+For a participant-only publication, retry with the original `--workspace`, `--participant` and `--change`. The marker retains the participant ID, its registered path and the change ID. If an older CIS runtime rejects this marker after a rollback, preserve it and use a runtime that supports participant recovery.
 
 ## Exit codes
 

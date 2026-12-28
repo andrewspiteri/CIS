@@ -35,6 +35,15 @@ workflow and artifact run IDs and never replaces the full record in `runs/`.
 Repeated identical reconciliation reuses the stored bytes. A different observation
 at the same scope identity is rejected; retain it and use a new actual execution.
 
+A coverage selector can identify one collector-produced `coverage.cobertura.xml` under
+the configured local output directory. Reconciliation records the resolved file path
+and hashes its bytes. Scoped story review resolves the same selector and verifies the
+same artifact. It reproduces changed-production coverage from the retained report and
+Git comparison. The projection can report zero measured lines when the comparison
+finds no executable changed lines and no uninstrumented changes.
+The closure policy evaluates that evidence for applicability and applies the configured
+threshold to applicable coverage.
+
 The returned run reference identifies that scoped record. Supply it explicitly to
 `test trace` or `test status --run` when needed. Default latest status continues to
 select a full reconciliation. Older completion readers reject schema 2; current

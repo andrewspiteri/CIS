@@ -153,6 +153,32 @@ public sealed partial class CisHostBuilderTests
             Assert.DoesNotContain("retired-dependency", File.ReadAllText(packagePath), StringComparison.Ordinal);
             Assert.Equal(current, File.ReadAllText(projection));
 
+            const string authorityDraft = "docs/unrelated-authority-draft.md";
+            const string ownedDraft = "docs/unregistered-participant-draft.md";
+            Write(authority, authorityDraft, "# Unrelated authority draft");
+            Write(owned, ownedDraft, "# Draft requiring participant registration");
+            var maintenance = scope.Maintenance!;
+            var workspaceCheck = maintenance.CheckWorkspace(authority, "CIS-0001", ["owned"]);
+            Assert.Contains(workspaceCheck.Diagnostics, item => item.Blocking && item.RepositoryId == "authority"
+                && item.Message.Contains(authorityDraft, StringComparison.Ordinal));
+            var scopedStoryCheck = maintenance.CheckScopedStoryWorkspace(authority, "CIS-0001", ["owned"], []);
+            Assert.Equal(5, scopedStoryCheck.ExitCode);
+            Assert.Equal(new[] { "owned" }, scopedStoryCheck.SelectedRepositoryIds);
+            Assert.Contains(scopedStoryCheck.Diagnostics, item => item.Blocking && item.RepositoryId == "owned"
+                && item.Message.Contains(ownedDraft, StringComparison.Ordinal));
+            Assert.DoesNotContain(scopedStoryCheck.Diagnostics, item => item.RepositoryId == "authority");
+            Assert.DoesNotContain(scopedStoryCheck.Obligations, item => item.Id.StartsWith("workspace-observed-", StringComparison.Ordinal));
+            Assert.Equal(GitRevision(owned), scopedStoryCheck.SelectedGitBases["owned"]);
+
+            var scopedAuthority = maintenance.CheckScopedStoryWorkspace(authority, "CIS-0001", ["authority"], [packageProjection]);
+            Assert.Contains(scopedAuthority.Diagnostics, item => item.Blocking && item.RepositoryId == "authority"
+                && item.Message.Contains(authorityDraft, StringComparison.Ordinal));
+            var exactProjection = Assert.Single(scopedAuthority.Obligations,
+                item => item.Id.StartsWith("workspace-observed-", StringComparison.Ordinal));
+            Assert.Equal(packageProjection, exactProjection.Artifact);
+            File.Delete(Path.Combine(authority, authorityDraft));
+            File.Delete(Path.Combine(owned, ownedDraft));
+
             var workspacePath = Path.Combine(authority, ".cis/workspace.yml");
             var registry = File.ReadAllText(workspacePath);
             File.AppendAllText(workspacePath, "\n  - id: newly-owned\n    path: ../unavailable\n    documentation_root: docs\n"
@@ -212,12 +238,15 @@ public sealed partial class CisHostBuilderTests
             File.WriteAllText(path, content);
         }
 
-        static void Git(string repository, params string[] args)
+        static string GitRevision(string repository) => Git(repository, "rev-parse", "HEAD").Trim();
+
+        static string Git(string repository, params string[] args)
         {
             var command = new ProcessStartInfo("git") { WorkingDirectory = repository };
             foreach (var argument in args) command.ArgumentList.Add(argument);
             var result = CisProcessSafety.Run(command, TimeSpan.FromSeconds(15), cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(result.ExitCode == 0 && !result.TimedOut && !result.OutputTruncated, result.StandardError);
+            return result.StandardOutput;
         }
     }
 

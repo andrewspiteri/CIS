@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cis.Abstractions;
 using Cis.Host;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cis.Modules.Brd.Tests;
 
@@ -165,25 +166,29 @@ public sealed partial class BrdWorkflowTests
         var input = Path.Combine(fixture.Root, session ? ".cis/local/definition-wizard/session.json" : CisProductDocumentPaths.SelectionFile);
         Directory.CreateDirectory(Path.GetDirectoryName(input)!);
         File.WriteAllText(input, malformed);
+        var capture = new ReconciliationCaptureModule();
         using var app = new CisHostBuilder().AddModule(new RepositoryModule()).AddModule(new WorkspaceModule())
             .AddModule(new DocsModule()).AddModule(new GraphModule()).AddModule(new BrdModule())
             .AddModule(new Cis.Modules.TechnicalIntent.TechnicalIntentModule())
             .AddModule(new Cis.Modules.SolutionDesign.SolutionDesignModule())
             .AddModule(new Cis.Modules.UiDirection.UiDirectionModule())
-            .AddModule(new Cis.Modules.Definition.DefinitionModule()).Build();
-        var originalOut = Console.Out;
-        using var output = new StringWriter();
-        try
-        {
-            Console.SetOut(output);
-            Assert.Equal(5, app.Invoke(["brd", "feature", "reconcile", "--workspace", fixture.Root,
-                "--item", "HLT-FR-001", "--review", fixture.ReviewPath, "--actor", "Test reviewer",
-                "--reason", "Test comparison", "--format", "json"]));
-        }
-        finally { Console.SetOut(originalOut); }
-        using var json = JsonDocument.Parse(output.ToString());
+            .AddModule(new Cis.Modules.Definition.DefinitionModule()).AddModule(capture).Build();
+        var result = capture.Dispatcher!.Capture(["brd", "feature", "reconcile", "--workspace", fixture.Root,
+            "--item", "HLT-FR-001", "--review", fixture.ReviewPath, "--actor", "Test reviewer", "--reason", "Test comparison", "--format", "json"]);
+        Assert.Equal(5, result.ExitCode);
+        using var json = JsonDocument.Parse(result.StandardOutput);
         Assert.Equal("blocked", json.RootElement.GetProperty("status").GetString());
         Assert.NotEmpty(json.RootElement.GetProperty("errors").EnumerateArray());
+    }
+
+    private sealed class ReconciliationCaptureModule : ICisModule
+    {
+        public string Name => "reconciliation-test-capture";
+        public string Description => "Capture feature reconciliation output.";
+        public ICisCommandDispatcher? Dispatcher { get; private set; }
+        public void RegisterServices(IServiceCollection services) { }
+        public void RegisterCommands(ICisCommandRegistry commands, IServiceProvider services)
+            => Dispatcher = services.GetRequiredService<ICisCommandDispatcher>();
     }
 
     private sealed class ReconciliationDefinition : ICisProductDefinitionAuthority

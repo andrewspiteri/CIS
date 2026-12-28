@@ -216,6 +216,94 @@ public sealed class EngineeringAdoptionTests
     }
 
     [Fact]
+    public void ScopedDocumentationAlignmentPreservesTaskGuidanceAndGlobalPolicyChecks()
+    {
+        using var repo = new Fixture();
+        Assert.Equal(0, new RepositoryInitializer().Initialize(new(repo.Path, "docs", false, true)).ExitCode);
+        const string intent = "docs/specs/technical-intent-spec.md";
+        const string output = "docs/references/custody-contract.md";
+        repo.Write(intent, repo.Read(intent) + "\n## Maintainer routing\n\nUse the retained design pack.\n");
+        repo.Write("source-inputs/VERIFY_BUNDLE.py", "print('verify the retained bundle')\n");
+        repo.Write(output, "# Custody contract\n");
+
+        var doctor = new EngineeringAlignmentDoctorCheck();
+        var repositoryFindings = doctor.Inspect(repo.Context);
+        Assert.Contains(repositoryFindings, finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(intent, StringComparison.Ordinal)));
+        Assert.Contains(repositoryFindings, finding => finding.Code == "CIS-ENGINEERING-004" && finding.Evidence.Any(path => path.EndsWith(": source-inputs", StringComparison.Ordinal)));
+        Assert.Empty(doctor.InspectScopedDocumentationStory(repo.Context, [output]));
+        Assert.Contains(doctor.InspectScopedDocumentationStory(repo.Context, [intent]), finding => finding.Code == "CIS-ENGINEERING-002");
+        Assert.Contains(doctor.InspectScopedDocumentationStory(repo.Context, []), finding => finding.Code == "CIS-ENGINEERING-004");
+
+        repo.Write(EngineeringAssessmentService.PolicyPath,
+            """{"schemaVersion":1,"requireTaskCompletion":true,"minimumCoverageLines":94}""");
+        Assert.Contains(doctor.InspectScopedDocumentationStory(repo.Context, [output]), finding => finding.Code == "CIS-ENGINEERING-001");
+    }
+
+    [Fact]
+    public void ScopedBackendAlignmentKeepsProjectOwnershipAndVerifiedSuiteAuthority()
+    {
+        using var repo = new Fixture();
+        Assert.Equal(0, new RepositoryInitializer().Initialize(new(repo.Path, "docs", false, true)).ExitCode);
+        const string product = "docs/specs/product-intent-spec.md";
+        const string profile = "docs/references/test-suite-profile.md";
+        const string ownership = "docs/references/repository-profile.md";
+        const string source = "src/Library/Library.csproj";
+        const string tests = "tests/Library.Tests/Library.Tests.csproj";
+        const string other = "source-inputs/VERIFY_BUNDLE.py";
+        string[] outputs = [source, tests, profile];
+        repo.Write(product, repo.Read(product) + "\n## Maintainer workspace directions\n\nKeep this product context.\n");
+        repo.Write(other, "print('retained verification')\n");
+        repo.Write(source, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write(tests, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" /></ItemGroup>
+              <ItemGroup><PackageReference Include="MSTest.TestFramework" Version="4.5.1" /></ItemGroup>
+            </Project>
+            """);
+        var adoptedProfile = repo.Read(profile).Replace("status: Active", "status: \"Active\"", StringComparison.Ordinal) + "\n"
+            + "| contracts-unit | Library | unit | MSTest | dotnet test tests/Library.Tests/Library.Tests.csproj | . | trx | "
+            + ".cis/local/testing/results/unit.trx | - | - | .NET 10 SDK | contract changes | local | retain-on-failure |\n";
+        repo.Write(profile, adoptedProfile);
+        var doctor = new EngineeringAlignmentDoctorCheck();
+
+        var broad = doctor.Inspect(repo.Context);
+        Assert.Contains(broad, finding => finding.Code == "CIS-ENGINEERING-002"
+            && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
+        Assert.Contains(broad, finding => finding.Code == "CIS-ENGINEERING-003"
+            && finding.Evidence.Any(path => path.StartsWith(".cis/local/examples/", StringComparison.Ordinal)));
+
+        var unverified = doctor.InspectScopedBackendStory(repo.Context, outputs);
+        var collision = Assert.Single(unverified, finding => finding.Code == "CIS-ENGINEERING-002");
+        Assert.StartsWith(profile, Assert.Single(collision.Evidence), StringComparison.Ordinal);
+        var components = Assert.Single(unverified, finding => finding.Code == "CIS-ENGINEERING-004").Evidence;
+        Assert.Contains(components, item => item.EndsWith(": src/Library", StringComparison.Ordinal));
+        Assert.Contains(components, item => item.EndsWith(": tests/Library.Tests", StringComparison.Ordinal));
+        Assert.DoesNotContain(components, item => item.EndsWith(": source-inputs", StringComparison.Ordinal));
+
+        repo.Write(ownership, repo.Read(ownership) + "\n### library\n\n- Root: `src/Library`\n\n"
+            + "### library-tests\n\n- Root: `tests/Library.Tests`\n");
+        var verified = doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true);
+        Assert.DoesNotContain(verified, finding => finding.Code is "CIS-ENGINEERING-002" or "CIS-ENGINEERING-004");
+        Assert.DoesNotContain(verified.SelectMany(finding => finding.Evidence),
+            path => path.StartsWith(".cis/local/examples/", StringComparison.Ordinal));
+        Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, [.. outputs, product], hasVerifiedNativeUnitWorkflow: true),
+            finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
+        Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, [.. outputs, other], hasVerifiedNativeUnitWorkflow: true),
+            finding => finding.Code == "CIS-ENGINEERING-004" && finding.Evidence.Any(path => path.EndsWith(": source-inputs", StringComparison.Ordinal)));
+
+        repo.Write(profile, adoptedProfile.Replace("status: \"Active\"", "status: \"Draft\"", StringComparison.Ordinal));
+        Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true),
+            finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(profile, StringComparison.Ordinal)));
+        Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, [.. outputs, "../outside"], hasVerifiedNativeUnitWorkflow: true),
+            finding => finding.Code == "CIS-ENGINEERING-002" && finding.Evidence.Any(path => path.StartsWith(product, StringComparison.Ordinal)));
+
+        repo.Write(EngineeringAssessmentService.PolicyPath,
+            """{"schemaVersion":1,"requireTaskCompletion":true,"minimumCoverageLines":94}""");
+        Assert.Contains(doctor.InspectScopedBackendStory(repo.Context, outputs, hasVerifiedNativeUnitWorkflow: true),
+            finding => finding.Code == "CIS-ENGINEERING-001");
+    }
+
+    [Fact]
     public void DeletingAdoptedPolicyCannotSilentlyDisableCompletion()
     {
         using var repo = new Fixture();

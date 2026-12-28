@@ -1,19 +1,18 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Cis.Abstractions;
 
 namespace Cis.Modules.Testing;
 
-internal static partial class TestResultEvidence
+internal static class TestResultEvidence
 {
     public static TestCoverageSummary? Coverage(TestResultAdapterContext context)
     {
         if (string.IsNullOrWhiteSpace(context.CoveragePath) || !File.Exists(context.CoveragePath)) return null;
         if (Path.GetExtension(context.CoveragePath).Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
-            if (File.Exists(Path.Combine(context.RepositoryPath, ChangedProductionScope.RelativePath)))
+            if (File.Exists(Path.Combine(context.RepositoryPath, ChangedCoverageProjection.ScopePath)))
                 throw new InvalidDataException("Changed-production coverage currently requires native Cobertura XML; JSON coverage remains repository-scoped.");
             using var document = JsonDocument.Parse(File.ReadAllText(context.CoveragePath));
             var root = document.RootElement;
@@ -28,8 +27,8 @@ internal static partial class TestResultEvidence
         }
 
         var xml = XDocument.Load(context.CoveragePath);
-        if (File.Exists(Path.Combine(context.RepositoryPath, ChangedProductionScope.RelativePath)))
-            return ChangedCoverageProjection.Read(context, xml);
+        if (File.Exists(Path.Combine(context.RepositoryPath, ChangedCoverageProjection.ScopePath)))
+            return ChangedCoverageProjection.Read(context.RepositoryPath, Relative(context.RepositoryPath, context.CoveragePath), xml);
         var rootElement = xml.Root ?? throw new InvalidDataException("Coverage XML has no root element.");
         var lines = Ratio(rootElement.Attribute("line-rate")?.Value);
         var branches = Ratio(rootElement.Attribute("branch-rate")?.Value);
@@ -52,16 +51,6 @@ internal static partial class TestResultEvidence
         return artifacts;
     }
 
-    public static string CaseId(string value)
-        => TestCasePattern().Match(value) is { Success: true } match ? match.Value.ToUpperInvariant() : string.Empty;
-
-    public static IReadOnlyList<string> CaseIds(string value)
-    {
-        var ids = TestCasePattern().Matches(value).Select(match => match.Value.ToUpperInvariant())
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return ids.Length == 0 ? [string.Empty] : ids;
-    }
-
     public static string Relative(string repository, string path)
         => Path.GetRelativePath(repository, path).Replace('\\', '/');
 
@@ -80,9 +69,6 @@ internal static partial class TestResultEvidence
     private static double Ratio(string? value)
         => double.TryParse(value, System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var ratio) ? ratio * 100 : 0;
-
-    [GeneratedRegex(@"\bTC-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex TestCasePattern();
 }
 
 public sealed class JUnitTestResultAdapter : ICisTestResultAdapter
@@ -97,7 +83,7 @@ public sealed class JUnitTestResultAdapter : ICisTestResultAdapter
             var name = item.Attribute("name")?.Value ?? "unnamed";
             var failure = item.Element("failure") ?? item.Element("error");
             var skipped = item.Element("skipped") is not null;
-            return TestResultEvidence.CaseIds(name).Select(id => new TestCaseExecution(id, name,
+            return CisTestCaseIds.FromName(name).Select(id => new TestCaseExecution(id, name,
                 failure is not null ? "failed" : skipped ? "skipped" : "passed",
                 Seconds(item.Attribute("time")?.Value) * 1000,
                 item.Attribute("classname")?.Value,
@@ -156,7 +142,7 @@ public sealed class VitestJsonResultAdapter : ICisTestResultAdapter
                     string? failure = null;
                     if (assertion.TryGetProperty("failureMessages", out var failures) && failures.ValueKind == JsonValueKind.Array)
                         failure = string.Join(Environment.NewLine, failures.EnumerateArray().Select(item => item.GetString()));
-                    cases.AddRange(TestResultEvidence.CaseIds(name)
+                    cases.AddRange(CisTestCaseIds.FromName(name)
                         .Select(id => new TestCaseExecution(id, name, Normalize(status), duration, source, failure)));
                 }
             }
@@ -240,7 +226,7 @@ public sealed class PlaywrightJsonResultAdapter : ICisTestResultAdapter
                     if (!string.IsNullOrWhiteSpace(project)) name = $"[{project}] {name}";
                     if (!test.TryGetProperty("results", out var results) || Array(results, "results").GetArrayLength() == 0)
                     {
-                        foreach (var id in TestResultEvidence.CaseIds(title))
+                        foreach (var id in CisTestCaseIds.FromName(title))
                             cases.Add(new TestCaseExecution(id, name, "skipped", 0, source, null));
                         continue;
                     }
@@ -260,7 +246,7 @@ public sealed class PlaywrightJsonResultAdapter : ICisTestResultAdapter
                         failure = $"Native result status={actualStatus}; expectedStatus={expectedStatus}; outcome={outcome ?? "unreported"}.";
                     if (attempts.Length > 1 || outcome == "flaky")
                         diagnostics.Add($"Playwright case '{name}' completed with {attempts.Length} attempt(s): {string.Join(", ", attempts)}; outcome={outcome ?? "unreported"}.");
-                    foreach (var id in TestResultEvidence.CaseIds(title))
+                    foreach (var id in CisTestCaseIds.FromName(title))
                         cases.Add(new TestCaseExecution(id, name, status,
                             duration, source, failure));
                 }
@@ -316,7 +302,7 @@ public sealed class TrxTestResultAdapter : ICisTestResultAdapter
         {
             var name = item.Attribute("testName")?.Value ?? "unnamed";
             var outcome = item.Attribute("outcome")?.Value ?? "Failed";
-            return TestResultEvidence.CaseIds(name).Select(id => new TestCaseExecution(id, name,
+            return CisTestCaseIds.FromName(name).Select(id => new TestCaseExecution(id, name,
                 outcome.Equals("Passed", StringComparison.OrdinalIgnoreCase) ? "passed"
                     : outcome is "NotExecuted" or "Skipped" ? "skipped" : "failed",
                 ParseDuration(item.Attribute("duration")?.Value), null,

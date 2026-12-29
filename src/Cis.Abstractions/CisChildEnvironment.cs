@@ -38,8 +38,15 @@ public static class CisChildEnvironment
         foreach (var item in original?.Split(Path.PathSeparator) ?? [])
         {
             if (!Path.IsPathFullyQualified(item)) continue;
-            var spelling = OperatingSystem.IsWindows() ? item.Replace('/', '\\') : item;
-            if (string.Equals(Path.TrimEndingDirectorySeparator(spelling), candidate, comparison)) return;
+            try
+            {
+                var spelling = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item));
+                if (string.Equals(spelling, candidate, comparison)) return;
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
+            {
+                // An unusable inherited entry is neither a match nor ours to rewrite.
+            }
         }
         start.Environment["PATH"] = original is null ? candidate : candidate + Path.PathSeparator + original;
     }

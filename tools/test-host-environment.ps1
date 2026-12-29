@@ -25,6 +25,10 @@ try {
     $shell = (Get-Process -Id $PID).Path
     $sdkVersion = & $sdk --version
     Write-Host "Windows $([Environment]::OSVersion.Version) SDK $sdkVersion"
+    if ($DisposableRunner) {
+        & (Join-Path $PSScriptRoot 'test-native-host-environment.ps1') -ResultsRoot (Join-Path $root 'native-results')
+        Assert-CisHostSnapshot $before 'HE-W05 and HE-W07 native fixtures'
+    }
     $tools = Join-Path $root 'private tools'
     Expand-Archive -LiteralPath $bundle -DestinationPath $tools
     $cis = Join-Path $tools 'cis.exe'
@@ -80,7 +84,7 @@ if ($env:CIS_HE_FRESH -eq 'yes') {
                 & $cis --help | Out-Null
                 & $cis host modules --format agent | Out-Null
                 $report = & $cis host environment --format json | ConvertFrom-Json
-                if ($report.policy -ne 'child-environment-v1' -or $report.scopes.Count -ne 3 -or
+                if ($report.policy -ne 'child-environment-v1' -or ($report.scopes.scope -join ',') -cne 'process,user,machine,combined' -or
                     'unavailable' -in $report.scopes.state) { throw 'Incomplete Windows environment report.' }
             }
             Assert-CisHostSnapshot $before "HE-W01 cycle $cycle"

@@ -149,8 +149,10 @@ Examples below use `cis` as shorthand for the executable you chose. Run
 `cis host environment` for a summary or add `--format json` or `--format agent`
 for automation. The report counts entries, duplicates and .NET tools directories
 without displaying the entries. It checks the current process and, on Windows,
-the user and machine settings. An unavailable value needs a separate access check.
-The current process may have inherited older settings.
+the user and machine settings. The Windows `combined` estimate joins the expanded
+machine and user values. A shorter process PATH can reflect older or filtered
+settings. Check that estimate for launch limits even if this session works.
+An unavailable scope needs a separate access check.
 
 On Windows, prefer a direct executable if the value exceeds CMD's 8,191-character
 limit. A Windows environment variable has a separate 32,767-character limit,

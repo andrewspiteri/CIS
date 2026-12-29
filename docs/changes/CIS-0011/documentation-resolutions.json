@@ -9,8 +9,8 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
       "rationale": "The installation section explains absolute executable selection and the read-only PATH report.",
       "evidence": [
         {
@@ -31,9 +31,9 @@
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
-      "rationale": "The host entry explains the read-only diagnostic and its output. The configuration entry describes the mandatory SDK setting, its lifetime and conflict handling. The former discovery tables retain their original context.",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "The host entry covers the expanded combined Windows estimate, shorter process copies, read failures and the absence of a single raw value. The configuration entry describes the mandatory SDK setting, its lifetime and conflict handling. The former discovery tables retain their original context.",
       "evidence": [
         {
           "repository": "change-impact-studio",
@@ -48,13 +48,55 @@
     {
       "obligationId": "authored-impact",
       "artifactIds": [
+        "change-impact-studio:manual:cis-test-incremental"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "The recovery section explains version 3 and the required evidence and authority when version 2 work remains unsettled.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_test_incremental.md",
+          "locator": "cis-native-incremental-recovery-v3",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-test-mutation-run"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "The profile section requires literal executables for overridden search paths. The recovery section identifies the new pilot recipe and preserves old evidence and authority.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_test_mutation_run.md",
+          "locator": "native-pilot-recovery-v3",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
         "change-impact-studio:workflow:release-assurance"
       ],
       "sectionIds": null,
       "disposition": "updated",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
-      "rationale": "Release verification now describes checking the packaged Windows launchers, private tool lifecycle and real editor with snapshots before distribution. The test verifies an actual Restricted Mode denial before two positive launches in session-scoped disposable windows.",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "Release verification now describes checking the packaged Windows launchers, private tool lifecycle and real editor with snapshots before distribution. The editor check exercises Restricted Mode before two successful launches. The gate separately verifies eight native cases against the snapshots.",
       "evidence": [
         {
           "repository": "change-impact-studio",
@@ -76,8 +118,8 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
       "rationale": "The articles describe the existing packaging decisions. The release types, version ownership, package checksums and requirement to test installed builds still apply. The workflow adds checks within those requirements.",
       "evidence": [
         {
@@ -101,8 +143,8 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
       "rationale": "The repository root, starter layout, example replay steps and index ownership remain the same. Generated instructions now describe the child SDK setting. Paths to the starter README and the example commands still resolve.",
       "evidence": [
         {
@@ -126,9 +168,9 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
-      "rationale": "The launch overlay changes no stored record fields, published events, workflow states or problem contracts. The reference regression distinguishes a method-body change from changes to a record field and embedded SQL. Existing schema binding limitations remain visible for physical schema changes.",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "The launch overlay and mutation command validation change no stored record fields, published events, workflow states or problem contracts. The reference regression distinguishes a method-body change from changes to a record field and embedded SQL. Existing schema binding limitations remain visible for physical schema changes.",
       "evidence": [
         {
           "repository": "change-impact-studio",
@@ -151,8 +193,8 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
       "rationale": "The host module retains ownership. The validation utility links existing source. No project, package dependency name or module boundary changed. The central YamlDotNet patch retains the existing dependency and audit policy.",
       "evidence": [
         {
@@ -177,9 +219,9 @@
       ],
       "sectionIds": null,
       "disposition": "unchanged",
-      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
-      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
-      "rationale": "The same scripts, suite identifiers and native runners remain in use. The scripts scope the SDK setting and retain the prior permissions, coverage thresholds and test obligations. Earlier observations and closed workflow records retain their historical scope.",
+      "sourceBasisDigest": "67a757fa88e2b05da2ae4c0ca93e75f2962ee23cdceec3544ec92198f1b5c1b1",
+      "documentContentDigest": "c3a978a80bdc08fedc0071d66ef2510e0e8364c97f31ae7b09c7368f5ef33937",
+      "rationale": "The focused script selects existing native fixture cases. Suite identifiers, coverage thresholds and prior test obligations are unchanged. The help text and example still use the same commands and the new diagnostic prints only aggregate information. Earlier observations and closed workflow records retain their historical scope.",
       "evidence": [
         {
           "repository": "change-impact-studio",
@@ -370,6 +412,195 @@
       "disposition": "unchanged",
       "sourceBasisDigest": "d10e87407951b30acca73e7352769f4749d478aeee425537958ff19c643348e0",
       "documentContentDigest": "2ff0acf43ef19fc9c25e3fb12edeb85831cd4d4c81340c015880f527301eac05",
+      "rationale": "The same scripts, suite identifiers and native runners remain in use. The scripts scope the SDK setting and retain the prior permissions, coverage thresholds and test obligations. Earlier observations and closed workflow records retain their historical scope.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "tools/run-dotnet-tests.ps1",
+          "locator": "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:vscode-extension"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The installation section explains absolute executable selection and the read-only PATH report.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_vscode_extension.md",
+          "locator": "cis host environment",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:command-dictionary",
+        "change-impact-studio:reference:configuration-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The host entry explains the read-only diagnostic and its output. The configuration entry describes the mandatory SDK setting, its lifetime and conflict handling. The former discovery tables retain their original context.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/configuration-dictionary.md",
+          "locator": "SDK child environment",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:workflow:release-assurance"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "Release verification now describes checking the packaged Windows launchers, private tool lifecycle and real editor with snapshots before distribution. The test verifies an actual Restricted Mode denial before two positive launches in session-scoped disposable windows.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/workflows/release-assurance.md",
+          "locator": "test-host-environment.ps1",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:article:decisions-behind-release",
+        "change-impact-studio:article:packaging-cis",
+        "change-impact-studio:standard:versioning-release",
+        "change-impact-studio:spec:delivery-and-assurance"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The articles describe the existing packaging decisions. The release types, version ownership, package checksums and requirement to test installed builds still apply. The workflow adds checks within those requirements.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "tools/build-release.ps1",
+          "locator": "Assert-CisHostSnapshot",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-repo-example",
+        "change-impact-studio:manual:cis-repo-init",
+        "change-impact-studio:spec:cli-repository-initialisation",
+        "change-impact-studio:spec:file-index-cards",
+        "change-impact-studio:reference:engineering-defaults"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The repository root, starter layout, example replay steps and index ownership remain the same. Generated instructions now describe the child SDK setting. Paths to the starter README and the example commands still resolve.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Repository/RepositoryStarterBinder.cs",
+          "locator": "Set DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:data-dictionary",
+        "change-impact-studio:reference:event-dictionary",
+        "change-impact-studio:reference:workflow-state-dictionary",
+        "change-impact-studio:reference:problem-details-catalogue",
+        "change-impact-studio:reference:business-invariant-catalogue"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The launch overlay changes no stored record fields, published events, workflow states or problem contracts. The reference regression distinguishes a method-body change from changes to a record field and embedded SQL. Existing schema binding limitations remain visible for physical schema changes.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs",
+          "locator": "ChangedFamilies_DistinguishesLaunchCodeFromRecordAndPhysicalSchemaChanges",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:package-catalogue",
+        "change-impact-studio:reference:module-ownership-map",
+        "change-impact-studio:reference:repository-profile",
+        "change-impact-studio:reference:traceability-matrix",
+        "change-impact-studio:plan:code-quality-architecture"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
+      "rationale": "The host module retains ownership. The validation utility links existing source. No project, package dependency name or module boundary changed. The central YamlDotNet patch retains the existing dependency and audit policy.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "Directory.Packages.props",
+          "locator": "YamlDotNet",
+          "revision": null
+        }
+      ],
+      "actor": "Codex",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:human-readable-content-implementation",
+        "change-impact-studio:reference:standards-conformance-matrix",
+        "change-impact-studio:reference:test-suite-profile",
+        "change-impact-studio:workflow:cis-0005-closeout-contracts",
+        "change-impact-studio:workflow:mutation-assurance",
+        "change-impact-studio:workflow:standard-delivery"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "88d71a3b4912277b8f3da971a4e0de14ba2e955a3999b1e1842ea01fcf2d689b",
+      "documentContentDigest": "c11a6dc203d26436fbcd54c2e0971785c9f408ade27df643de41c70fb8e258c2",
       "rationale": "The same scripts, suite identifiers and native runners remain in use. The scripts scope the SDK setting and retain the prior permissions, coverage thresholds and test obligations. Earlier observations and closed workflow records retain their historical scope.",
       "evidence": [
         {

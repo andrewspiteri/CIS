@@ -24,6 +24,43 @@ public sealed class HostEnvironmentTests
     }
 
     [Theory]
+    [InlineData(4096, 4094, "review")]
+    [InlineData(4096, 4095, "exceeds-limit-for-cmd")]
+    [InlineData(16383, 16383, "exceeds-windows-limit")]
+    public void PersistedEstimateWarnsEvenWhenTheProcessReceivedOnlyAShortPath(int machine, int user, string state)
+    {
+        var process = HostEnvironment.Inspect("process", () => "short", true);
+        var scopes = HostEnvironment.WindowsScopes(process, () => (new string('u', user), false),
+            () => (new string('m', machine), false));
+        var combined = scopes.Single(s => s.Scope == "combined");
+        Assert.Equal(machine + user + 1, combined.Length);
+        Assert.Null(combined.RawLength);
+        Assert.Equal(2, combined.Entries);
+        Assert.Equal(state, combined.State);
+        Assert.Contains("shorter", combined.Guidance);
+        Assert.DoesNotContain("uuuu", combined.ToString());
+    }
+
+    [Fact]
+    public void PersistedEstimateRespectsExpansionMissingValuesAndReadFailures()
+    {
+        var process = HostEnvironment.Inspect("process", () => "current", true);
+        PathSummary Combine(Func<(string?, bool)> user, string? machine) =>
+            HostEnvironment.WindowsScopes(process, user, () => (machine, false))[^1];
+
+        Assert.Equal("unavailable", Combine(() => throw new UnauthorizedAccessException(), "private").State);
+        Assert.Equal("absent", Combine(() => (null, false), null).State);
+        Assert.Equal("empty", Combine(() => ("", false), null).State);
+        Assert.Equal(4, Combine(() => (null, false), "only").Length);
+        Assert.Equal(1, Combine(() => ("VALUE", false), "value;").Duplicates);
+        Assert.Equal(11, Combine(() => ("VALUE", false), "value;").Length);
+        var token = OperatingSystem.IsWindows() ? "%SystemRoot%" : "%HOME%";
+        Assert.Equal(Environment.ExpandEnvironmentVariables(token).Length + 2,
+            Combine(() => (token, true), "a").Length);
+        Assert.Equal(token.Length, Combine(() => (token, false), "").Length);
+    }
+
+    [Theory]
     [InlineData("human", 0)]
     [InlineData("json", 0)]
     [InlineData("agent", 0)]

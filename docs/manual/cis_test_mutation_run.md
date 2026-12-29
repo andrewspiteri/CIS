@@ -255,6 +255,18 @@ change does not replace that recipe or grant readiness. A changed recipe or an o
 opaque environment-bound recipe remains held explicitly; a local recovery Boolean
 cannot migrate it or override the authoritative original execution.
 
+### Pending restoration across the host environment change
+
+The child SDK policy is part of `native-pilot-recovery-v3`. A pending
+`native-pilot-recovery-v2` session can therefore stop at the recipe check
+even if the command text is unchanged. Before upgrading, check for pending
+restoration and use the original compatible runner and profile with the
+authorized controller and `--recovery-of <retained-execution-id>`. Preserve
+the work record, pilot summary, logs and reports. If the original recipe
+cannot run safely, keep the hold and refer it to the work owner. Never edit
+a stored digest, delete a marker or start a replacement campaign to clear it.
+See [native recovery authority](cis_agent_work.md) for the applicable limits.
+
 For the exact affected MSTest dependency, the optional
 [adapter compatibility tool](cis_mstest_adapter_compat.md) prepares a separately
 pinned development overlay. Its own native controls must pass before a broad

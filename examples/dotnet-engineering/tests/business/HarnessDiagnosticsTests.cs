@@ -9,6 +9,19 @@ public sealed class HarnessDiagnosticsTests(ITestOutputHelper output)
     private const string Password = "synthetic-capture-secret";
     private const string Connection = "Host=localhost;Username=fixture;Password=" + Password + ";Database=fixture";
 
+    [Fact]
+    public async Task DirectLaunchDisablesSdkPathRegistration()
+    {
+        var start = new ProcessStartInfo("pwsh")
+        { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", "[Console]::Write($env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH)" })
+            start.ArgumentList.Add(argument);
+        start.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "1";
+        var result = await ProcessCapture.RunAsync(start, TimeSpan.FromSeconds(20), null, null, TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("0", result.StandardOutput);
+    }
+
     [Theory]
     [InlineData("timeout")]
     [InlineData("cancelled")]

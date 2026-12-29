@@ -2849,5 +2849,5 @@ documents:
   - id: change-impact-studio:change:cis-0011:verification
     path: docs/changes/CIS-0011/verification.md
     type: verification-record
-    status: draft
+    status: proposed
     authority: canonical

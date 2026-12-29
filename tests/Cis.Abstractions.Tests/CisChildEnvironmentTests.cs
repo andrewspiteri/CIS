@@ -41,6 +41,25 @@ public sealed class CisChildEnvironmentTests
         Assert.Throws<ArgumentException>(() => CisChildEnvironment.EnsureToolDirectory(start, "relative"));
     }
 
+    [Fact]
+    public void EquivalentAbsoluteSpellingsKeepInheritedPathByteForByte()
+    {
+        var start = new ProcessStartInfo("native");
+        var directory = Path.GetFullPath("Tool Ω");
+        var separator = Path.DirectorySeparatorChar;
+        var variant = Path.Combine(Path.GetDirectoryName(directory)!, ".", "old", "..", "Tool Ω")
+            + separator + separator;
+        if (OperatingSystem.IsWindows()) variant = variant.ToUpperInvariant().Replace('\\', '/');
+        var inherited = string.Join(Path.PathSeparator, "other", "", variant, "%ROOT%", "");
+        start.Environment["PATH"] = inherited;
+        CisChildEnvironment.EnsureToolDirectory(start, directory);
+        Assert.Equal(inherited, start.Environment["PATH"]);
+
+        start.Environment["PATH"] = "Tool Ω";
+        CisChildEnvironment.EnsureToolDirectory(start, directory);
+        Assert.Equal(directory + Path.PathSeparator + "Tool Ω", start.Environment["PATH"]);
+    }
+
     [Theory]
     [InlineData("cmd.exe", 8191, false)]
     [InlineData("CMD.EXE", 8192, true)]

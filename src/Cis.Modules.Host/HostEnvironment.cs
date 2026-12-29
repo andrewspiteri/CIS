@@ -10,16 +10,18 @@ internal sealed record PathSummary(string Scope, string State, int? RawLength, i
 internal static class HostEnvironment
 {
     internal static PathSummary Inspect(string scope, Func<string?> read, bool windows) =>
-        InspectValue(scope, () => (read(), false), windows);
+        InspectValue(scope, () => (read(), false), windows, out _);
 
-    private static PathSummary InspectValue(string scope, Func<(string? Raw, bool Expand)> read, bool windows)
+    private static PathSummary InspectValue(string scope, Func<(string? Raw, bool Expand)> read, bool windows, out string? expanded)
     {
+        expanded = null;
         try
         {
             var (raw, expand) = read();
             if (raw is null) return new(scope, "absent", null, null, null, null, null,
                 "Use a configured executable if discovery fails.");
             var value = expand ? Environment.ExpandEnvironmentVariables(raw) : raw;
+            expanded = value;
             var parts = value.Length == 0 ? [] : value.Split(windows ? ';' : ':');
             var comparer = windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
             var duplicates = parts.Length - parts.Distinct(comparer).Count();
@@ -50,29 +52,50 @@ internal static class HostEnvironment
         }
     }
 
-    private static PathSummary Persistent(string scope, RegistryKey hive, string subkey)
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static (string? Raw, bool Expand) Persistent(RegistryKey hive, string subkey)
     {
-        return InspectValue(scope, () =>
-        {
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-            using var key = hive.OpenSubKey(subkey, writable: false);
-            if (key is null) throw new IOException();
-            var raw = key.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-            if (raw is null) return (null, false);
-            return (raw as string ?? throw new IOException(), key.GetValueKind("Path") == RegistryValueKind.ExpandString);
-        }, true);
+        using var key = hive.OpenSubKey(subkey, writable: false) ?? throw new IOException();
+        var raw = key.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (raw is null) return (null, false);
+        return (raw as string ?? throw new IOException(), key.GetValueKind("Path") == RegistryValueKind.ExpandString);
     }
+
+    internal static PathSummary[] WindowsScopes(PathSummary process,
+        Func<(string? Raw, bool Expand)> readUser, Func<(string? Raw, bool Expand)> readMachine)
+    {
+        var user = InspectValue("user", readUser, true, out var suffix);
+        var machine = InspectValue("machine", readMachine, true, out var prefix);
+        if (user.State == "unavailable" || machine.State == "unavailable")
+            return [process, user, machine, new("combined", "unavailable", null, null, null, null, null,
+                "Both persisted scopes must be readable to estimate the combined PATH.")];
+
+        // A running process can have an older or incomplete copy. Estimate from
+        // the two reads above, keeping expanded strings out of the report.
+        var value = string.IsNullOrEmpty(prefix) ? suffix ?? prefix
+            : string.IsNullOrEmpty(suffix) ? prefix
+            : prefix + (prefix.EndsWith(';') ? "" : ";") + suffix;
+        var combined = Inspect("combined", () => value, true) with { RawLength = null };
+        if (process.State != "unavailable" && combined.Length > (process.Length ?? 0))
+        {
+            var warning = "The process PATH is shorter than the persisted estimate. Check for stale or filtered settings.";
+            combined = combined.State == "ok" ? combined with { State = "review", Guidance = warning }
+                : combined with { Guidance = combined.Guidance + " " + warning };
+        }
+        return [process, user, machine, combined];
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static PathSummary[] ReadWindowsScopes(PathSummary process) =>
+        WindowsScopes(process, () => Persistent(Registry.CurrentUser, "Environment"),
+            () => Persistent(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"));
 
     internal static int Render(string format)
     {
         var windows = OperatingSystem.IsWindows();
         var platform = windows ? "windows" : OperatingSystem.IsLinux() ? "linux" : "other";
-        var scopes = new List<PathSummary> { Inspect("process", () => Environment.GetEnvironmentVariable("PATH"), windows) };
-        if (OperatingSystem.IsWindows())
-        {
-            scopes.Add(Persistent("user", Registry.CurrentUser, @"Environment"));
-            scopes.Add(Persistent("machine", Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"));
-        }
+        var process = Inspect("process", () => Environment.GetEnvironmentVariable("PATH"), windows);
+        PathSummary[] scopes = OperatingSystem.IsWindows() ? ReadWindowsScopes(process) : [process];
         const string policy = CisChildEnvironment.PolicyVersion;
         switch (format.ToLowerInvariant())
         {

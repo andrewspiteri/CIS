@@ -15,7 +15,11 @@ Governed by `change-impact-studio:spec:command-dictionary`. CIS seeded rows from
 ## Host environment check
 
 Run `cis host environment` to inspect the effective PATH. The Windows report
-also checks the user and machine registry values. Choose `--format json` for
+also checks the user and machine registry values. The `combined` scope estimates
+their expanded machine-then-user length with a separator as needed. Its
+`rawLength` is null because there is no single stored value. A shorter process
+copy prompts review. An unreadable input makes the estimate unavailable.
+Choose `--format json` for
 structured output or `--format agent` for one line per scope. The default is
 human-readable. An unavailable scope indicates a read problem. The command
 reports counts and launch limits without exposing directory names or making

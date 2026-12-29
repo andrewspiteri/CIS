@@ -23,7 +23,8 @@ public sealed partial class ReferenceGovernanceService
     }
 
     private sealed record ProviderFacts(IReadOnlyList<CisReferenceObservation> Observations,
-        IReadOnlyList<string> Sources, string Applicability, string Coverage, int Examined, int Reused);
+        IReadOnlyList<string> Sources, string Applicability, string Coverage, int Examined, int Reused,
+        IReadOnlyList<string>? SchemaInputs);
 
     private readonly object _discoveryCacheLock = new();
     private readonly Dictionary<(CisReferenceDiscoveryContext Context, string Provider, string Path),
@@ -223,7 +224,8 @@ public sealed partial class ReferenceGovernanceService
             results.Add(provider.Kind, new(facts.Values
                 .OrderBy(item => item.Identity, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Identity, StringComparer.Ordinal)
                 .ThenBy(item => item.SourcePath, StringComparer.Ordinal).ThenBy(item => item.Line).ToArray(),
-                paths.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), applicability, coverage, examined, reused));
+                paths.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), applicability, coverage, examined, reused,
+                schema?.SourcePaths));
         }
         return results;
     }

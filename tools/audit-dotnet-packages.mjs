@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
 
+const env = { ...process.env };
+const sdkFlag = "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH";
+if (process.platform === "win32") {
+  for (const key of Object.keys(env)) if (key.toUpperCase() === sdkFlag) delete env[key];
+}
+env[sdkFlag] = "0";
+
 const project = process.argv[2] || "ChangeImpactStudio.slnx";
 const audits = [
   { flag: "--vulnerable", evidence: "vulnerabilities" },
@@ -9,6 +16,7 @@ const audits = [
 for (const audit of audits) {
   const execution = spawnSync("dotnet", ["package", "list", "--project", project, audit.flag,
     "--include-transitive", "--format", "json", "--no-restore", "--configfile", "NuGet.Config"], {
+    env,
     encoding: "utf8",
     shell: false,
     timeout: 300_000,

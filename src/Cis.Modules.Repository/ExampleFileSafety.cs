@@ -19,6 +19,7 @@ internal static class ExampleFileSafety
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("-f");
         start.ArgumentList.Add(Path.GetFullPath(path));
+        Cis.Abstractions.CisChildEnvironment.Apply(start);
         using var process = Process.Start(start) ?? throw new IOException("Cannot start regular-file validation.");
         if (!process.WaitForExit(3000))
         {

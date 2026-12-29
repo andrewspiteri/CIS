@@ -10,6 +10,9 @@ public sealed partial class MutationRunServiceTests
     [Fact]
     public void NativeLaunchesShareCanonicalSessionEnvironmentWithoutChangingDeclaredIdentity()
     {
+        var path = Environment.GetEnvironmentVariable("PATH");
+        var pathDigest = path is null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path)));
+        var parentFlag = Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag);
         const string name = "SSH_CLIENT";
         var sessionNames = new[] { name, "CODEX_SESSION_ID", "BROWSER_USE_ACCESS_SYNTHETIC_TRANSPORT" };
         var previous = sessionNames.Append("PSModulePath").Concat(CisNativeWorkEnvironment.Keys)
@@ -20,7 +23,7 @@ public sealed partial class MutationRunServiceTests
             using var fixture = new Target();
             var inheritedModulePath = fixture.Full("synthetic-inherited-modules");
             Environment.SetEnvironmentVariable("PSModulePath", inheritedModulePath);
-            fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(sessionNames.Append("PSModulePath")));
+            fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(sessionNames.Append("PSModulePath").Append("PATH").Append(CisChildEnvironment.SdkFlag)));
             // PowerShell, when it is the actual target, expands its own module
             // path at startup. Compare it with one direct target startup, while
             // .NET targets must receive the exact captured controller value.
@@ -47,6 +50,8 @@ public sealed partial class MutationRunServiceTests
             var observed = Captures();
             Assert.All(observed, launch =>
             {
+                Assert.Equal(pathDigest, launch.Values["PATH"]);
+                Assert.Equal("0", launch.Values[CisChildEnvironment.SdkFlag]);
                 Assert.All(sessionNames, sessionName => Assert.True(string.IsNullOrEmpty(launch.Values[sessionName]),
                     "Ignored session input reached native " + launch.Kind + "/" + launch.Output));
                 Assert.Equal(launch.Kind is "unit" or "recovery" ? inheritedModulePath : shellModulePath,
@@ -87,6 +92,8 @@ public sealed partial class MutationRunServiceTests
                 && launch.Values[name] == "declared-session-input");
             Assert.NotEqual(result.SourceIdentity.Digest, explicitResult.SourceIdentity.Digest);
             Assert.Equal("ignored-ambient-session-two", Environment.GetEnvironmentVariable(name));
+            Assert.True(path == Environment.GetEnvironmentVariable("PATH"), "A mutation launch changed its parent PATH.");
+            Assert.Equal(parentFlag, Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag));
         }
         finally
         {

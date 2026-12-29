@@ -28,12 +28,18 @@ if ($dirty.Count -gt 0) { throw "Release packaging requires a clean worktree so 
 
 New-Item -ItemType Directory -Force -Path $resolvedOutput | Out-Null
 Get-ChildItem -LiteralPath $resolvedOutput -Force | Remove-Item -Recurse -Force
+. (Join-Path $PSScriptRoot 'HostEnvironmentSnapshot.ps1')
+$hostBefore = Get-CisHostSnapshot
+$previousSdkPathFlag = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
 Push-Location $repoRoot
 try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
     if (-not $SkipRestore) { dotnet restore ChangeImpactStudio.slnx --configfile NuGet.Config }
     node tools/audit-dotnet-packages.mjs ChangeImpactStudio.slnx
+    Assert-CisHostSnapshot $hostBefore 'restore and dependency audit'
     dotnet build ChangeImpactStudio.slnx -c $Configuration --no-restore
     dotnet test ChangeImpactStudio.slnx -c $Configuration --no-build --no-restore --maxcpucount:1
+    Assert-CisHostSnapshot $hostBefore 'build and native tests'
     node --check vscode-extension/extension.js
     node --test vscode-extension/test/*.test.js
     dotnet pack src/Cis.Host/Cis.Host.csproj -c $Configuration --no-build --no-restore -o $resolvedOutput
@@ -65,6 +71,7 @@ try {
         $env:NUGET_PACKAGES = $toolPackageCache
         New-Item -ItemType Directory -Force -Path $toolPath | Out-Null
         dotnet tool install AndrewSpiteri.ChangeImpactStudio --tool-path $toolPath --version $version --configfile $toolNugetConfig --no-cache
+        Assert-CisHostSnapshot $hostBefore 'private installation'
         $packagedCis = Join-Path $toolPath "cis"
         & $packagedCis --help | Out-Null
         $loadedModules = (& $packagedCis host modules --format agent) -join "`n"
@@ -101,6 +108,7 @@ try {
         if (Test-Path -LiteralPath $toolNugetConfig) { Remove-Item -LiteralPath $toolNugetConfig -Force }
     }
 
+    Assert-CisHostSnapshot $hostBefore 'packaged CLI smoke'
     $checksums = Get-ChildItem -LiteralPath $resolvedOutput -File | Sort-Object Name | ForEach-Object {
         "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
     }
@@ -108,5 +116,7 @@ try {
     Write-Host "Release $version created at $resolvedOutput"
 }
 finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousSdkPathFlag
     Pop-Location
+    Assert-CisHostSnapshot $hostBefore 'build-release'
 }

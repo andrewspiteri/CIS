@@ -19,12 +19,14 @@ const string actor = "Native fixture controller";
 var runSuffix = resumeSetup ? ".resume-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss") : "";
 Directory.CreateDirectory(control);
 if (Directory.Exists(repository) && !resumeSetup) { Console.Error.WriteLine("Validation requires a fresh sample directory, or explicit --resume retaining its allocation: " + repository); return 2; }
-Environment.SetEnvironmentVariable("DOTNET_ROOT", Path.GetDirectoryName(dotnet));
-Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0");
-Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
-Environment.SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", "1");
-Environment.SetEnvironmentVariable("NuGetAudit", "false");
-Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(dotnet) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+var launchEnvironment = new Dictionary<string, string>
+{
+    ["DOTNET_ROOT"] = Path.GetDirectoryName(dotnet)!,
+    ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0",
+    ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+    ["MSBUILDDISABLENODEREUSE"] = "1",
+    ["NuGetAudit"] = "false",
+};
 var originalA = "namespace Sample; public static class A { public static int Normalize(int value) => Shared.Clamp(value) + 1; }";
 var sourceShared = "namespace Sample; public static class Shared { public static int Clamp(int value) => System.Math.Max(value, 0); }";
 var testsA = """
@@ -106,6 +108,7 @@ try
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
                 start.ArgumentList.Add({{JsonSerializer.Serialize(validationTool)}});
                 start.ArgumentList.Add("--pilot-child"); start.ArgumentList.Add("bounded-native-control");
+                start.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "0";
                 using var child = Process.Start(start)!;
                 var output = child.StandardOutput.ReadToEndAsync(); var error = child.StandardError.ReadToEndAsync();
                 if (!child.WaitForExit(10000)) { child.Kill(true); Assert.Fail("The owned native child did not finish."); }
@@ -266,10 +269,10 @@ try
             Write("qualification-profile.json", qualificationProfile.ToJsonString(json));
         }
     }
-    Environment.SetEnvironmentVariable("CIS_WORK_AUTHORITY", repository);
-    Environment.SetEnvironmentVariable("CIS_WORK_CHANGE", "CIS-0001");
-    Environment.SetEnvironmentVariable("CIS_WORK_TASK", "WORK-090");
-    Environment.SetEnvironmentVariable("CIS_WORK_ACTOR", actor);
+    launchEnvironment["CIS_WORK_AUTHORITY"] = repository;
+    launchEnvironment["CIS_WORK_CHANGE"] = "CIS-0001";
+    launchEnvironment["CIS_WORK_TASK"] = "WORK-090";
+    launchEnvironment["CIS_WORK_ACTOR"] = actor;
     Invoke("restore", ["restore", "tests/Sample.Tests/Sample.Tests.csproj", "--ignore-failed-sources", "-p:NuGetAudit=false"], 120);
     Invoke("ordinary-build", ["build", "Sample.slnx", "-c", "Release", "--no-restore", "-m:1", "-nr:false"], 120);
     Invoke("ordinary-discovery", ["test", "tests/Sample.Tests/Sample.Tests.csproj", "-c", "Release", "--no-build", "--no-restore", "--list-tests"], 60);
@@ -397,6 +400,12 @@ string Invoke(string name, string[] arguments, int seconds, int expected = 0)
     var phase = Stopwatch.StartNew();
     var start = new ProcessStartInfo(dotnet) { WorkingDirectory = repository, RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var argument in arguments) start.ArgumentList.Add(argument);
+    foreach (var (key, value) in launchEnvironment) start.Environment[key] = value;
+    // The mutator discovers its nested build host by name. Direct SDK commands
+    // already use the configured absolute executable.
+    if (arguments.Contains(cli) && arguments.Contains("test"))
+        Cis.Abstractions.CisChildEnvironment.EnsureToolDirectory(start, Path.GetDirectoryName(dotnet)!);
+    Cis.Abstractions.CisChildEnvironment.Apply(start);
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start native command.");
     var stdout = process.StandardOutput.ReadToEndAsync();
     var stderr = process.StandardError.ReadToEndAsync();

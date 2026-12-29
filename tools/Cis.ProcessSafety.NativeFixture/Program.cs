@@ -6,6 +6,11 @@ using Cis.Abstractions;
 
 const string stdoutMarker = "process-capture-stdout";
 const string stderrMarker = "process-capture-stderr";
+if (args is ["path-length"])
+{
+    Console.WriteLine($"{Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag)}-{Environment.GetEnvironmentVariable("PATH")?.Length}");
+    return 0;
+}
 if (args is ["finish-delayed"])
 {
     // Exit independently even if the caller fails to enforce its deadline.

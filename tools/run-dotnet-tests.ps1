@@ -12,14 +12,17 @@ $coverageRoot = $resultRoot
 New-Item -ItemType Directory -Force -Path $resultRoot | Out-Null
 
 $logPath = Join-Path $runRoot "test.log"
+$previousSdkPathFlag = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
 Push-Location $repoRoot
 try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
     & dotnet test ChangeImpactStudio.slnx -c Release --no-build --no-restore --maxcpucount:1 `
         --logger trx --results-directory $resultRoot --collect:"XPlat Code Coverage" 2>&1 |
         Tee-Object -FilePath $logPath
     $testExitCode = $LASTEXITCODE
 }
 finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousSdkPathFlag
     Pop-Location
 }
 if ($testExitCode -ne 0) { throw "The .NET test suite failed with exit code $testExitCode." }

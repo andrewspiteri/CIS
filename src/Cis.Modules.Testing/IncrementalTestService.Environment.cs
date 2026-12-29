@@ -29,6 +29,7 @@ public sealed partial class IncrementalTestService
     {
         var omitted = (legacy ? [] : SessionEnvironmentNames.Concat(profile.Environment.Keys))
             .Concat(CisNativeWorkEnvironment.Keys).ToHashSet(PathComparer);
+        omitted.Add(CisChildEnvironment.SdkFlag);
         if (ignoreOverriddenTemporary) omitted.UnionWith(["TEMP", "TMP", "TMPDIR"]);
         return (inherited ?? Environment.GetEnvironmentVariables().Cast<DictionaryEntry>().ToArray())
             .Where(pair => !omitted.Contains((string)pair.Key)
@@ -46,8 +47,13 @@ public sealed partial class IncrementalTestService
         // Work coordinates authorize this invocation; they do not change the native
         // source/test/configuration identity. Keep them available for validated launch.
         // Only digests are retained; inherited values may include credentials.
-        return HashObject(AmbientEnvironmentInputs(profile, legacy, ignoreOverriddenTemporary, inherited)
-            .Select(pair => new { name = (string)pair.Key, value = (string?)pair.Value }).ToArray());
+        return HashObject(new
+        {
+            policy = CisChildEnvironment.PolicyVersion,
+            sdk = new { name = CisChildEnvironment.SdkFlag, value = "0" },
+            inputs = AmbientEnvironmentInputs(profile, legacy, ignoreOverriddenTemporary, inherited)
+                .Select(pair => new { name = (string)pair.Key, value = (string?)pair.Value }).ToArray()
+        });
     }
 
     // The compact comparison basis retains names and digests, never inherited or
@@ -57,6 +63,7 @@ public sealed partial class IncrementalTestService
         var result = AmbientEnvironmentInputs(profile, false, ignoreOverriddenTemporary: true, inherited)
             .ToDictionary(pair => (string)pair.Key, pair => HashObject((string?)pair.Value), PathComparer);
         foreach (var pair in profile.Environment) result[pair.Key] = HashObject(pair.Value);
+        result[CisChildEnvironment.SdkFlag] = HashObject("0");
         return result;
     }
 
@@ -83,7 +90,9 @@ public sealed partial class IncrementalTestService
         // of letting the guard's shell startup silently change the test input.
         result["PSModulePath"] = inherited is null ? Environment.GetEnvironmentVariable("PSModulePath") ?? ""
             : (string?)inherited.FirstOrDefault(pair => PathComparer.Equals((string)pair.Key, "PSModulePath")).Value ?? "";
+        CisChildEnvironment.ValidateOverrides(profile.Environment);
         foreach (var pair in profile.Environment) result[pair.Key] = pair.Value;
+        result[CisChildEnvironment.SdkFlag] = "0";
         return result;
     }
 }

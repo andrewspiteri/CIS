@@ -23,6 +23,14 @@ and C# runtime metadata binding. Both native jobs must pass before release packa
 The release bundle includes both archives alongside the .NET tool, VS Code extension,
 source archive and combined `SHA256SUMS`.
 
+Before publishing, the Windows job runs `tools/test-host-environment.ps1
+-DisposableRunner` against the built archives. It compares the process PATH
+and raw user and machine settings across standalone commands, fresh SDK homes,
+private tool installation and removal, and packaged VS Code sessions. Review
+the recorded package hashes and each comparison. A failed or missing check
+leaves Windows qualification open. Local smoke mode omits SDK first use and
+the real editor.
+
 | Step | Command | Working directory | Test suites | Depends on | Continue on failure | Timeout seconds |
 |---|---|---|---|---|---|---:|
 | build | dotnet build ChangeImpactStudio.slnx -c Release --no-restore | . | - | - | no | 1200 |

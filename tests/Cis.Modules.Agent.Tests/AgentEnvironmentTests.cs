@@ -19,6 +19,7 @@ public sealed partial class AgentExecutionTests
 
         Assert.Equal(0, run.ExitCode);
         var environment = provider.LastRequest!.Environment;
+        Assert.Equal("0", environment[CisChildEnvironment.SdkFlag]);
         // NuGet resolves its machine and user configuration using these OS-provided locations.
         // Inherit actual values: installations need not use the standard C: directory layout.
         string[] directoryNames = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE",

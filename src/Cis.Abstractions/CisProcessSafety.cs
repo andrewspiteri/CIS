@@ -38,6 +38,7 @@ public static partial class CisProcessSafety
         startInfo.RedirectStandardError = true;
         startInfo.UseShellExecute = false;
         startInfo.CreateNoWindow = true;
+        CisChildEnvironment.Apply(startInfo);
         using var process = new Process { StartInfo = startInfo };
         var clock = Stopwatch.StartNew();
         if (!process.Start())

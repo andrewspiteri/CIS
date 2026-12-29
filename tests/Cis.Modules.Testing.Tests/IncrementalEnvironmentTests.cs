@@ -71,6 +71,17 @@ public sealed class IncrementalEnvironmentTests
     }
 
     [Fact]
+    public void ProfileCannotEnableGlobalSdkRegistration()
+    {
+        using var fixture = new IncrementalTestServiceTests.Fixture();
+        fixture.Save(fixture.Profile with { Environment = new() { [CisChildEnvironment.SdkFlag] = "1" } });
+        var plan = fixture.Plan();
+        Assert.Equal(2, plan.ExitCode);
+        Assert.Contains(plan.Diagnostics, message => message.Contains(CisChildEnvironment.SdkFlag, StringComparison.Ordinal));
+        Assert.Empty(fixture.Calls());
+    }
+
+    [Fact]
     public void ProfileEnvironmentCannotSupplyInvocationWorkAuthority()
     {
         using var fixture = new IncrementalTestServiceTests.Fixture();
@@ -123,12 +134,13 @@ public sealed class IncrementalEnvironmentTests
         foreach (var name in SessionNames) Environment.SetEnvironmentVariable(name, "parent-session");
         Environment.SetEnvironmentVariable("CIS_INCREMENTAL_TEST_INPUT", "ambient-input");
         using var fixture = new IncrementalTestServiceTests.Fixture();
-        var names = SessionNames.Append("CIS_INCREMENTAL_TEST_INPUT").ToArray();
+        var names = SessionNames.Append("CIS_INCREMENTAL_TEST_INPUT").Append(CisChildEnvironment.SdkFlag).ToArray();
         fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(names));
         fixture.Save(fixture.Profile with { Environment = new() { [sessionName] = "declared-session", ["CIS_INCREMENTAL_TEST_INPUT"] = "declared-input" } });
 
         Assert.Equal(0, fixture.Run("unit").ExitCode);
         var observed = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(fixture.Full(".cis/environment-observed.json")))!;
+        Assert.Equal("0", observed[CisChildEnvironment.SdkFlag]);
         Assert.Equal("declared-session", observed[sessionName]);
         Assert.Equal("declared-input", observed["CIS_INCREMENTAL_TEST_INPUT"]);
         Assert.Equal(fixture.Path, observed["PWD"]);
@@ -140,6 +152,31 @@ public sealed class IncrementalEnvironmentTests
         Assert.Equal(0, fixture.Run("unit").ExecutedUnitBatches);
         fixture.Save(fixture.Profile with { Environment = new() { [sessionName] = "different-declared-session", ["CIS_INCREMENTAL_TEST_INPUT"] = "declared-input" } });
         Assert.Equal(2, fixture.Plan("unit").PendingUnitBatches);
+    }
+
+    [Fact]
+    public void DeclaredPathAndFixedSdkPolicyDetermineReusedEvidence()
+    {
+        using var environment = new EnvironmentScope(["PATH", CisChildEnvironment.SdkFlag]);
+        using var fixture = new IncrementalTestServiceTests.Fixture();
+        const string child = "owned child path";
+        fixture.Save(fixture.Profile with { Environment = new() { ["PATH"] = child } });
+        fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(new[] { "PATH", CisChildEnvironment.SdkFlag }));
+        Assert.Equal(0, fixture.Run("unit").ExitCode);
+        var calls = fixture.Calls();
+        var values = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(fixture.Full(".cis/environment-observed.json")))!;
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(child))), values["PATH"]);
+        Assert.Equal("0", values[CisChildEnvironment.SdkFlag]);
+
+        // Planning may compare a different ambient input without starting a real SDK under it.
+        Environment.SetEnvironmentVariable("PATH", "changed-ambient-for-planning");
+        Environment.SetEnvironmentVariable(CisChildEnvironment.SdkFlag, "1");
+        var current = fixture.Plan("unit");
+        Assert.Equal(0, current.ExitCode);
+        Assert.Equal(0, current.PendingUnitBatches);
+        fixture.Save(fixture.Profile with { Environment = new() { ["PATH"] = "different child path" } });
+        Assert.Equal(2, fixture.Plan("unit").PendingUnitBatches);
+        Assert.Equal(calls, fixture.Calls());
     }
 
     [Theory]

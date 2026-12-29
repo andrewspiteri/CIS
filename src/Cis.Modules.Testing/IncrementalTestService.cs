@@ -338,9 +338,11 @@ public sealed partial class IncrementalTestService
         Require(Slug(id), "Incremental profile id is invalid.");
         Require(profile.ToolFiles is { Length: <= 256 } && profile.ConfigFiles is { Length: <= 2048 }
             && profile.Environment is not null, "Recovery inputs require bounded tool/configuration/environment inventories.");
+        CisChildEnvironment.ValidateOverrides(profile.Environment);
         var recipe = profile.MutationCommand is not null && profile.RecoveryCommand is not null ? HashObject(new
         {
-            policy = "cis-native-incremental-recovery-v2",
+            policy = "cis-native-incremental-recovery-v3",
+            childEnvironment = CisChildEnvironment.PolicyVersion,
             profile.WorkingDirectory,
             profile.RecoveryCommand,
             postflight = profile.UnitCommand,

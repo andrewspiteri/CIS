@@ -132,6 +132,7 @@ public sealed class WorkflowService
             process.StartInfo.Environment["CIS_WORKFLOW_ATTEMPT"] = attempt.ToString(System.Globalization.CultureInfo.InvariantCulture);
             process.OutputDataReceived += (_, args) => { if (args.Data is not null) log.Write("stdout", args.Data); };
             process.ErrorDataReceived += (_, args) => { if (args.Data is not null) log.Write("stderr", args.Data); };
+            CisChildEnvironment.Apply(process.StartInfo);
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
@@ -222,6 +223,7 @@ public sealed class WorkflowService
             if (!variables.TryAdd(name, token[(separator + 1)..]))
                 throw new InvalidOperationException("Workflow environment variable names must be unique.");
         }
+        CisChildEnvironment.ValidateOverrides(variables);
         return variables;
     }
     private static string[] Split(string value) => value is "" or "-" ? [] : value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);

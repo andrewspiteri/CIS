@@ -5,15 +5,18 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $source = (Resolve-Path -LiteralPath $Executable).Path
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('cis-standalone-' + [guid]::NewGuid().ToString('N'))
+. (Join-Path $PSScriptRoot 'HostEnvironmentSnapshot.ps1')
+$standaloneBefore = Get-CisHostSnapshot
 $savedEnvironment = @{}
 New-Item -ItemType Directory -Path $fixture | Out-Null
 try {
     $binary = Join-Path $fixture ([IO.Path]::GetFileName($source))
     Copy-Item -LiteralPath $source -Destination $binary
     if ($IsLinux) { chmod +x $binary }
-    foreach ($key in @('DOTNET_ROOT', 'DOTNET_ROOT_X64', 'DOTNET_MULTILEVEL_LOOKUP', 'DOTNET_BUNDLE_EXTRACT_BASE_DIR')) {
+    foreach ($key in @('DOTNET_ADD_GLOBAL_TOOLS_TO_PATH', 'DOTNET_ROOT', 'DOTNET_ROOT_X64', 'DOTNET_MULTILEVEL_LOOKUP', 'DOTNET_BUNDLE_EXTRACT_BASE_DIR')) {
         $savedEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
     }
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
     $env:DOTNET_ROOT = Join-Path $fixture 'no-installed-runtime'
     $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
     $env:DOTNET_MULTILEVEL_LOOKUP = '0'
@@ -25,6 +28,8 @@ try {
     Push-Location $repository
     try {
         & $binary --help | Out-Null
+        $diagnostic = & $binary host environment --format json | ConvertFrom-Json
+        if ($diagnostic.policy -ne 'child-environment-v1') { throw 'Packaged environment diagnostic unavailable.' }
         $modules = (& $binary host modules --format agent) -join "`n"
         foreach ($module in @('host', 'repo', 'graph', 'agent-codex', 'agent-claude', 'definition', 'test', 'verify')) {
             if (-not $modules.Contains("module=$module;", [StringComparison]::Ordinal)) { throw "Missing packaged module: $module" }
@@ -45,6 +50,7 @@ try {
     } finally { Pop-Location }
 } finally {
     foreach ($key in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $savedEnvironment[$key], 'Process') }
+    Assert-CisHostSnapshot $standaloneBefore 'standalone smoke'
     $tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
     $resolvedFixture = [IO.Path]::GetFullPath($fixture)
     if (-not $resolvedFixture.StartsWith($tempRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {

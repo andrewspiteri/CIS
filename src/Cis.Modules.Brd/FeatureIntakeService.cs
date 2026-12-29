@@ -140,6 +140,7 @@ public sealed partial class FeatureIntakeService(
                 repositoryCreated = true;
                 var start = new ProcessStartInfo("git") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
                 foreach (var argument in new[] { "init", "--initial-branch=main", "--", repo }) start.ArgumentList.Add(argument);
+                CisChildEnvironment.Apply(start);
                 using var process = Process.Start(start) ?? throw new IOException("Git could not start.");
                 var stdout = process.StandardOutput.ReadToEndAsync();
                 var stderr = process.StandardError.ReadToEndAsync();

@@ -5,9 +5,64 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const test = require('node:test');
-const { CisCli } = require('../lib/cis-cli');
+const { CisCli, cliEnvironment } = require('../lib/cis-cli');
+const { EventEmitter } = require('node:events');
 const { gettingStartedModel } = require('../lib/getting-started');
 const { runRepositoryImport } = require('../lib/repository-import');
+
+test('child environments preserve native PATH spelling, platform case and parent variables', () => {
+  const parent = Object.freeze({ Path: 'Ω;;mixed;Ω', Dotnet_Add_Global_Tools_To_Path: 'true' });
+  assert.deepEqual(cliEnvironment('cis.exe', parent, true), { Path: parent.Path, DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: '0' });
+  assert.equal(cliEnvironment('cis', parent, false).Dotnet_Add_Global_Tools_To_Path, 'true');
+  assert.throws(() => cliEnvironment('cis.exe', { ...parent, PATH: 'alias' }, true), /once/);
+  const input = { PATH: 'x'.repeat(8192) };
+  assert.equal(cliEnvironment('cis.exe', input, true).PATH, input.PATH);
+  assert.throws(() => cliEnvironment('cmd.exe', input, true), /limit/);
+  assert.throws(() => cliEnvironment('cis.exe', { PATH: 'x'.repeat(32767) }, true), /limit/);
+});
+
+test('version, query, failed command and cancelled foreground launches receive private environments', async () => {
+  const root = os.tmpdir();
+  const executable = path.join(root, 'CIS with spaces', process.platform === 'win32' ? 'cis.exe' : 'cis');
+  const before = { ...process.env };
+  const seen = [];
+  let cancel;
+  const vscode = { workspace: { isTrusted: true, getConfiguration: () => ({ get: () => executable }) },
+    ProgressLocation: { Notification: 1 }, window: { withProgress: (_, action) =>
+      action({ report() {} }, { onCancellationRequested(fn) { cancel = fn; return { dispose() {} }; } }) } };
+  function inspect(file, options) {
+    assert.equal(file, executable);
+    assert.equal(options.shell, false);
+    assert.equal(options.env.DOTNET_ADD_GLOBAL_TOOLS_TO_PATH, '0');
+    assert.notEqual(options.env, process.env);
+    assert.ok(!seen.includes(options.env));
+    seen.push(options.env);
+  }
+  const processes = {
+    execFile(file, args, options, done) {
+      inspect(file, options);
+      queueMicrotask(() => args.includes('failed') ? done(Object.assign(new Error('failed'), { code: 4 }), '', 'failed')
+        : done(null, args.includes('--version') ? '0.3.0' : '{}', ''));
+      return { stderr: new EventEmitter() };
+    },
+    spawn(file, args, options) {
+      inspect(file, options);
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => queueMicrotask(() => child.emit('close', 1));
+      queueMicrotask(() => cancel());
+      return child;
+    },
+  };
+  const cli = new CisCli(vscode, { appendLine() {}, append() {} }, { root: () => root }, processes);
+  await cli.version();
+  await cli.query(['host', 'environment'], { repository: false });
+  await assert.rejects(cli.query(['failed']), /failed/);
+  await assert.rejects(cli.runForeground('Check', ['host', 'environment'], { cancellable: true, details: false }), /cancelled/);
+  assert.equal(seen.length, 4);
+  assert.deepEqual({ ...process.env }, before);
+});
 
 const repository = path.resolve(__dirname, '..', '..');
 const executableName = process.platform === 'win32' ? 'cis.exe' : 'cis';

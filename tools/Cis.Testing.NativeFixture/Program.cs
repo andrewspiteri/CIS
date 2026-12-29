@@ -32,6 +32,8 @@ if (File.Exists(".cis/environment-probe.json"))
 {
     var names = JsonSerializer.Deserialize<string[]>(File.ReadAllText(".cis/environment-probe.json"))!;
     var values = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+    if (values.TryGetValue("PATH", out var path) && path is not null)
+        values["PATH"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path)));
     File.WriteAllText(".cis/environment-observed.json", JsonSerializer.Serialize(values));
     File.AppendAllText(".cis/environment-launches.jsonl", JsonSerializer.Serialize(new { kind = mode, output = Path.GetFileName(output), values }) + "\n");
 }
@@ -49,6 +51,7 @@ if (mode == "unit-block")
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
     start.ArgumentList.Add(typeof(Program).Assembly.Location);
     foreach (var argument in new[] { "unit-block-child", output, source }) start.ArgumentList.Add(argument);
+    start.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "0";
     using var child = Process.Start(start)!;
     var wait = Stopwatch.StartNew();
     while (!File.Exists(".cis/native-block-child.ready") && !child.HasExited && wait.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(10);

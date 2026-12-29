@@ -9,6 +9,7 @@ public sealed partial class AgentService : ICisNativeWorkController
         CisAgentWorkReference? reference, string actor)
     {
         var environment = AllowedEnvironment().ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
+        environment[CisChildEnvironment.SdkFlag] = "0";
         if (reference is not null)
         {
             environment[CisNativeWorkEnvironment.Authority] = authority.RepositoryPath;

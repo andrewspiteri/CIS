@@ -12,6 +12,35 @@ cis:
 
 Governed by `change-impact-studio:spec:command-dictionary`. CIS seeded rows from deterministic repository evidence; the synthetic example command is identified separately. Review them before changing this document to Active.
 
+## Host environment check
+
+Run `cis host environment` to inspect the effective PATH. The Windows report
+also checks the user and machine registry values. Choose `--format json` for
+structured output or `--format agent` for one line per scope. The default is
+human-readable. An unavailable scope indicates a read problem. The command
+reports counts and launch limits without exposing directory names or making
+repairs. Its implementation is in `src/Cis.Modules.Host/HostEnvironment.cs`.
+
+## Current command observations
+
+<!-- cis:documentation-maintenance:v1 sha256=5152b2f8b3e2f270c601a6d29d56bae322a127320eda502700b459b31fb592bd -->
+
+## Observed implementation
+
+Repository `change-impact-studio`. Semantic basis `32fcc164d3f4770b4aceddd90aa9e8f41e8aaa7ed1157fe73cf607002c85da54`.
+
+| ID | Name | Status | Evidence |
+| --- | --- | --- | --- |
+| ReadingCommand | ReadingCommand | Draft | examples/dotnet-engineering/src/Example.Cli/ReadingCommand.cs |
+| RepositoryExampleCommand | RepositoryExampleCommand | Draft | src/Cis.Modules.Repository/RepositoryExampleCommand.cs |
+
+<!-- cis:documentation-maintenance:end -->
+
+## Historical discovery inventory
+
+The original discovery rows below include example commands and test fixtures.
+Use the command help for current invocation details.
+
 | Command ID | Command name | Module | Actor / trigger | API / screen / source | Preconditions | Result | Emits events | Permissions / auth | Status | Evidence |
 |---|---|---|---|---|---|---|---|---|---|---|
 | CMD-CIS-MODULES-REFERENCES-TESTS-CACHED-COMMAND | CachedCommand | cis-modules-references-tests | unknown | tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs | unknown | unknown | unknown | unknown | Draft | tests/Cis.Modules.References.Tests/ReferenceGovernanceTests.cs |

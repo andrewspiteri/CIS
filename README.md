@@ -79,9 +79,9 @@ CIS builds produce standalone executables for Windows x64 and Linux x64:
 Download the archive for your operating system from a CI artifact or a release that
 includes standalone builds. Unpack the outer GitHub artifact ZIP first when using CI.
 Verify the archive's hash
-against `SHA256SUMS`. Extract it into a tools directory and add that directory to
-your `PATH`, or run the executable by its full path. The .NET runtime is included;
-you do not need to install .NET to run these executables. Linux uses the standard
+against `SHA256SUMS`. Extract it into a private tools directory and run the
+executable by its full path. Set `cis.executablePath` to that file in VS Code.
+An existing `cis` on `PATH` still works. The standalone build includes .NET. Linux uses the standard
 glibc-based `linux-x64` runtime, not Alpine/musl. Git and any external tools used by
 your chosen workflows still need to be installed.
 
@@ -110,7 +110,7 @@ The following instructions apply to that alternative installation method.
 Prerequisites:
 
 - Git.
-- The .NET 10 runtime or SDK.
+- The .NET 10 SDK for tool installation.
 - PowerShell for the examples below.
 
 Download a release bundle, verify its `SHA256SUMS`, and place the extracted files in a
@@ -122,31 +122,57 @@ Set-Location C:\tools\cis-release
 Get-FileHash .\* -Algorithm SHA256
 
 $cisVersion = "<release-version>"
-dotnet tool install AndrewSpiteri.ChangeImpactStudio `
-  --global `
-  --version $cisVersion `
-  --add-source C:\tools\cis-release
-
-cis --help
-cis host modules
+$previous = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
+try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
+    dotnet tool install AndrewSpiteri.ChangeImpactStudio `
+        --tool-path C:\tools\cis-private `
+        --version $cisVersion `
+        --add-source C:\tools\cis-release
+    if ($LASTEXITCODE) { throw 'CIS installation failed.' }
+    C:\tools\cis-private\cis.exe --help
+} finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previous
+}
 ```
 
-Replace `<release-version>` with the release version, without the leading `v`. Keep the
-downloaded `SHA256SUMS` beside the release files so the calculated hashes can be
-compared with the published values before installation.
+Replace `<release-version>` with the version without the leading `v`. Check the
+calculated hashes against the published `SHA256SUMS` before installing. For an
+update, use `dotnet tool update` with the same options. To remove the private
+tool, run `dotnet tool uninstall AndrewSpiteri.ChangeImpactStudio --tool-path C:\tools\cis-private`.
+Keep either command inside the same guarded block. For a source build, see
+[section 4](#4-cloning-and-building).
 
-To install into a project-local tool directory instead of globally:
+#### Check PATH without changing it
 
-```powershell
-dotnet tool install AndrewSpiteri.ChangeImpactStudio `
-  --tool-path .\.tools\cis `
-  --version $cisVersion `
-  --add-source C:\tools\cis-release
+Examples below use `cis` as shorthand for the executable you chose. Run
+`cis host environment` for a summary or add `--format json` or `--format agent`
+for automation. The report counts entries, duplicates and .NET tools directories
+without displaying the entries. It checks the current process and, on Windows,
+the user and machine settings. An unavailable value needs a separate access check.
+The current process may have inherited older settings.
 
-.\.tools\cis\cis --help
-```
+On Windows, prefer a direct executable if the value exceeds CMD's 8,191-character
+limit. A Windows environment variable has a separate 32,767-character limit,
+including the terminator. CIS checks the final child value and never truncates it.
+Managed launches set `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0` to
+[prevent SDK tool registration](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-environment-variables#dotnet_add_global_tools_to_path).
+A fresh `DOTNET_CLI_HOME` can repeat SDK first use. A conflicting workflow, test
+profile or provider override fails before launch. The setting does not restrict
+what an arbitrary executable can do. Review third-party commands separately.
 
-To build and install the package from source, follow [section 4](#4-cloning-and-building).
+If cleanup is needed, handle it as a separate, authorized operation.
+
+1. Identify the affected scope. Back up the raw value, its registry type and
+   whether it exists. Verify that you can read the original back from the backup.
+2. Establish which entries came from obsolete tool homes. A missing directory,
+   duplicate or `.dotnet\tools` suffix alone does not establish ownership.
+3. Review the exact removal list. Stop if the source changed after backup.
+   Preserve every other entry, empty segment, variable reference, spelling and
+   position. Keep the original value type. Avoid `setx` and global resets.
+4. Verify the raw result and check a fresh session. If the result differs from
+   the reviewed edit, investigate before restoring the verified backup to the
+   original scope. Keep backups private.
 
 ### 2.2. Starting a new repository
 
@@ -395,41 +421,29 @@ release build.
 git clone https://github.com/andrewspiteri/CIS.git change-impact-studio
 Set-Location change-impact-studio
 
-dotnet --version
-dotnet restore ChangeImpactStudio.slnx
-dotnet build ChangeImpactStudio.slnx --no-restore
-dotnet test ChangeImpactStudio.slnx --no-build --no-restore
-
-dotnet run --project src\Cis.Host -- --help
-dotnet run --project src\Cis.Host -- host modules
+$previous = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
+try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
+    dotnet --version
+    dotnet restore ChangeImpactStudio.slnx
+    dotnet build ChangeImpactStudio.slnx --no-restore
+    dotnet test ChangeImpactStudio.slnx --no-build --no-restore
+    dotnet run --project src\Cis.Host -- --help
+    dotnet run --project src\Cis.Host -- host modules
+} finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previous
+}
 ```
 
-While developing from source, replace `cis` in an example with:
+During development, run the built executable directly. For example, on Windows
+use `.\src\Cis.Host\bin\Debug\net10.0\cis.exe repo doctor --repo C:\work\orders --root docs\cis`.
+On Linux use `./src/Cis.Host/bin/Debug/net10.0/cis`. When using `dotnet run`,
+keep the SDK setting scoped to the invoking session as shown above.
 
-```text
-dotnet run --project <cis-repository>/src/Cis.Host --
-```
-
-For example:
-
-```powershell
-dotnet run --project C:\work\change-impact-studio\src\Cis.Host -- `
-  repo doctor --repo C:\work\orders --root docs\cis
-```
-
-Build the complete release bundle and install its local tool package:
-
-```powershell
-.\tools\build-release.ps1
-
-$cisVersion = ([xml](Get-Content Version.props -Raw)).Project.PropertyGroup.VersionPrefix
-dotnet tool install AndrewSpiteri.ChangeImpactStudio `
-  --tool-path .\.artifacts\cis `
-  --version $cisVersion `
-  --add-source .\artifacts\release
-
-.\.artifacts\cis\cis host modules
-```
+To build the complete release bundle, run `.\tools\build-release.ps1`. For a
+private installation, use the guarded installation example in section 2.1
+with `artifacts\release` as the local package source and the version from
+`Version.props`.
 
 The release script builds and tests the solution, validates the editor client, creates
 the .NET tool and VS Code packages and both standalone archives, smoke-tests the

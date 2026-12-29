@@ -4,6 +4,9 @@ on:
   push:
     tags: ['v*']
 
+env:
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: '0'
+
 permissions:
   contents: write
 
@@ -92,6 +95,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - name: Check host environment writers and rejection fixtures
+        shell: pwsh
+        run: |
+          node --test tools/check-host-environment.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/check-host-environment.mjs
       - shell: pwsh
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -99,6 +108,10 @@ jobs:
           $version = ([xml](Get-Content Version.props -Raw)).Project.PropertyGroup.VersionPrefix
           if ("v$version" -ne "$env:RELEASE_TAG") { throw "Tag and Version.props differ." }
           ./tools/build-release.ps1
+      - name: Qualify Windows host isolation with the packaged CLI, SDK and VSIX
+        shell: pwsh
+        timeout-minutes: 20
+        run: ./tools/test-host-environment.ps1 -DisposableRunner
       - uses: softprops/action-gh-release@fe965f7af51af5f2602596916f38a38df2e33de0 # v3.0.2
         with:
           files: artifacts/release/*

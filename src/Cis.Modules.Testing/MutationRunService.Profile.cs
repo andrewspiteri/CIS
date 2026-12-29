@@ -43,6 +43,7 @@ public sealed partial class MutationRunService
             "Environment requires at most 64 bounded names/values without NUL or '=' in names.");
         Require(profile.Environment.Keys.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).Count() == profile.Environment.Count,
             "Environment names must be unique under this host's comparison rules.");
+        CisChildEnvironment.ValidateOverrides(profile.Environment);
         Require(!profile.Environment.Keys.Any(key => CisNativeWorkEnvironment.Keys.Contains(key,
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)),
             "Work authority coordinates belong to the invocation, not profile environment values.");

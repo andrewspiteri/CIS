@@ -1,13 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using Cis.Abstractions;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Cis.Modules.References;
 
 public sealed partial class ReferenceGovernanceService
 {
     private sealed record SourceComparison(IReadOnlyList<ICisReferenceProvider> Providers, HashSet<string> ChangedPaths,
-        Dictionary<string, ProviderFacts> Prior, Dictionary<string, ProviderFacts> Current, bool SourcesAvailable);
+        Dictionary<string, ProviderFacts> Prior, Dictionary<string, ProviderFacts> Current, bool SourcesAvailable,
+        SourceSnapshot PriorFiles, SourceSnapshot CurrentFiles);
 
     public IReadOnlySet<string>? ChangedFamilies(string repositoryPath, string baseRevision)
     {
@@ -25,8 +27,28 @@ public sealed partial class ReferenceGovernanceService
                 || SemanticDigest(previous.Observations) != SemanticDigest(current.Observations)) return true;
             if (!IsSchemaFamily(provider.Kind) && provider is not DeclaredApiReferenceProvider
                 && current.Coverage is not ("failed" or "unavailable")) return false;
-            return previous.Sources.Concat(current.Sources).Any(comparison.ChangedPaths.Contains);
+            return previous.Sources.Concat(current.Sources).Distinct(StringComparer.Ordinal)
+                .Where(comparison.ChangedPaths.Contains)
+                .Any(path => provider is not DataReferenceProvider || !UnchangedRecordDeclarations(path, previous, current, comparison));
         }).Select(provider => provider.Kind).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // The data dictionary combines C# records with physical schema evidence.
+    // A method edit in a record-bearing file need not change either. Always
+    // recheck SQL, ORM and export inputs, even when their observed names match.
+    private static bool UnchangedRecordDeclarations(string path, ProviderFacts previous, ProviderFacts current, SourceComparison comparison)
+    {
+        if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+            || previous.SchemaInputs is null || current.SchemaInputs is null
+            || previous.SchemaInputs.Contains(path, StringComparer.Ordinal) || current.SchemaInputs.Contains(path, StringComparer.Ordinal)
+            || current.Coverage is "failed" or "unavailable") return false;
+        var before = comparison.PriorFiles.Files.FirstOrDefault(source => source.RelativePath == path);
+        var after = comparison.CurrentFiles.Files.FirstOrDefault(source => source.RelativePath == path);
+        if (before is null || after is null) return false;
+        var priorTree = CSharpSyntaxTree.ParseText(before.Content);
+        var currentTree = CSharpSyntaxTree.ParseText(after.Content);
+        return !priorTree.GetRoot().ContainsDiagnostics && !currentTree.GetRoot().ContainsDiagnostics
+            && priorTree.IsEquivalentTo(currentTree, topLevel: true);
     }
 
     private SourceComparison CompareSources(CisReferenceDiscoveryContext context, string revision, List<ReferenceDiagnostic> diagnostics)
@@ -35,7 +57,8 @@ public sealed partial class ReferenceGovernanceService
         var (changed, previous, current) = CompareSourceScope(context, providers, revision);
         diagnostics.AddRange(previous.Findings.Concat(current.Findings));
         return new(providers, changed, DiscoverProviders(providers, context, previous, diagnostics),
-            DiscoverProviders(providers, context, current, diagnostics), previous.Findings.Count == 0 && current.Findings.Count == 0);
+            DiscoverProviders(providers, context, current, diagnostics), previous.Findings.Count == 0 && current.Findings.Count == 0,
+            previous, current);
     }
 
     private (HashSet<string> Changed, SourceSnapshot Prior, SourceSnapshot Current) CompareSourceScope(

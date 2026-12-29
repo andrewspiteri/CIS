@@ -130,6 +130,7 @@ public sealed class CodexTextGenerationProvider : ICisAiProvider
             start.ArgumentList.Add("--output-schema"); start.ArgumentList.Add(path);
         }
         start.ArgumentList.Add("-");
+        CisChildEnvironment.Apply(start);
         return start;
     }
 

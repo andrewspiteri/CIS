@@ -154,13 +154,21 @@ public sealed class CodexAgentProvider : ICisAgentProvider, ICisAgentProviderAut
             start.ArgumentList.Add("--config");
             start.ArgumentList.Add("approval_policy=\"never\"");
         }
+        ProtectShellEnvironment(start);
         start.ArgumentList.Add("-");
+    }
+
+    private static void ProtectShellEnvironment(ProcessStartInfo start)
+    {
+        start.ArgumentList.Add("--config");
+        start.ArgumentList.Add($"shell_environment_policy.set.{CisChildEnvironment.SdkFlag}=\"0\"");
     }
 
     private CisAgentProviderExecutionResult ExecuteAppServer(CisAgentExecutionRequest request, Action<CisAgentProviderEvent> onEvent, CancellationToken cancellationToken)
     {
         var start = StartInfo(request.WorkingDirectory);
         start.ArgumentList.Add("app-server");
+        ProtectShellEnvironment(start);
         return ExecuteAppServer(request, onEvent, cancellationToken, start);
     }
 
@@ -640,7 +648,7 @@ public sealed class CodexAgentProvider : ICisAgentProvider, ICisAgentProviderAut
         StandardErrorEncoding = new UTF8Encoding(false),
     };
     private static void ApplyEnvironment(ProcessStartInfo start, IReadOnlyDictionary<string, string> environment)
-    { start.Environment.Clear(); foreach (var pair in environment) start.Environment[pair.Key] = pair.Value; }
+    => CisChildEnvironment.UseAllowlist(start, environment);
     private static T Wait<T>(Task<T> task, CancellationToken cancellationToken)
         => task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
     private static bool TryThreadId(JsonElement root, out string? id)

@@ -153,16 +153,17 @@ saving explicit; it never approves implementation or silently replaces saved sto
 
 ## Install
 
-1. Install a compatible CIS CLI and run `cis --version`.
+1. Run the compatible CIS executable by its full path with `--version`.
 2. Run **Extensions: Install from VSIX…** in VS Code and select the packaged VSIX.
 3. Open the repository or multi-root workspace to govern.
-4. Set `cis.executablePath` only when `cis` is not available on `PATH`.
+4. Set `cis.executablePath` to that file. You can also use an existing `cis` on `PATH`.
 
 Optionally set `cis.actorIdentity` to the human identity CIS should record for audited
 transitions and design or agent-run actions. Leaving it blank prompts at the point of use.
 
-The setting is one executable path, not a shell command. Users needing a composite launch
-must supply a wrapper executable.
+Supply a single executable file without arguments. The extension sets
+`DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0` on each child launch. It never needs a
+persistent `PATH` edit. Use `cis host environment` for a read-only summary.
 
 ## First use
 

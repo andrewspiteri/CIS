@@ -58,7 +58,33 @@ public sealed partial class ExecutionModulesTests
         Assert.Equal(inherited, Environment.GetEnvironmentVariable("CIS_TEST_REPORT"));
     }
 
+    [Fact]
+    public void PathOverrideAndSdkPolicyAreLocalToEachStep()
+    {
+        var before = Environment.GetEnvironmentVariable("PATH");
+        var flag = Environment.GetEnvironmentVariable("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH");
+        using var repository = ExecutionRepository.Create();
+        var windows = OperatingSystem.IsWindows();
+        var first = windows
+            ? "cmd.exe /d /c \"if %PATH%-%DOTNET_ADD_GLOBAL_TOOLS_TO_PATH% NEQ owned-0 exit /b 1\""
+            : "/bin/sh -c \"test $PATH-$DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = owned-0\"";
+        var second = windows
+            ? "cmd.exe /d /c \"if %DOTNET_ADD_GLOBAL_TOOLS_TO_PATH% NEQ 0 exit /b 1 & if %PATH:~0,5%==owned exit /b 1\""
+            : "/bin/sh -c \"case $PATH in owned) exit 1 ;; esac; test $DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 0\"";
+        repository.Write("docs/cis/workflows/environment.md", $$"""
+            | Step | Command | Depends on | Continue on failure | Timeout seconds | Environment |
+            |---|---|---|---|---:|---|
+            | local | {{first}} | - | no | 30 | PATH=owned |
+            | sibling | {{second}} | local | no | 30 | - |
+            """);
+        var result = new WorkflowService(new CisRepositoryContextResolver()).Run(repository.Path, "environment", "ISOLATED-ENV");
+        Assert.Equal("succeeded", result.Status);
+        Assert.Equal(before, Environment.GetEnvironmentVariable("PATH"));
+        Assert.Equal(flag, Environment.GetEnvironmentVariable("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"));
+    }
+
     [Theory]
+    [InlineData("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=true")]
     [InlineData("MISSING_VALUE")]
     [InlineData("BAD-NAME=value")]
     [InlineData("REPORT=one report=two")]

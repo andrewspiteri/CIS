@@ -1,6 +1,27 @@
 'use strict';
 
 const childProcess = require('node:child_process');
+
+// Construct a fresh overlay for each invocation. Node passes the first spelling
+// of a Windows variable, so remove aliases before inserting the required flag.
+function cliEnvironment(executable, inherited = process.env, windows = process.platform === 'win32') {
+  const env = { ...inherited };
+  const flag = 'DOTNET_ADD_GLOBAL_TOOLS_TO_PATH';
+  if (windows) {
+    let pathLength;
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === flag) delete env[key];
+      if (key.toUpperCase() !== 'PATH') continue;
+      if (pathLength !== undefined) throw new CisCliError('Specify PATH only once.', 'invalid-environment', 2);
+      pathLength = env[key].length;
+    }
+    const cmd = /(?:^|[\\/])cmd(?:\.exe)?$|\.(?:cmd|bat)$/iu.test(executable);
+    if (pathLength > (cmd ? 8191 : 32766))
+      throw new CisCliError('PATH exceeds the launch limit. Review PATH or select a direct native executable.', 'invalid-environment', 2);
+  }
+  env[flag] = '0';
+  return env;
+}
 const path = require('node:path');
 const { bound, redact, validateArgument, validateExecutable } = require('./security');
 const { openCommandProgressPanel } = require('./webview');
@@ -146,7 +167,7 @@ class CisCli {
       };
       this.output.appendLine(`$ ${safeCommandDisplay(executable, commandArgs)}`);
       const child = this.processes.execFile(executable, commandArgs,
-        { cwd: root, windowsHide: true, timeout, maxBuffer: outputLimit, shell: false },
+        { cwd: root, env: cliEnvironment(executable), windowsHide: true, timeout, maxBuffer: outputLimit, shell: false },
         (error, stdout, stderr) => {
           if (pendingStderr) { emitStderr(pendingStderr); pendingStderr = ''; }
           const safeError = bound(stderr, 16_384).trim();
@@ -288,7 +309,7 @@ class CisCli {
       return this.versionCache.promise;
     const entry = { key, promise: undefined, expiresAt: Infinity };
     const operation = this.scheduleCommand([], root, () => new Promise((resolve, reject) => {
-      this.processes.execFile(executable, ['--version'], { cwd: root, windowsHide: true, timeout: 10_000,
+      this.processes.execFile(executable, ['--version'], { cwd: root, env: cliEnvironment(executable), windowsHide: true, timeout: 10_000,
         maxBuffer: 64 * 1024, shell: false }, (error, stdout, stderr) => {
         if (error) return reject(new CisCliError(bound(stderr || error.message, 1024),
           error.code === 'ENOENT' ? 'missing-cli' : 'command-failed', typeof error.code === 'number' ? error.code : 1));
@@ -332,7 +353,7 @@ class CisCli {
     }, (progress, cancellation) => new Promise((resolve, reject) => {
       this.output.appendLine(`$ ${safeCommandDisplay(executable, commandArgs)}`);
       const started = Date.now();
-      const process = this.processes.spawn(executable, commandArgs, { cwd: root, windowsHide: true, shell: false,
+      const process = this.processes.spawn(executable, commandArgs, { cwd: root, env: cliEnvironment(executable), windowsHide: true, shell: false,
         stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = ''; let stderr = ''; let truncated = false; let cancelled = false; let finished = false; let detail;
       const command = safeCommandDisplay(executable, commandArgs);
@@ -471,4 +492,4 @@ function safeCommandDisplay(executable, args) {
   }).join(' ');
 }
 
-module.exports = { COMPATIBLE_CLI, CisCli, CisCliError, OUTPUT_LIMIT, QUERY_CACHE_TTL_MS, foregroundFailureMessage, isCacheableQuery, safeCommandDisplay };
+module.exports = { cliEnvironment, COMPATIBLE_CLI, CisCli, CisCliError, OUTPUT_LIMIT, QUERY_CACHE_TTL_MS, foregroundFailureMessage, isCacheableQuery, safeCommandDisplay };

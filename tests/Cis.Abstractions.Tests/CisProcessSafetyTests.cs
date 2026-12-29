@@ -100,6 +100,40 @@ public sealed class CisProcessSafetyTests
         }
     }
 
+    [Fact]
+    public void DirectLaunchPreservesLongChildPathAndTheNextInvocation()
+    {
+        var before = Environment.GetEnvironmentVariable("PATH");
+        var first = StartFixture("path-length");
+        first.Environment.Remove(CisChildEnvironment.SdkFlag);
+        first.Environment["PATH"] = new string('a', 8192);
+        var result = CisProcessSafety.Run(first, TimeSpan.FromSeconds(15), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("0-8192", result.StandardOutput.Trim());
+        var next = CisProcessSafety.Run(StartFixture("path-length"), TimeSpan.FromSeconds(15),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal($"0-{before?.Length}", next.StandardOutput.Trim());
+        Assert.Equal(before, Environment.GetEnvironmentVariable("PATH"));
+    }
+
+    [Fact]
+    public void MissingExecutableAndPrecancelledLaunchLeaveTheEnvironmentAlone()
+    {
+        var before = Environment.GetEnvironmentVariable("PATH");
+        var flag = Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag);
+        var start = new ProcessStartInfo(Path.GetFullPath($"missing-{Guid.NewGuid():N}"));
+        start.Environment["PATH"] = "child-only";
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var result = CisProcessSafety.Run(start, TimeSpan.FromSeconds(1), cancellationToken: cancelled.Token);
+        Assert.True(result.Cancelled);
+        Assert.True(result.SafelyStopped);
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => CisProcessSafety.Run(start, TimeSpan.FromSeconds(1),
+            cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(before, Environment.GetEnvironmentVariable("PATH"));
+        Assert.Equal(flag, Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag));
+    }
+
     private static ProcessStartInfo StartFixture(string mode)
     {
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
@@ -120,6 +154,7 @@ public sealed class CisProcessSafetyTests
     private static async Task<JsonDocument> RunFixture(string mode)
     {
         using var process = new Process { StartInfo = StartFixture(mode) };
+        CisChildEnvironment.Apply(process.StartInfo);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Assert.True(process.Start());
         var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);

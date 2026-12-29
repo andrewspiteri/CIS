@@ -177,6 +177,10 @@ execution with the same candidate and model options, `--apply-local-review`, and
 review and applies only those exact inputs, with no model call. Findings stay in the story
 record for disposition. This route does not run an implementation or correction stage.
 
+For retained candidates, the read-only run manifest records the adoption ID, adoption
+digest and reviewed Git tree. The story execution record links that adoption to the
+reviewer run, its manifest digest and the exact participant input digest.
+
 When engineering defaults are adopted, the story's verified-criteria flag is necessary but insufficient. Completion checks current source, graph, policy, alignment and required gate evidence separately for every owned participant. A missing completion service cannot bypass adopted obligations. Projects without engineering quality-policy adoption retain their established completion-evidence workflow; authority-wide work accounting remains a separate requirement where established.
 
 Prepare templates without changing task state:

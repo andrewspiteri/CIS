@@ -10,6 +10,63 @@ namespace Cis.Host.Tests;
 public sealed partial class CisHostBuilderTests
 {
     [Fact]
+    public void ScopedRecordChangeKeepsUnchangedPhysicalSchemaFindingsAdvisory()
+    {
+        var root = Directory.CreateTempSubdirectory("cis-docs-record-scope-").FullName;
+        try
+        {
+            InitializeAuthoredFixture(root, "record-scope", withGuide: false);
+            WriteAuthoredFixture(root, "src/Audit.cs", "public sealed record AuditRecord(string Id);\n");
+            WriteAuthoredFixture(root, "sql/first.sql", "CREATE TABLE first_entry (id integer PRIMARY KEY);\n");
+            WriteAuthoredFixture(root, "sql/second.sql", "CREATE TABLE second_entry (id integer PRIMARY KEY);\n");
+            WriteAuthoredFixture(root, "sql/third.sql", "CREATE TABLE third_entry (id integer PRIMARY KEY);\n");
+            CommitAuthoredFixture(root);
+            var baseline = AuthoredFixtureGit(root, "rev-parse", "HEAD").Trim();
+            var probe = new CaptureProbeModule();
+            using var application = CreateAuthoredFixtureHost(probe);
+            WriteAuthoredFixture(root, "src/Audit.cs", "public sealed record AuditRecord(string Id, string Digest);\n");
+
+            var scoped = Refresh("--base", baseline);
+            AssertSchemaBlocking(scoped, expected: false);
+            Assert.Contains(Diagnostics(scoped), item => item.GetProperty("code").GetString() == "CIS-DOC-MAINT-009"
+                && item.GetProperty("blocking").GetBoolean());
+            AssertSchemaBlocking(Refresh(), expected: true);
+
+            const string dictionary = "docs/references/data-dictionary.md";
+            WriteAuthoredFixture(root, dictionary, "---\ntitle: Data dictionary\ntype: reference\nstatus: Draft\n---\n\n# Data dictionary\n");
+            AssertSchemaBlocking(Refresh("--base", baseline), expected: true);
+            File.Delete(Path.Combine(root, dictionary));
+
+            const string removed = "sql/third.sql";
+            File.Delete(Path.Combine(root, removed));
+            AssertSchemaBlocking(Refresh("--base", baseline), expected: true);
+            AuthoredFixtureGit(root, "restore", "--", removed);
+
+            WriteAuthoredFixture(root, ".cis/schema-targets.json", """{"schemaVersion":1,"targets":[]}""");
+            AssertSchemaBlocking(Refresh("--base", baseline), expected: true);
+
+            CisCommandCapture Refresh(params string[] args) => probe.Dispatcher!.Capture(
+                ["docs", "refresh", "--repo", root, "--check", "--format", "json", .. args]);
+        }
+        finally { DeleteTemporaryRepository(root); }
+
+        static JsonElement[] Diagnostics(CisCommandCapture capture)
+        {
+            using var report = JsonDocument.Parse(capture.StandardOutput);
+            return report.RootElement.GetProperty("diagnostics").EnumerateArray().Select(item => item.Clone()).ToArray();
+        }
+
+        static void AssertSchemaBlocking(CisCommandCapture capture, bool expected)
+        {
+            var diagnostics = Diagnostics(capture);
+            Assert.Equal(expected, Assert.Single(diagnostics, item => item.GetProperty("code").GetString() == "CIS-DOC-MAINT-001")
+                .GetProperty("blocking").GetBoolean());
+            Assert.Equal(expected, Assert.Single(diagnostics, item => item.GetProperty("code").GetString() == "CIS-DOC-MAINT-003"
+                && item.GetProperty("artifact").GetString() == "docs/references/data-dictionary.md").GetProperty("blocking").GetBoolean());
+        }
+    }
+
+    [Fact]
     public void SchemaReadinessIncludesIndexOnlyMigrationsAndRequiresCoverageOfModifiedTableDeclarations()
     {
         var root = Directory.CreateTempSubdirectory("cis-docs-schema-").FullName;

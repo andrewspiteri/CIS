@@ -27,6 +27,8 @@ cis docs refresh --workspace <path> [--change <id> [--participant <owned-id>]] [
 
 Use `--base` for a repository comparison with the effective working tree, including relevant untracked files. Use `--workspace` to assess owned participants and their authority projections. A passing scoped check applies to the reported scope. Run without a base or change selector for a comprehensive result.
 
+The data dictionary includes logical application records and physical database schema. For a Git comparison, CIS checks both source snapshots to establish whether physical inputs or bindings changed. If only logical records changed, existing physical schema findings remain visible as advisory, and authored documentation impact still requires review. Changes to physical inputs, bindings or schema reference documents require physical coverage. Comprehensive checks also require that coverage.
+
 A comprehensive Git check revisits the retained authored-comparison bases as well as working-tree changes. Committing an implementation edit keeps any affected authored disposition subject to review. A tracked receipt that disappears blocks comprehensive readiness. A current receipt from a later change can cover a closed comparison when its Git base follows the earlier base and its validated source and document digests cover the same affected scope. A scoped CI comparison reports unreadable historical dossiers as advisory when they have no evidence or changes in that comparison.
 
 ## Repairing documentation

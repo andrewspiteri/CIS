@@ -142,12 +142,12 @@ public sealed partial class ReferenceGovernanceService
 
     private Dictionary<string, ProviderFacts> DiscoverProviders(
         IReadOnlyList<ICisReferenceProvider> providers, CisReferenceDiscoveryContext context,
-        SourceSnapshot snapshot, List<ReferenceDiagnostic> diagnostics)
+        SourceSnapshot snapshot, List<ReferenceDiagnostic> diagnostics, out CisSchemaReferenceDiscovery? schema)
     {
         TryWarmExtractionCache(context);
         var results = new Dictionary<string, ProviderFacts>(StringComparer.OrdinalIgnoreCase);
         var schemaReused = false;
-        var schema = _schema is not null && providers.Any(provider => IsSchemaFamily(provider.Kind))
+        schema = _schema is not null && providers.Any(provider => IsSchemaFamily(provider.Kind))
             ? AssessSchema(context, snapshot, out schemaReused) : null;
         if (schema is not null)
             diagnostics.AddRange(schema.Findings.Select(finding => Diagnostic(finding.Code,

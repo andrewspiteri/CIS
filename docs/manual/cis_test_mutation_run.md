@@ -179,6 +179,13 @@ storage still count toward the aggregate limit.
 `command` and `canaryCommand` are executable/argument arrays; `{output}` expands to
 the fresh owned run directory. `reportPath` is relative to that directory.
 `workingDirectory`, `sourceFiles` and `configFiles` are repository-relative paths.
+If the profile sets `PATH` (even to an empty value) or Windows `PATHEXT`,
+give every command an existing absolute executable path. This includes the canary,
+health check and pilot commands. List the pilot executables in `toolFiles`.
+CIS runs each pinned path literally and includes its path and file hash in the
+execution identity. A bare name would let the controller's search path select a
+different program from the one the profile intended.
+
 Include relevant tests, project/build configuration and tool manifests in
 `configFiles`. CIS hashes these inputs and the profile, without copying their trees.
 Commit dirty inputs when they must remain reproducible after local work changes.

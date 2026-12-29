@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "changeId": "CIS-0013",
+  "resolutions": [
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:manual:cis-brd-feature-wizard-delivery"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The wizard manual explains the retained candidate inputs, pinned loopback reviewer and separate application of an accepted review.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/manual/cis_brd_feature_wizard_delivery.md",
+          "locator": "--apply-local-review",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:code-quality-architecture"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The local adapter implements the existing independent review contract and freezes the exact candidate before a separate read-only run.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/specs/code-quality-architecture-plan.md",
+          "locator": "Keep reviewer selection tool-, model- and provider-neutral.",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:plan:engineering-defaults-implementation"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The implementation uses the existing task review and completion boundaries, with exact source and native evidence linked to the retained candidate.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/specs/engineering-defaults-implementation-plan.md",
+          "locator": "Review and source context",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:configuration-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The new review controls are explicit story command options. The wizard manual documents the installed model and loopback daemon prerequisites.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/configuration-dictionary.md",
+          "locator": "the repository-local CIS documentation boundary",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:data-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The data dictionary describes the new optional run manifest fields and the authority-backed story review evidence record.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/data-dictionary.md",
+          "locator": "CisLocalStoryReviewEvidence",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:reference:event-dictionary"
+      ],
+      "sectionIds": null,
+      "disposition": "updated",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The event dictionary describes the local generation receipt inputs and the separate readiness validation.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/references/event-dictionary.md",
+          "locator": "Local review generation receipt",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    },
+    {
+      "obligationId": "authored-impact",
+      "artifactIds": [
+        "change-impact-studio:workflow:cis-0005-closeout-contracts"
+      ],
+      "sectionIds": null,
+      "disposition": "unchanged",
+      "sourceBasisDigest": "eed17fd01636f873ef0f3c2d80ed5b5ed015f1a6a0c5e3f3ef61ea9c5c7e4957",
+      "documentContentDigest": "9215ef3930a474890eecc4837f2556625377fff1d4cc24f149318ff94cfb66a9",
+      "rationale": "The recorded closeout workflow retains its existing stages and test selections. The new regression cases exercise the retained-candidate route through the regular test projects.",
+      "evidence": [
+        {
+          "repository": "change-impact-studio",
+          "path": "docs/workflows/cis-0005-closeout-contracts.md",
+          "locator": "cis0005-pure-unit",
+          "revision": null
+        },
+        {
+          "repository": "change-impact-studio",
+          "path": "src/Cis.Modules.Agent/AgentService.StoryLocalReview.cs",
+          "locator": "ReviewLocalStoryCandidate",
+          "revision": null
+        }
+      ],
+      "actor": "OpenAI Codex (execution agent)",
+      "authorityRef": null
+    }
+  ],
+  "history": [],
+  "repositoryId": null,
+  "comparisonBase": "ce5c86168421947ad2aa92615210f5bae1ea71ec"
+}

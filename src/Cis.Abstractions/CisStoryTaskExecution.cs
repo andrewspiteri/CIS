@@ -17,6 +17,8 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
     // Set by the approved story workflow when it checks completion against retained scoped requirements.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ScopedCompletion { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CisLocalStoryReviewRequest? LocalCandidate { get; init; }
 
     public CisFeatureStoryTask ForCanonicalGate()
     {
@@ -27,6 +29,12 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
         return Task with { ChangeId = CanonicalBinding.ChangeId, WorkOwnerTaskId = CanonicalBinding.WorkOwnerTaskId };
     }
 }
+
+public sealed record CisLocalStoryReviewRequest(string SourcePath, string InputDigest, string ImplementationActor,
+    string Model, string ModelDigest, bool ApplyReviewed = false);
+
+public sealed record CisLocalStoryReviewEvidence(string AdoptionId, string AdoptionPath, string AdoptionSha256,
+    string ReviewerRunId, string ReviewManifestSha256, string CandidateInputDigest, string CandidateTree);
 
 /// <summary>An existing approved canonical task association, separate from implementation meaning.</summary>
 public sealed record CisStoryWorkBinding(string ChangeId, string WorkOwnerTaskId);
@@ -103,6 +111,8 @@ public sealed record CisStoryExecutionResult(string Status, CisStoryExecutionPla
     // Runs may also retain later failed attempts that cannot replace that review.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? ReviewEvidenceRunIds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CisLocalStoryReviewEvidence? LocalReview { get; init; }
 }
 
 public interface ICisStoryTaskExecutor

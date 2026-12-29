@@ -8,7 +8,8 @@ namespace Cis.Modules.Plan;
 internal static class EngineeringReviewEvidence
 {
     internal static string? Rejection(string repository, EngineeringGateEvidence gate, JsonElement root, string runId, string taskId, string contract,
-        string? expectedTargetRepository = null, string? authorityInputDigest = null, string? artifactPath = null, string? authorityDossierDigest = null)
+        string? expectedTargetRepository = null, string? authorityInputDigest = null, string? artifactPath = null, string? authorityDossierDigest = null,
+        string? nativeResultPath = null)
     {
         if (expectedTargetRepository is not null)
         {
@@ -27,7 +28,8 @@ internal static class EngineeringReviewEvidence
         if (Text(root, "taskId") != taskId || Text(root, "taskContractDigest") != contract) return "review task or contract is stale";
         if (string.IsNullOrWhiteSpace(Text(root, "provider"))) return "review provider is missing";
         return ReviewResultPasses(repository, gate.Artifacts, root,
-            expectedTargetRepository is null ? null : $".cis/local/agents/runs/{runId}/result.json") ? null : "review result is unbound, not ready, or has corrective findings";
+            nativeResultPath ?? (expectedTargetRepository is null ? null : $".cis/local/agents/runs/{runId}/result.json"))
+            ? null : "review result is unbound, not ready, or has corrective findings";
     }
     private static bool ReviewResultPasses(string repository, IReadOnlyList<EngineeringEvidenceArtifact> artifacts, JsonElement manifest, string? nativePath)
     {
@@ -38,7 +40,10 @@ internal static class EngineeringReviewEvidence
             if (nativePath is not null && artifact.Path.Replace('\\', '/') != nativePath) continue;
             if (!CisPathSafety.TryResolveUnderRoot(repository, artifact.Path, out var path)
                 || CisPathSafety.ContainsReparsePoint(repository, path) || !File.Exists(path) || new FileInfo(path).Length > 32 * 1024 * 1024) continue;
-            using var result = JsonDocument.Parse(File.ReadAllText(path));
+            var bytes = File.ReadAllBytes(path);
+            var actual = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            if (artifact.Sha256 != actual && artifact.Sha256 != "sha256:" + actual) continue;
+            using var result = JsonDocument.Parse(bytes);
             var root = result.RootElement;
             if (Number(root, "schemaVersion") != 2 || string.IsNullOrWhiteSpace(Text(root, "envelopeId"))
                 || Text(root, "envelopeId") != Text(manifest, "envelopeId") || Text(root, "status") != CisAgentRunStates.Succeeded

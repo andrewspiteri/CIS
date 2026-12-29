@@ -11,6 +11,7 @@ public sealed partial class AgentService
         try { work = ResolveStoryWork(work); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { return new("", "Unknown", [], null, null, ["Story task contract resolution failed: " + error.Message]); }
+        if (work.LocalCandidate is { } retained) return SelectLocalStoryReviewer(work, retained);
         var task = work.Task;
         var sensitive = Regex.IsMatch(task.Title + " " + task.Description + " " + string.Join(" ", task.AcceptanceCriteria ?? []),
             @"\b(auth\w*|permission\w*|security|migration\w*|payment\w*|encryption|concurren\w*|transaction\w*)\b", RegexOptions.IgnoreCase);
@@ -111,6 +112,8 @@ public sealed partial class AgentService
     public CisStoryExecutionResult Execute(CisStoryTaskWork work, CisStoryExecutionPlan selection, bool allowRemote,
         Func<bool> stillCurrent, CancellationToken cancellationToken, Action<CisAgentProviderEvent>? progress)
     {
+        if (work.LocalCandidate is { } retained)
+            return ReviewLocalStoryCandidate(work, retained, selection, allowRemote, stillCurrent, cancellationToken, progress);
         var runs = new List<CisStoryExecutionRun>(); var findings = new List<string>(); var errors = new List<string>();
         var changed = new List<string>(); var candidates = new List<StoryCandidate>();
         var structuredFindings = new List<CisStoryReviewFinding>();
@@ -529,34 +532,7 @@ public sealed partial class AgentService
             }
             if (updates.Count > 200 || updates.Sum(update => (long)(update.Original?.Length ?? 0) + (update.Replacement?.Length ?? 0)) > 52_428_800)
                 throw new InvalidDataException("The reviewed changes exceed the bounded application limit; inspect the retained worktrees.");
-            var applied = new List<StoryFileUpdate>();
-            try
-            {
-                foreach (var update in updates)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    EnsureStoryWorkWindow(ownedWork);
-                    var current = File.Exists(update.Target) ? File.ReadAllBytes(update.Target) : null;
-                    if (!(current is null && update.Original is null || current is not null && update.Original is not null && current.SequenceEqual(update.Original)))
-                        throw new InvalidDataException("A target file changed before application; no overwrite was allowed.");
-                    applied.Add(update);
-                    if (update.Replacement is null) File.Delete(update.Target);
-                    else { Directory.CreateDirectory(Path.GetDirectoryName(update.Target)!); File.WriteAllBytes(update.Target, update.Replacement); }
-                }
-            }
-            catch
-            {
-                foreach (var update in applied.AsEnumerable().Reverse())
-                {
-                    var current = File.Exists(update.Target) ? File.ReadAllBytes(update.Target) : null;
-                    if (current is null && update.Replacement is null || current is not null && update.Replacement is not null && current.SequenceEqual(update.Replacement))
-                    {
-                        if (update.Original is null) File.Delete(update.Target); else File.WriteAllBytes(update.Target, update.Original);
-                    }
-                    else errors.Add("A file changed during rollback and was preserved for manual inspection: " + update.Target);
-                }
-                throw;
-            }
+            ApplyStoryFileUpdates(updates, ownedWork, cancellationToken, errors);
             return Result("reviewed", true);
         }
         catch (OperationCanceledException) { errors.Add("Task execution was cancelled. Agent evidence remains available."); return Result("cancelled"); }
@@ -570,6 +546,43 @@ public sealed partial class AgentService
             { Round = round, ChangedFiles = run.Result?.ChangedFiles ?? [], CorrectionRoundId = run.Manifest.StoryCorrectionRoundId });
         }
     }
+
+    private static void ApplyStoryFileUpdates(IReadOnlyList<StoryFileUpdate> updates, WorkExecutionScope? ownedWork,
+        CancellationToken cancellationToken, List<string> errors, Action? verifyApplied = null)
+    {
+        var applied = new List<StoryFileUpdate>();
+        try
+        {
+            foreach (var update in updates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                EnsureStoryWorkWindow(ownedWork);
+                var current = File.Exists(update.Target) ? File.ReadAllBytes(update.Target) : null;
+                if (!SameBytes(current, update.Original))
+                    throw new InvalidDataException("A target file changed before application; no overwrite was allowed.");
+                applied.Add(update);
+                if (update.Replacement is null) File.Delete(update.Target);
+                else { Directory.CreateDirectory(Path.GetDirectoryName(update.Target)!); File.WriteAllBytes(update.Target, update.Replacement); }
+            }
+            verifyApplied?.Invoke();
+        }
+        catch
+        {
+            foreach (var update in applied.AsEnumerable().Reverse())
+            {
+                var current = File.Exists(update.Target) ? File.ReadAllBytes(update.Target) : null;
+                if (SameBytes(current, update.Replacement))
+                {
+                    if (update.Original is null) File.Delete(update.Target); else File.WriteAllBytes(update.Target, update.Original);
+                }
+                else errors.Add("A file changed during rollback and was preserved for manual inspection: " + update.Target);
+            }
+            throw;
+        }
+    }
+
+    private static bool SameBytes(byte[]? current, byte[]? expected) => current is null ? expected is null
+        : expected is not null && current.AsSpan().SequenceEqual(expected);
 
     private static void EnsureStoryWorkWindow(WorkExecutionScope? root)
     {
@@ -588,13 +601,14 @@ public sealed partial class AgentService
     private AgentResult ExecuteStoryStage(CisRepositoryContext context, CisStoryTaskWork work, CisWorkspaceRepository target,
         string workingDirectory, string runId, CisStoryModelChoice choice, string mode, string instruction,
         CancellationToken cancellation, Action<CisAgentProviderEvent>? progress, StoryWorkBinding binding, WorkExecutionScope? root,
-        StoryReviewContext? candidateContext = null, string? correctionRoundId = null)
+        StoryReviewContext? candidateContext = null, string? correctionRoundId = null,
+        ICisAgentProvider? localReviewer = null, CisLocalStoryReviewEvidence? adoption = null)
     {
         var diagnostics = new List<string>();
         using var stageWork = AdmitStoryStage(binding, root, runId + ":1", mode, target.Id, correctionRoundId, diagnostics);
         if (binding.Required && stageWork is null || diagnostics.Any(message => message.StartsWith("ERROR:", StringComparison.Ordinal)))
             return New(context, "held", diagnostics: diagnostics);
-        var provider = FindProvider(choice.Provider, diagnostics)!;
+        var provider = localReviewer ?? FindProvider(choice.Provider, diagnostics)!;
         var diagnosis = SafeDiagnose(provider, workingDirectory);
         var permission = mode == "review" ? "read-only" : "workspace-write";
         var change = "STORY-" + work.StoryId; var task = work.Task.Id + "-" + mode.ToUpperInvariant();
@@ -612,11 +626,17 @@ public sealed partial class AgentService
             InputDigest: CisExecutionIdentity.CaptureIfAdopted(new(workingDirectory, target.Id, target.DocumentationRoot,
                 Path.Combine(workingDirectory, target.DocumentationRoot), Path.Combine(workingDirectory, target.DocumentationRoot, "catalog.yml"))),
             TaskContractDigest: CisStoryEngineeringContract.Digest(work))
-        { Work = stageWork?.Reference, ExecutionRoute = "story-task", StoryRelationshipId = binding.RelationshipId, StoryCorrectionRoundId = correctionRoundId };
+        {
+            Work = stageWork?.Reference, ExecutionRoute = "story-task", StoryRelationshipId = binding.RelationshipId,
+            StoryCorrectionRoundId = correctionRoundId, LocalCandidateAdoptionId = adoption?.AdoptionId,
+            LocalCandidateAdoptionSha256 = adoption?.AdoptionSha256, LocalCandidateTree = adoption?.CandidateTree
+        };
         InitializeRun(context, manifest);
         progress?.Invoke(new("stage", $"{mode}: {target.Id} · {choice.Provider} / {choice.Model}"));
         VerifyStoryReviewContext(context, candidateContext, mode == "review" ? target.Id : null, manifest.InputDigest);
-        var executed = ExecuteRun(context, provider, manifest, envelope, BuildPrompt(envelope), false, cancellation, diagnostics, diagnosis, progress,
+        var prompt = localReviewer is null ? BuildPrompt(envelope)
+            : string.Join("\n", envelope.Constraints) + "\n\n" + envelope.InstructionMarkdown;
+        var executed = ExecuteRun(context, provider, manifest, envelope, prompt, false, cancellation, diagnostics, diagnosis, progress,
             requireBrdReview: mode == "review", taskReview: mode == "review",
             evidenceDirectories: candidateContext?.Parts.Select(part => Path.GetDirectoryName(part.Path)!).Distinct(StringComparer.Ordinal).ToArray(), work: stageWork);
         VerifyStoryReviewContext(context, candidateContext);

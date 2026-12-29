@@ -2836,3 +2836,8 @@ documents:
     type: change-proposal
     status: draft
     authority: canonical
+  - id: change-impact-studio:change:cis-0013:proposal
+    path: docs/changes/CIS-0013/proposal.md
+    type: change-proposal
+    status: draft
+    authority: canonical

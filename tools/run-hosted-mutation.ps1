@@ -164,5 +164,11 @@ function Invoke-HostedMutation([string]$Kind, [string[]]$Command, [double]$Break
     }
 }
 
-Invoke-HostedMutation 'canary' $profile.canaryCommand 0
-Invoke-HostedMutation 'qualification' $profile.command $profile.breakThreshold
+$previousSdkPathFlag = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
+try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
+    Invoke-HostedMutation 'canary' $profile.canaryCommand 0
+    Invoke-HostedMutation 'qualification' $profile.command $profile.breakThreshold
+} finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousSdkPathFlag
+}

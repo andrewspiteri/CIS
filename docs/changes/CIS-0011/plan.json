@@ -1,0 +1,52 @@
+{
+  "authorizationId": null,
+  "actor": "CIS planner",
+  "workItems": [
+    {
+      "id": "WORK-001",
+      "category": "implementation",
+      "complexity": "medium",
+      "parentId": null,
+      "taskPath": "agent-tasks/WORK-001.md",
+      "title": "Keep native launches and SDK setup from modifying the host environment",
+      "requirementIds": [],
+      "impactIds": [],
+      "dependsOn": [],
+      "acceptanceCriteria": "Deliver the shared outcome and its applicable checks.",
+      "validation": "Build the affected component and run its connected checks.",
+      "status": "Draft",
+      "taskTypeKey": "core.legacy",
+      "taskTypeVersion": "1.0",
+      "approvalGate": "none",
+      "targets": [],
+      "decisionIds": [],
+      "negativeCriteria": [],
+      "requiredOutputs": [],
+      "frontendType": null,
+      "storyId": null,
+      "instanceKey": "outcome:seed:5e60760459064408bff0fec703218bdc",
+      "workOwnerTaskId": null,
+      "authorizationScopeIds": [],
+      "authorizationScopeBasis": null,
+      "workPaths": [],
+      "assignee": null,
+      "verificationObligations": [
+        {
+          "id": "task-contract",
+          "criteria": [
+            "Deliver the shared outcome and its applicable checks."
+          ],
+          "description": "Build the affected component and run its connected checks.",
+          "evidenceRoute": "review",
+          "evidenceExpectations": [
+            "Build the affected component and run its connected checks."
+          ],
+          "sharedGateIds": [],
+          "basisReferences": []
+        }
+      ],
+      "contractErrors": []
+    }
+  ],
+  "source": null
+}

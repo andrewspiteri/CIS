@@ -8,8 +8,60 @@ namespace Cis.Modules.Testing.Tests;
 public sealed partial class MutationRunServiceTests
 {
     [Fact]
+    public void MaskedSearchPathRequiresLiteralExecutablesBeforeAnyMutationLaunch()
+    {
+        using var fixture = new Target();
+        var windows = OperatingSystem.IsWindows();
+        var shell = windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
+        var name = Path.GetFileName(shell);
+        var directory = Directory.CreateDirectory(fixture.Full("child[1]")).FullName;
+        var copy = Path.Combine(directory, name);
+        File.Copy(shell, copy);
+        if (!windows) File.SetUnixFileMode(copy, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var inherited = Environment.GetEnvironmentVariable("PATH");
+        // The system shell and the private copy have the same name. The brackets
+        // in the literal path must never be treated as a PowerShell wildcard.
+        string[] Command(string executable) => windows
+            ? [executable, "/d", "/c", "echo {output}>selected.txt"]
+            : [executable, "-c", "echo '{output}' >selected.txt"];
+        var profile = fixture.Profile with
+        {
+            Command = Command(copy),
+            CanaryCommand = null,
+            Environment = new() { [windows ? "Path" : "PATH"] = directory },
+        };
+
+        foreach (var invalid in new[]
+        {
+            profile with { Command = Command(name) },
+            profile with { CanaryCommand = Command(name) },
+            profile with { HealthCheckCommand = [name] },
+            profile with { Command = Command(name), Environment = new() { ["PATH"] = "" } },
+        })
+        {
+            fixture.Save(invalid);
+            var held = fixture.Run();
+            Assert.Contains(held.Diagnostics, message => message.Contains("absolute executable", StringComparison.Ordinal));
+            Assert.Null(held.NativeExecution);
+            Assert.False(File.Exists(fixture.Full("selected.txt")));
+        }
+
+        fixture.Save(profile);
+        var result = fixture.Run();
+        // These shells deliberately emit only a marker, never a mutation report.
+        Assert.Equal(copy, result.NativeExecution?.ExecutablePath);
+        Assert.Equal(copy, result.NativeExecution?.Command?[0]);
+        Assert.Equal(0, result.NativeExecution?.ExitCode);
+        Assert.True(File.Exists(fixture.Full("selected.txt")));
+        Assert.True(inherited == Environment.GetEnvironmentVariable("PATH"), "A mutation launch changed its parent PATH.");
+    }
+
+    [Fact]
     public void NativeLaunchesShareCanonicalSessionEnvironmentWithoutChangingDeclaredIdentity()
     {
+        var path = Environment.GetEnvironmentVariable("PATH");
+        var pathDigest = path is null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path)));
+        var parentFlag = Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag);
         const string name = "SSH_CLIENT";
         var sessionNames = new[] { name, "CODEX_SESSION_ID", "BROWSER_USE_ACCESS_SYNTHETIC_TRANSPORT" };
         var previous = sessionNames.Append("PSModulePath").Concat(CisNativeWorkEnvironment.Keys)
@@ -20,7 +72,7 @@ public sealed partial class MutationRunServiceTests
             using var fixture = new Target();
             var inheritedModulePath = fixture.Full("synthetic-inherited-modules");
             Environment.SetEnvironmentVariable("PSModulePath", inheritedModulePath);
-            fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(sessionNames.Append("PSModulePath")));
+            fixture.Write(".cis/environment-probe.json", JsonSerializer.Serialize(sessionNames.Append("PSModulePath").Append("PATH").Append(CisChildEnvironment.SdkFlag)));
             // PowerShell, when it is the actual target, expands its own module
             // path at startup. Compare it with one direct target startup, while
             // .NET targets must receive the exact captured controller value.
@@ -47,6 +99,8 @@ public sealed partial class MutationRunServiceTests
             var observed = Captures();
             Assert.All(observed, launch =>
             {
+                Assert.Equal(pathDigest, launch.Values["PATH"]);
+                Assert.Equal("0", launch.Values[CisChildEnvironment.SdkFlag]);
                 Assert.All(sessionNames, sessionName => Assert.True(string.IsNullOrEmpty(launch.Values[sessionName]),
                     "Ignored session input reached native " + launch.Kind + "/" + launch.Output));
                 Assert.Equal(launch.Kind is "unit" or "recovery" ? inheritedModulePath : shellModulePath,
@@ -87,6 +141,8 @@ public sealed partial class MutationRunServiceTests
                 && launch.Values[name] == "declared-session-input");
             Assert.NotEqual(result.SourceIdentity.Digest, explicitResult.SourceIdentity.Digest);
             Assert.Equal("ignored-ambient-session-two", Environment.GetEnvironmentVariable(name));
+            Assert.True(path == Environment.GetEnvironmentVariable("PATH"), "A mutation launch changed its parent PATH.");
+            Assert.Equal(parentFlag, Environment.GetEnvironmentVariable(CisChildEnvironment.SdkFlag));
         }
         finally
         {

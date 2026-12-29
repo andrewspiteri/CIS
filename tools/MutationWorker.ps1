@@ -33,8 +33,22 @@ if ($command.ContainsKey('ClearEnvironmentPrefixes') -and $null -ne $command.Cle
     }
 }
 if ($command.ContainsKey('Environment') -and $null -ne $command.Environment) {
+    $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $seen = [Collections.Generic.HashSet[string]]::new($comparer)
     foreach ($entry in $command.Environment.GetEnumerator()) {
+        if (-not $seen.Add($entry.Key)) { throw 'Duplicate environment names for this platform.' }
+        if ($comparer.Equals($entry.Key, 'DOTNET_ADD_GLOBAL_TOOLS_TO_PATH') -and $entry.Value -notin @('0', 'false', 'no')) {
+            throw 'Remove the conflicting override. CIS requires DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0.'
+        }
         $info.Environment[[string]$entry.Key] = [string]$entry.Value
+    }
+}
+$info.Environment['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'] = '0'
+if ($IsWindows) {
+    $cmd = [IO.Path]::GetFileName($info.FileName) -match '^(cmd(\.exe)?|.*\.(cmd|bat))$'
+    $limit = if ($cmd) { 8191 } else { 32766 }
+    if (([string]$info.Environment['PATH']).Length -gt $limit) {
+        throw 'Child PATH exceeds the launch limit. Use a direct executable or a shorter child PATH.'
     }
 }
 $process = [Diagnostics.Process]::new()

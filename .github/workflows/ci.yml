@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: '0'
+
 permissions:
   contents: read
 
@@ -155,8 +158,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - name: Check host environment writers and rejection fixtures
+        shell: pwsh
+        run: |
+          node --test tools/check-host-environment.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/check-host-environment.mjs
       - shell: pwsh
         run: ./tools/build-release.ps1
+      - name: Qualify Windows host isolation with the packaged CLI, SDK and VSIX
+        shell: pwsh
+        timeout-minutes: 20
+        run: ./tools/test-host-environment.ps1 -DisposableRunner
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cis-release-smoke

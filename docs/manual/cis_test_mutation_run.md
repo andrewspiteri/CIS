@@ -179,6 +179,13 @@ storage still count toward the aggregate limit.
 `command` and `canaryCommand` are executable/argument arrays; `{output}` expands to
 the fresh owned run directory. `reportPath` is relative to that directory.
 `workingDirectory`, `sourceFiles` and `configFiles` are repository-relative paths.
+If the profile sets `PATH` (even to an empty value) or Windows `PATHEXT`,
+give every command an existing absolute executable path. This includes the canary,
+health check and pilot commands. List the pilot executables in `toolFiles`.
+CIS runs each pinned path literally and includes its path and file hash in the
+execution identity. A bare name would let the controller's search path select a
+different program from the one the profile intended.
+
 Include relevant tests, project/build configuration and tool manifests in
 `configFiles`. CIS hashes these inputs and the profile, without copying their trees.
 Commit dirty inputs when they must remain reproducible after local work changes.
@@ -247,6 +254,18 @@ from full inherited-environment readiness. An unrelated invocation environment
 change does not replace that recipe or grant readiness. A changed recipe or an old
 opaque environment-bound recipe remains held explicitly; a local recovery Boolean
 cannot migrate it or override the authoritative original execution.
+
+### Pending restoration across the host environment change
+
+The child SDK policy is part of `native-pilot-recovery-v3`. A pending
+`native-pilot-recovery-v2` session can therefore stop at the recipe check
+even if the command text is unchanged. Before upgrading, check for pending
+restoration and use the original compatible runner and profile with the
+authorized controller and `--recovery-of <retained-execution-id>`. Preserve
+the work record, pilot summary, logs and reports. If the original recipe
+cannot run safely, keep the hold and refer it to the work owner. Never edit
+a stored digest, delete a marker or start a replacement campaign to clear it.
+See [native recovery authority](cis_agent_work.md) for the applicable limits.
 
 For the exact affected MSTest dependency, the optional
 [adapter compatibility tool](cis_mstest_adapter_compat.md) prepares a separately

@@ -2831,3 +2831,23 @@ documents:
     type: change-proposal
     status: draft
     authority: canonical
+  - id: change-impact-studio:change:cis-0011:proposal
+    path: docs/changes/CIS-0011/proposal.md
+    type: change-proposal
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0011:task:work-001
+    path: docs/changes/CIS-0011/agent-tasks/WORK-001.md
+    type: agent-task
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0011:plan
+    path: docs/changes/CIS-0011/plan.md
+    type: delivery-plan
+    status: draft
+    authority: canonical
+  - id: change-impact-studio:change:cis-0011:verification
+    path: docs/changes/CIS-0011/verification.md
+    type: verification-record
+    status: proposed
+    authority: canonical

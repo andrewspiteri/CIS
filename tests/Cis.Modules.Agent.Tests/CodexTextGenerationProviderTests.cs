@@ -29,6 +29,7 @@ public sealed class CodexTextGenerationProviderTests
             Assert.Equal("utf-8", start.StandardErrorEncoding!.WebName);
             Assert.Equal("utf-8", start.StandardInputEncoding!.WebName);
             Assert.Equal(directory, start.WorkingDirectory);
+            Assert.Equal("0", start.Environment[CisChildEnvironment.SdkFlag]);
             var args = start.ArgumentList.ToArray();
             Assert.Equal("requested-model", args[Array.IndexOf(args, "--model") + 1]);
             Assert.Contains("--ephemeral", args);

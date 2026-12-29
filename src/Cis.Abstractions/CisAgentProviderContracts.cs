@@ -189,6 +189,7 @@ public static class CisAgentProcessRunner
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
 
+        CisChildEnvironment.Apply(startInfo);
         using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         if (!process.Start()) throw new InvalidOperationException($"Process '{startInfo.FileName}' could not be started.");
         var processId = process.Id;

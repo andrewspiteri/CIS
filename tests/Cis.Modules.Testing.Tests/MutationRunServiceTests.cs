@@ -719,6 +719,10 @@ public sealed partial class MutationRunServiceTests
                     $values = @{}
                     foreach ($name in ([IO.File]::ReadAllText($environmentProbe) | ConvertFrom-Json)) {
                         $values[$name] = [Environment]::GetEnvironmentVariable($name)
+                        if ($name -eq 'PATH' -and $null -ne $values[$name]) {
+                            $bytes = [Text.Encoding]::UTF8.GetBytes($values[$name])
+                            $values[$name] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+                        }
                     }
                     $probe = @{ kind = 'mutation'; output = [IO.Path]::GetFileName($Output); values = $values }
                     if ($Canary) { $probe.kind = 'canary' }

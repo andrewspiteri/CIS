@@ -198,7 +198,11 @@ public sealed partial class MutationRunService
                 Import-Module (Join-Path $PSScriptRoot 'MutationRunner.psm1') -Force
                 $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json -AsHashtable
                 Set-Location -LiteralPath $request.workingDirectory
-                $executable = (Get-Command -Name $request.filePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+                $executable = if ([IO.Path]::IsPathFullyQualified($request.filePath)) {
+                    [IO.Path]::GetFullPath($request.filePath)
+                } else {
+                    (Get-Command -Name $request.filePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+                }
                 $arguments = @{
                     FilePath = [string]$executable; Arguments = [string[]]$request.arguments
                     WorkingDirectory = [string]$request.workingDirectory; RunRoot = [string]$request.runRoot

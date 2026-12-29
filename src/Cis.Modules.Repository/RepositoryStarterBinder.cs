@@ -1591,7 +1591,7 @@ internal sealed partial class RepositoryStarterBinder
                     component,
                     "csharp",
                     "C# and .NET",
-                    "Run the narrowest relevant dotnet build and test commands. Preserve nullable analysis and treat warnings as defects.",
+                    "Run the narrowest relevant dotnet build and test commands. Set DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0 in each child before SDK first use. Keep changes to PATH, profiles and persistent settings outside repository work. Preserve nullable analysis and treat warnings as defects.",
                     selections,
                     artifacts);
             }

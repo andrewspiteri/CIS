@@ -6,8 +6,10 @@ $ErrorActionPreference = 'Stop'
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $destination = [IO.Path]::GetFullPath((Join-Path $repository $OutputRoot))
 if (Test-Path -LiteralPath $destination) { throw "Output already exists: $destination. Choose a new OutputRoot." }
+$previousSdkPathFlag = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
 Push-Location $repository
 try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
     # Sequential: these projects share the probe runtime output.
     dotnet build src/Cis.Host/Cis.Host.csproj -c Release -p:CisFunctionProfiling=true --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'Host build failed.' }
@@ -35,4 +37,7 @@ try {
     & (Join-Path $instrumented.FullName 'cis.exe') --help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Instrumented host smoke test failed.' }
     Write-Output "Profile build ready: $destination"
-} finally { Pop-Location }
+} finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousSdkPathFlag
+    Pop-Location
+}

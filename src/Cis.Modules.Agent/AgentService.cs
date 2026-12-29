@@ -1295,6 +1295,7 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
         // The task envelope retains authority; referenced source artifacts remain untrusted evidence.
         prompt = CommandPermissionPrompt(manifest.AllowedCommands) + HumanReadableContentPolicy.Instructions("the task's document reader and human reviewer",
             "the bounded task below and its structured final report", requireBrdReview ? "review" : null) + AuthorityArtifactPrompt(envelope) + TaskContextPrompt(envelope) + prompt;
+        prompt = "Keep PATH and shell profiles unchanged. Use absolute executables and pass DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0 to SDK children, including delegated commands. Persistent host changes require separate authorization.\n" + prompt;
         // Provider input is the complete observed prompt; mandatory authority retains its own bounds.
         CisInvocationTelemetry.RecordDeliveredContext(Encoding.UTF8.GetByteCount(prompt));
         var request = new CisAgentExecutionRequest(manifest.RunId, manifest.Attempt, manifest.Provider, manifest.Transport, manifest.Mode,

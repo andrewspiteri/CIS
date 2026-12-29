@@ -48,7 +48,9 @@ public sealed class ClaudeTextGenerationProviderTests
     public void TextGenerationDisablesToolsAndCustomizationButPreservesAccountAuthentication(string model)
     {
         var start = ClaudeTextGenerationProvider.CreateStartInfo("claude", Path.GetTempPath(), model, "{}");
-        var args = start.ArgumentList.ToArray();
+        Assert.Equal("0", start.Environment[CisChildEnvironment.SdkFlag]);
+        Assert.Equal("0", start.Environment[CisChildEnvironment.SdkFlag]);
+            var args = start.ArgumentList.ToArray();
         Assert.False(start.UseShellExecute);
         Assert.True(start.CreateNoWindow);
         Assert.Equal("utf-8", start.StandardInputEncoding!.WebName);

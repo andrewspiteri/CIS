@@ -33,6 +33,12 @@ public sealed class HostModule : ICisModule
             return RenderModules(catalog.Modules, selectedFormat);
         });
 
+        var environment = new Command("environment", "Check PATH lengths and duplicate counts without displaying or changing any paths.");
+        var environmentFormat = new Option<string>("--format") { DefaultValueFactory = _ => "human", Description = format.Description };
+        environment.Options.Add(environmentFormat);
+        environment.SetAction(parse => HostEnvironment.Render(parse.GetValue(environmentFormat) ?? "human"));
+
+        host.Subcommands.Add(environment);
         host.Subcommands.Add(modules);
         commands.Add(host);
     }

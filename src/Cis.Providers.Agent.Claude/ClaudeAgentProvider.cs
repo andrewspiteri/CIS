@@ -149,8 +149,7 @@ public sealed class ClaudeAgentProvider : ICisAgentProvider, ICisAgentProviderAu
         ConfigureExecutionArguments(start, request);
         if (request.ResumeSessionId is not null && request.Mode == CisAgentRunModes.Review)
             onEvent(new("review-restarted", "Nonpersistent review restarted with the complete current task context; no provider session was resumed."));
-        start.Environment.Clear();
-        foreach (var pair in request.Environment) start.Environment[pair.Key] = pair.Value;
+        CisChildEnvironment.UseAllowlist(start, request.Environment);
 
         string? session = null;
         var summary = new StringBuilder();

@@ -74,8 +74,9 @@ public sealed partial class MutationRunService
         => Resolve(repository, LocalRoot + "/" + profile.Id + "/representative-pilot.json");
 
     private static string PilotRecoveryBasis(string repository, MutationRunProfile profile)
-        => "native-pilot-recovery-v2:" + Hash(JsonSerializer.SerializeToUtf8Bytes(new
+        => "native-pilot-recovery-v3:" + Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
+            childEnvironment = CisChildEnvironment.PolicyVersion,
             profile.WorkingDirectory,
             profile.CorrectnessPilot!.BaselineCommand,
             profile.CorrectnessPilot.BaselineReportPath,

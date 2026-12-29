@@ -3,6 +3,7 @@
     <Description>Built-in CIS host diagnostics module.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Cis.Host.Tests" />
     <ProjectReference Include="..\Cis.Abstractions\Cis.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>

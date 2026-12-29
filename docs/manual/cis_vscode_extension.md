@@ -17,12 +17,13 @@ a second planning, graph, approval, testing, security, verification, or agent en
 
 ## Install from a VSIX
 
-1. Install a compatible `cis` CLI and verify `cis --version` in a terminal.
+1. Run the compatible CIS executable by its full path with `--version` in a terminal.
 2. In VS Code, open **Extensions: Install from VSIX…** from the Command Palette.
 3. Select the packaged `change-impact-studio-<version>.vsix`.
 4. Open the repository or multi-root workspace to govern.
-5. If the CLI is not on `PATH`, set **Change Impact Studio: Executable Path** to the
-   executable file. The setting is not a shell command and accepts no arguments.
+5. Set **Change Impact Studio: Executable Path** to the executable file without
+   arguments. An existing `cis` on `PATH` also works. Run `cis host environment`
+   to inspect lookup limits without displaying paths or editing settings.
 
 The Welcome View distinguishes no folder, missing/incompatible CLI, new empty project,
 existing unimported repository, initialization collision, untrusted workspace, and a

@@ -485,6 +485,15 @@ Unrelated invocation environment changes can permit bounded restoration while ol
 reports remain noncurrent. Changed declared recovery inputs hold before launch;
 legacy opaque recipes do not gain an automatic compatibility migration.
 
+The child SDK policy changed the incremental recipe identity from
+`cis-native-incremental-recovery-v2` to `cis-native-incremental-recovery-v3`.
+Check for unsettled mutation work before upgrading. Keep its state, reports
+and original work reference. Use the existing authorized restoration route
+with the matching runner and profile. If the version check blocks restoration,
+preserve the hold for the work owner. Do not rewrite the receipt or rerun
+the campaign. The [representative pilot](cis_test_mutation_run.md#pending-restoration-across-the-host-environment-change)
+has its own versioned recipe.
+
 ## Saved results and scores
 
 Keep native `validEvidence`, `thresholdMet` and readiness separate. A native report

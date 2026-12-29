@@ -122,6 +122,7 @@ public sealed class ClaudeTextGenerationProvider : ICisAiProvider
             start.ArgumentList.Add(arg);
         if (model != "default") { start.ArgumentList.Add("--model"); start.ArgumentList.Add(model); }
         if (schema is not null) { start.ArgumentList.Add("--json-schema"); start.ArgumentList.Add(schema); }
+        CisChildEnvironment.Apply(start);
         return start;
     }
 

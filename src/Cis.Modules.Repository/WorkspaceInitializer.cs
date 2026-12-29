@@ -212,6 +212,7 @@ public sealed class WorkspaceInitializer
             foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 start.Environment.Remove(key);
             foreach (var argument in new[] { "init", "--quiet", "--template=", "--", workspacePath }) start.ArgumentList.Add(argument);
+            CisChildEnvironment.Apply(start);
             using var process = Process.Start(start) ?? throw new IOException("Git could not be started.");
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();

@@ -15,6 +15,80 @@ the repository-local CIS documentation boundary, runtime settings and example/to
 Environment variables use `environment:` locators; Stryker settings use their JSON source path.
 A connection string may contain credentials and must not be copied into reports or transcripts.
 
+## SDK child environment
+
+CIS supplies `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0` to child processes after
+applying allowed overrides. This disables global tool registration during SDK
+first use, including runs with a new `DOTNET_CLI_HOME`. A conflicting explicit
+override stops the launch. The setting does not change the user or machine
+environment. See `src/Cis.Abstractions/CisChildEnvironment.cs` and the
+[installation guide](../../README.md#check-path-without-changing-it).
+
+## Current configuration observations
+
+<!-- cis:documentation-maintenance:v1 sha256=c9479f677b04f9bb40f365ad3fc58e5368118b3d5a1e89bea4daed8d8d28314e -->
+
+## Observed implementation
+
+Repository `change-impact-studio`. Semantic basis `5575dc09a475a11a4e8638b46ed1ed883cbbfdc4f185d3ad2293159ba167ddaf`.
+
+| ID | Name | Status | Evidence |
+| --- | --- | --- | --- |
+| CIS_AI_API_KEY | CIS_AI_API_KEY | Draft | src/Cis.Modules.Ai/OpenAiCompatibleProvider.cs |
+| CIS_AI_ENDPOINT | CIS_AI_ENDPOINT | Draft | src/Cis.Modules.Ai/OpenAiCompatibleProvider.cs |
+| CIS_AI_MODEL | CIS_AI_MODEL | Draft | src/Cis.Modules.Ai/OpenAiCompatibleProvider.cs |
+| CIS_ASSURANCE_TECHNIQUE | CIS_ASSURANCE_TECHNIQUE | Draft | src/Cis.Modules.Testing/TestingService.cs |
+| CIS_ASSURER | CIS_ASSURER | Draft | src/Cis.Modules.Testing/TestingService.cs |
+| CIS_CLAUDE_EXECUTABLE | CIS_CLAUDE_EXECUTABLE | Draft | src/Cis.Providers.Agent.Claude/ClaudeAgentProvider.cs |
+| CIS_CODEX_EXECUTABLE | CIS_CODEX_EXECUTABLE | Draft | src/Cis.Providers.Agent.Codex/CodexAgentProvider.cs |
+| CIS_IMPLEMENTER | CIS_IMPLEMENTER | Draft | src/Cis.Modules.Testing/TestingService.cs |
+| CIS_PERF_TRACE | CIS_PERF_TRACE | Draft | src/Cis.Abstractions/CisPerformanceTrace.cs |
+| CIS_PROFILE_OUTPUT | CIS_PROFILE_OUTPUT | Draft | tools/function-profiler/Runtime/Probe.cs |
+| CIS_SHARP_NODE_MODULES | CIS_SHARP_NODE_MODULES | Draft | src/Cis.Modules.Design/DesignProcessRunner.cs |
+| CIS_WORK_PARENT_EXECUTION | CIS_WORK_PARENT_EXECUTION | Draft | tools/Cis.IncrementalValidation.Tool/Program.cs |
+| CODEX_HOME | CODEX_HOME | Draft | src/Cis.Providers.Agent.Codex/CodexTextGenerationProvider.cs |
+| EXAMPLE_DATABASE_CONNECTION | EXAMPLE_DATABASE_CONNECTION | Draft | examples/dotnet-engineering/src/Example.Cli/ReadingCommand.cs |
+| GITHUB_REPOSITORY | GITHUB_REPOSITORY | Draft | src/Cis.Modules.Ci/CiService.cs |
+| LOCALAPPDATA | LOCALAPPDATA | Draft | src/Cis.Providers.Agent.Codex/CodexAgentProvider.cs |
+| NODE_PATH | NODE_PATH | Draft | src/Cis.Modules.Design/DesignProcessRunner.cs |
+| NUGET_PACKAGES | NUGET_PACKAGES | Draft | tools/Cis.MSTestAdapterCompat/Tool/Program.cs |
+| OLLAMA_HOST | OLLAMA_HOST | Draft | src/Cis.Modules.Ai/OllamaAiProvider.cs |
+| PATH | PATH | Draft | src/Cis.Modules.Agent/AgentService.cs |
+| PATHEXT | PATHEXT | Draft | src/Cis.Modules.Agent/AgentService.cs |
+| PSModulePath | PSModulePath | Draft | src/Cis.Modules.Testing/IncrementalTestService.Environment.cs |
+| Path | Path | Draft | src/Cis.Modules.Host/HostEnvironment.cs |
+| USERPROFILE | USERPROFILE | Draft | src/Cis.Providers.Agent.Claude/ClaudeAgentProvider.cs |
+| additional-timeout | additional-timeout | Draft | src/Cis.Modules.Testing/IncrementalTestService.cs |
+| mutate | mutate | Draft | src/Cis.Modules.Testing/IncrementalTestService.cs |
+| stryker-config | stryker-config | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:additional-timeout | stryker-config:additional-timeout | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:break-on-initial-test-failure | stryker-config:break-on-initial-test-failure | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:concurrency | stryker-config:concurrency | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:configuration | stryker-config:configuration | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:coverage-analysis | stryker-config:coverage-analysis | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:mutate | stryker-config:mutate | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:mutation-level | stryker-config:mutation-level | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:project | stryker-config:project | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:report-file-name | stryker-config:report-file-name | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:reporters | stryker-config:reporters | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:solution | stryker-config:solution | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:target-framework | stryker-config:target-framework | Draft | src/Cis.Abstractions/stryker-config.json |
+| stryker-config:test-projects | stryker-config:test-projects | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:test-runner | stryker-config:test-runner | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:thresholds | stryker-config:thresholds | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:thresholds:break | stryker-config:thresholds:break | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:thresholds:high | stryker-config:thresholds:high | Draft | examples/dotnet-engineering/stryker-config.json |
+| stryker-config:thresholds:low | stryker-config:thresholds:low | Draft | examples/dotnet-engineering/stryker-config.json |
+| test-case-filter | test-case-filter | Draft | src/Cis.Modules.Testing/IncrementalTestService.cs |
+
+<!-- cis:documentation-maintenance:end -->
+
+## Maintainer guidance and historical inventory
+
+The retained rows describe the allowed values, ownership and refresh behavior
+recorded when the settings were reviewed. See the observations above for the
+current source inventory.
+
 | Name | Path | Allowed values | Refresh class | Owner | Sensitive | Description | Status | Evidence |
 |---|---|---|---|---|---|---|---|---|
 | `schema_version` | `.cis/repository.yml#schema_version` | Positive supported integer | repository initialization | Repository maintainer | no | Selects the CIS repository configuration schema. | Active | `.cis/repository.yml` |

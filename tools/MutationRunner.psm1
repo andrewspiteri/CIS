@@ -295,6 +295,7 @@ function Invoke-BoundedMutationProcess {
                 writer = [IO.StreamWriter]::new((Join-Path $RunRoot "$name.log"), $false, [Text.UTF8Encoding]::new($false))
                 retained = 0; truncated = $false; done = $false }
         }
+        [Cis.Abstractions.CisChildEnvironment]::Apply($info)
         if (-not $process.Start()) { throw 'Mutation process did not start.' }
         $started = $true
         $safelyStopped = $false

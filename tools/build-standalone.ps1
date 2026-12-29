@@ -21,8 +21,12 @@ New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
 $stage = Join-Path $outputRoot ('.build-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 $artifacts = @()
+. (Join-Path $PSScriptRoot 'HostEnvironmentSnapshot.ps1')
+$hostBefore = Get-CisHostSnapshot
+$previousSdkPathFlag = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
 Push-Location $repoRoot
 try {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0'
     foreach ($rid in ($Runtime | Select-Object -Unique)) {
         $publish = Join-Path $stage $rid
         dotnet publish src/Cis.Host/Cis.Host.csproj -c $Configuration -r $rid `
@@ -76,7 +80,9 @@ try {
     }
     [IO.File]::WriteAllLines((Join-Path $outputRoot 'SHA256SUMS'), [string[]]$checksums, [Text.UTF8Encoding]::new($false))
 } finally {
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousSdkPathFlag
     Pop-Location
+    Assert-CisHostSnapshot $hostBefore 'build-standalone'
     # Delete only the unique staging directory created by this invocation.
     $resolvedStage = [IO.Path]::GetFullPath($stage)
     if (-not $resolvedStage.StartsWith($outputRoot + [IO.Path]::DirectorySeparatorChar, $comparison)) {

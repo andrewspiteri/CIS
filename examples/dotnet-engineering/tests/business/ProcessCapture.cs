@@ -9,6 +9,7 @@ internal static class ProcessCapture
     internal static async Task<CliProcessResult> RunAsync(ProcessStartInfo startInfo, TimeSpan timeout,
         BusinessEvidence? evidence, string? connectionString, CancellationToken cancellationToken)
     {
+        startInfo.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "0";
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

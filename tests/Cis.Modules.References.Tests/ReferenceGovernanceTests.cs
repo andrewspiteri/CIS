@@ -379,6 +379,34 @@ public sealed class ReferenceGovernanceTests
     }
 
     [Fact]
+    public void ChangedFamilies_DistinguishesLaunchCodeFromRecordAndPhysicalSchemaChanges()
+    {
+        using var repository = ReferenceRepository.Create(aligned: true, initializeGit: true);
+        const string model = "src/Launcher.cs";
+        const string original = "record LaunchRecord(int Id); class Launcher { void Run() { Start(); } }";
+        const string sql = "src/Setup.cs";
+        const string setup = "record SetupRecord(int Id); class Setup { string Create() => \"CREATE TABLE sample (id int)\"; }";
+        repository.Replace(model, original);
+        repository.Replace(sql, setup);
+        repository.Commit("Add records and an embedded schema");
+        using var services = ReferenceServices();
+        var service = services.GetRequiredService<ReferenceGovernanceService>();
+
+        repository.Replace(model, original.Replace("Start();", "Protect(); Start();", StringComparison.Ordinal));
+        var affected = Assert.IsAssignableFrom<IReadOnlySet<string>>(service.ChangedFamilies(repository.Path, "HEAD"));
+        Assert.DoesNotContain("data-dictionary", affected);
+        Assert.DoesNotContain("erd", affected);
+
+        repository.Replace(model, original.Replace("int Id", "long Id", StringComparison.Ordinal));
+        Assert.Contains("data-dictionary", service.ChangedFamilies(repository.Path, "HEAD")!);
+        repository.Replace(model, original);
+        repository.Replace(sql, setup.Replace("id int", "id bigint", StringComparison.Ordinal));
+        var schema = Assert.IsAssignableFrom<IReadOnlySet<string>>(service.ChangedFamilies(repository.Path, "HEAD"));
+        Assert.Contains("data-dictionary", schema);
+        Assert.Contains("erd", schema);
+    }
+
+    [Fact]
     public void Assess_DoesNotTreatRepositoryPoliciesAsApplicationFacts()
     {
         using var repository = ReferenceRepository.Create(aligned: true);

@@ -112,6 +112,7 @@ public sealed partial class IncrementalTestService
             pair.Key is { Length: > 0 and <= 128 } && !pair.Key.Contains('=') && !pair.Key.Contains('\0')
             && pair.Value is { Length: <= 32768 } && !pair.Value.Contains('\0')), "Profile environment is invalid.");
         Require(profile.Environment.Keys.Distinct(PathComparer).Count() == profile.Environment.Count, "Environment names collide on this host.");
+        CisChildEnvironment.ValidateOverrides(profile.Environment);
         Require(!profile.Environment.Keys.Any(key => CisNativeWorkEnvironment.Keys.Contains(key, PathComparer)),
             "Work authority coordinates belong to the invocation, not profile environment values.");
         var tools = profile.ToolFiles.Select(file => Path.GetFullPath(file, repository)).Distinct(PathComparer).Order(StringComparer.Ordinal).ToArray();

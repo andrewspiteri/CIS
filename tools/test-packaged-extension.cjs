@@ -31,6 +31,17 @@ exports.run = async function run() {
   assert.ok(extension);
   await extension.activate();
   const repo = vscode.workspace.workspaceFolders[0].uri.fsPath;
+  const receipt = path.join(repo, 'editor-check.ok');
+  if (!vscode.workspace.isTrusted) {
+    const { CisCli } = require(path.join(extension.extensionPath, 'lib', 'cis-cli.js'));
+    const original = process.env.PATH;
+    const cli = new CisCli(vscode, { appendLine() {}, append() {} }, { root: () => repo });
+    await assert.rejects(cli.version(), { kind: 'untrusted-workspace' });
+    assert.throws(() => cli.query(['host', 'environment']), { kind: 'untrusted-workspace' });
+    assert.ok(process.env.PATH === original);
+    fs.writeFileSync(receipt, 'restricted');
+    return;
+  }
   await check(extension.extensionPath, repo, vscode);
-  fs.writeFileSync(path.join(repo, 'editor-check.ok'), 'passed');
+  fs.writeFileSync(receipt, 'passed');
 };

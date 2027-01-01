@@ -41,7 +41,8 @@ public static class EngineeringCompletionReview
         string? taskContractDigest = null, string? reviewTaskId = null, string? implementationTaskId = null, string? implementationRepository = null,
         string? reviewRepository = null, string? receiptRepository = null, string? expectedRepositoryId = null, string? authorityInputDigest = null,
         string? authorityDossierDigest = null, IReadOnlyList<string>? requiredBrowserCaseIds = null,
-        string? browserCatalogueRepository = null, string? browserCataloguePath = null)
+        string? browserCatalogueRepository = null, string? browserCataloguePath = null,
+        CisStoryTaskWork? storyWork = null, CisRepositoryContext? storyAuthority = null)
     {
         var errors = new List<string>(assessment.Diagnostics);
         if (!assessment.Adopted) return errors;
@@ -54,6 +55,9 @@ public static class EngineeringCompletionReview
         }
         try
         {
+            var localReview = storyWork?.PreviousExecution?.LocalReview;
+            if (localReview is not null && (storyAuthority is null || expectedRepositoryId is null))
+                return [.. errors, "Locally implemented story completion requires the registered authority and participant."];
             EnsureSafe(receiptRepository ?? repository, receiptPath, 512 * 1024);
             var receipt = JsonSerializer.Deserialize<EngineeringCompletionReceipt>(File.ReadAllText(receiptPath), JsonOptions);
             if (receipt is not { SchemaVersion: 1, Gates: not null, RequirementIds: not null, UnresolvedBlockingFindings: not null })
@@ -75,7 +79,14 @@ public static class EngineeringCompletionReview
             if (string.IsNullOrWhiteSpace(receipt.ImplementerRunId) || string.IsNullOrWhiteSpace(receipt.ReviewerRunId)
                 || receipt.ImplementerRunId == receipt.ReviewerRunId)
                 errors.Add("Completion requires separate identified implementation and assigned-reviewer runs.");
-            errors.AddRange(EngineeringImplementationReview.Review(repository, receipt, task.Id, taskContractDigest ?? TaskDigest(task, taskDocument), inputDigest, implementationTaskId, implementationRepository, reviewRepository));
+            var contract = taskContractDigest ?? TaskDigest(task, taskDocument);
+            EngineeringImplementationReview.LocalNativeEvidence? localNative = null;
+            if (localReview is not null)
+                errors.AddRange(EngineeringImplementationReview.ReviewLocalCandidate(repository, receipt, storyWork!, storyAuthority!,
+                    expectedRepositoryId!, contract, inputDigest, documentationRoot, out localNative));
+            else
+                errors.AddRange(EngineeringImplementationReview.Review(repository, receipt, task.Id, contract, inputDigest, implementationTaskId, implementationRepository, reviewRepository));
+            var reviewEvidenceRepository = localReview is null ? reviewRepository : storyAuthority!.RepositoryPath;
             var thresholds = JsonSerializer.Deserialize<EngineeringDefaultsPolicy>(File.ReadAllText(policyPath), JsonOptions)
                 ?? throw new InvalidDataException("Engineering policy is missing.");
             CisEngineeringPolicy.ValidateThresholds(thresholds);
@@ -87,15 +98,27 @@ public static class EngineeringCompletionReview
                 if (required.Id == "browser" && evidence?.State == EngineeringGateState.Passed && requiredBrowserCaseIds is null)
                     requiredBrowserCaseIds = BrowserJourneyRequirements.ForTask(browserCatalogueRepository ?? repository,
                         browserCataloguePath ?? Path.Combine(repository, documentationRoot, "changes", changeId, "test-cases.md"), task);
-                var evidenceRepository = required.Id == "review" ? reviewRepository ?? repository : repository;
-                ReviewGate(evidenceRepository, required, evidence, errors);
+                var evidenceRepository = required.Id == "review" ? reviewEvidenceRepository ?? repository : repository;
+                var retained = evidence is null ? null : localNative?.ForGate(required.Id, evidence.State);
+                ReviewGate(evidenceRepository, required, evidence, errors, localNative: retained is null ? null : localNative);
+                if (required.Id == "review" && localReview is not null) continue;
+                if (retained is not null)
+                {
+                    if (evidence!.Artifacts?.Any(artifact => EngineeringImplementationReview.LocalNativeEvidence.Matches(artifact, retained)) != true)
+                    {
+                        errors.Add($"Gate '{required.Id}' must retain the exact native evidence reviewed for the adopted candidate.");
+                        continue;
+                    }
+                    evidence = evidence with { Artifacts = [retained] };
+                    evidenceRepository = localNative!.Root;
+                }
                 if (evidence is { Artifacts.Count: > 0 } && (evidence.State == EngineeringGateState.Passed || evidence.Id == "coverage" && evidence.State == EngineeringGateState.Inapplicable))
                     errors.AddRange(EngineeringNativeEvidence.Review(evidenceRepository, evidence, inputDigest, receipt.ReviewerRunId,
-                        reviewTaskId ?? task.Id, taskContractDigest ?? TaskDigest(task, taskDocument), documentationRoot, thresholds,
+                        reviewTaskId ?? task.Id, contract, documentationRoot, thresholds,
                         required.Id == "review" && reviewRepository is not null ? repository : null, authorityInputDigest, authorityDossierDigest,
                         requiredBrowserCaseIds));
             }
-            ReviewVerificationObligations(repository, reviewRepository, task, receipt, assessment, errors);
+            ReviewVerificationObligations(repository, reviewEvidenceRepository, task, receipt, assessment, errors, localNative);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { errors.Add($"Invalid completion evidence: {exception.Message}"); }
@@ -103,7 +126,8 @@ public static class EngineeringCompletionReview
     }
 
     private static void ReviewVerificationObligations(string repository, string? reviewRepository, PlanWorkItem task,
-        EngineeringCompletionReceipt receipt, EngineeringAssessment assessment, ICollection<string> errors)
+        EngineeringCompletionReceipt receipt, EngineeringAssessment assessment, ICollection<string> errors,
+        EngineeringImplementationReview.LocalNativeEvidence? localNative)
     {
         if (task.VerificationObligations is null) { errors.Add("Task verification contract is malformed."); return; }
         if (task.AcceptanceCriteriaItems is { } structured && (structured.Count == 0 || structured.Count > 64
@@ -133,7 +157,8 @@ public static class EngineeringCompletionReview
                     && receipt.Gates.Any(gate => gate.Id == id && gate.State == EngineeringGateState.Inapplicable));
             ReviewGate(obligation.EvidenceRoute == "review" ? reviewRepository ?? repository : repository,
                 new(obligation.Id, obligation.Description, inapplicable),
-                new(obligation.Id, evidence.State, evidence.Rationale, evidence.Artifacts), errors);
+                new(obligation.Id, evidence.State, evidence.Rationale, evidence.Artifacts), errors,
+                localNative: obligation.EvidenceRoute == "native" ? localNative : null);
             if (inapplicable && evidence.State != EngineeringGateState.Inapplicable)
                 errors.Add($"Verification obligation '{obligation.Id}' must record its applicable gate disposition honestly.");
             if (obligation.EvidenceRoute is "native" or "review")
@@ -158,7 +183,7 @@ public static class EngineeringCompletionReview
     }
 
     private static void ReviewGate(string repository, EngineeringGateRequirement required,
-        EngineeringGateEvidence? evidence, ICollection<string> errors)
+        EngineeringGateEvidence? evidence, ICollection<string> errors, EngineeringImplementationReview.LocalNativeEvidence? localNative = null)
     {
         if (evidence is null) { errors.Add($"Required gate '{required.Id}' is missing, even if configured checks passed."); return; }
         if (evidence.State is not (EngineeringGateState.Passed or EngineeringGateState.Inapplicable))
@@ -171,11 +196,12 @@ public static class EngineeringCompletionReview
         { errors.Add($"Gate '{required.Id}' has no supporting evidence artifacts; a declared status is insufficient."); return; }
         foreach (var artifact in evidence.Artifacts)
         {
-            if (!CisPathSafety.TryResolveUnderRoot(repository, artifact.Path, out var path))
+            var artifactRepository = localNative?.Retains(artifact) == true ? localNative.Root : repository;
+            if (!CisPathSafety.TryResolveUnderRoot(artifactRepository, artifact.Path, out var path))
             { errors.Add($"Gate '{required.Id}' artifact escapes the repository."); continue; }
             try
             {
-                EnsureSafe(repository, path, 64 * 1024 * 1024);
+                EnsureSafe(artifactRepository, path, 64 * 1024 * 1024);
                 if (!string.Equals(Hash(path), artifact.Sha256, StringComparison.Ordinal))
                     errors.Add($"Gate '{required.Id}' evidence is stale or modified: {artifact.Path}.");
             }

@@ -41,7 +41,10 @@ public sealed record AgentBrdReview(string Recommendation, IReadOnlyList<string>
     public int? ContractVersion { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CisReviewNecessityAssessment? NecessityAssessment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AgentTaskFindingResolution>? FindingResolutions { get; init; }
 }
+public sealed record AgentTaskFindingResolution(string Reference, string Evidence);
 public sealed record AgentBrdRevision(string ReviewRunId, IReadOnlyList<string> AppliedFindingIds);
 public sealed record AgentBrdQuestionRevision(string AnswerDigest, IReadOnlyList<string> IncorporatedQuestionIds);
 public sealed record AgentResultDocument(int SchemaVersion, string EnvelopeId, string Status, string Summary,
@@ -69,6 +72,12 @@ public sealed record AgentRunManifest(int SchemaVersion, string RunId, int Attem
     public string? StoryRelationshipId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? StoryCorrectionRoundId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalCandidateAdoptionId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalCandidateAdoptionSha256 { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalCandidateTree { get; init; }
 }
 public sealed record AgentRunEvent(int SchemaVersion, string RunId, int Attempt, long Sequence, string TimestampUtc,
     string Kind, string Message, string? ProviderEventType, string? ProviderSessionId, string? RawJson,
@@ -149,6 +158,7 @@ public sealed partial class AgentService : ICisStoryTaskExecutor
     private readonly IReadOnlyList<IChangeReadinessCheck> _readinessChecks;
     // Resolve only during verification: the story service depends on this executor.
     public Func<ICisScopedStoryVerification?>? ScopedStoryVerification { private get; init; }
+    internal Func<HttpMessageHandler>? LocalStoryReviewTransport { private get; init; }
     private readonly ICisTaskContextPreparer? _taskContext;
     private readonly AgentWorkLedger _workLedger;
     private readonly ConcurrentDictionary<string, (long Length, long Count)> _eventSequences = new(

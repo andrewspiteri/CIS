@@ -324,13 +324,21 @@ internal sealed partial class DocumentationMaintenanceService(
         var scopedPaths = delta?.Keys.Concat(declared).ToHashSet(StringComparer.Ordinal);
         if (context == plan.Authority && scopedPaths?.Contains(".cis/workspace.yml") == true)
             plan.WorkspaceMembershipChanged = true;
-        var affected = commit is null ? null : references.ChangedFamilies(context.RepositoryPath, commit);
-        if (affected is not null && declaredCommit is not null)
+        var comparison = commit is null ? null : references.CompareScope(context.RepositoryPath, commit, declared);
+        var affected = comparison?.Families;
+        var physicalSchemaChanged = comparison?.PhysicalSchemaChanged == true;
+        var physicalSchemaUnchanged = comparison?.PhysicalSchemaChanged == false;
+        if (comparison is not null && declaredCommit is not null)
         {
-            var declaredFamilies = references.ChangedFamilies(context.RepositoryPath, declaredCommit);
-            affected = declaredFamilies is null ? null : affected.Concat(declaredFamilies).ToHashSet(StringComparer.Ordinal);
+            var declaredComparison = references.CompareScope(context.RepositoryPath, declaredCommit, declared);
+            affected = declaredComparison is null ? null : comparison.Families.Concat(declaredComparison.Families).ToHashSet(StringComparer.Ordinal);
+            physicalSchemaChanged |= declaredComparison?.PhysicalSchemaChanged == true;
+            physicalSchemaUnchanged &= declaredComparison?.PhysicalSchemaChanged == false;
         }
         var documentationPrefix = context.DocumentationRoot.TrimEnd('/') + "/";
+        var physicalSchemaOutsideScope = physicalSchemaUnchanged && scopedPaths is not null
+            && !families.Any(family => family.Kind is "erd" or "data-dictionary"
+                && IsLinkPathSelected(ReferencePath(family), scopedPaths));
         var catalogPath = Relative(context, context.CatalogPath);
         var structural = validation.Validate(context.RepositoryPath, strict: true);
         foreach (var message in structural.Errors.Concat(structural.Warnings).Distinct(StringComparer.Ordinal))
@@ -348,21 +356,23 @@ internal sealed partial class DocumentationMaintenanceService(
         plan.SelectedFamilies[context.RepositoryId] = selectedKinds;
         foreach (var family in families)
         {
-            var relative = Path.IsPathRooted(family.CanonicalPath) ? Relative(context, family.CanonicalPath) : family.CanonicalPath;
+            var relative = ReferencePath(family);
             var selected = scopedPaths is null || scopedPaths.Contains(relative)
                 || affected?.Contains(family.Kind) == true
+                || physicalSchemaChanged && family.Kind is "erd" or "data-dictionary"
                 || family.Kind == "conceptual-model" && family.SourcePaths.Any(scopedPaths.Contains)
                 || affected is null && (family.SourcePaths.Any(scopedPaths.Contains)
                     || FamilyMayBeAffected(family.Kind, scopedPaths, documentationPrefix));
             if (selected) selectedKinds.Add(family.Kind);
-            InspectFamily(plan, context, family, relative, selected, newEntries);
+            InspectFamily(plan, context, family, relative, selected, physicalSchemaOutsideScope, newEntries);
         }
 
         foreach (var finding in assessment.Findings.Concat(conceptual?.Findings ?? []))
         {
             var blocking = finding.Severity == "error" &&
                 (scopedPaths is null || selectedKinds.Contains(finding.Kind)
-                    || finding.Kind == "schema" && (selectedKinds.Contains("erd") || selectedKinds.Contains("data-dictionary"))
+                    || finding.Kind == "schema" && (selectedKinds.Contains("erd")
+                        || !physicalSchemaOutsideScope && selectedKinds.Contains("data-dictionary"))
                     || finding.Evidence.Any(path => IsLinkPathSelected(path, scopedPaths)));
             Add(plan, context.RepositoryId, finding.Code, string.Join(", ", finding.Evidence),
                 finding.Message, finding.Remediation, blocking);
@@ -404,6 +414,9 @@ internal sealed partial class DocumentationMaintenanceService(
                 "Restore access to the repository and retry documentation verification.");
         }
         InspectLegacyDebt(plan, context);
+
+        string ReferencePath(CisReferenceFamilyAssessment family) => Path.IsPathRooted(family.CanonicalPath)
+            ? Relative(context, family.CanonicalPath) : family.CanonicalPath;
     }
 
     private void InspectSuppliedEvidence(Plan plan, CisRepositoryContext context, HashSet<string>? scopedPaths)
@@ -429,7 +442,7 @@ internal sealed partial class DocumentationMaintenanceService(
     }
 
     private static void InspectFamily(Plan plan, CisRepositoryContext context, CisReferenceFamilyAssessment family,
-        string path, bool selected, List<DocumentationCatalogEntry> entries)
+        string path, bool selected, bool physicalSchemaOutsideScope, List<DocumentationCatalogEntry> entries)
     {
         var before = Read(context, path);
         var lifecycle = before is null ? "missing" : Metadata(before, "status") ?? "unassessed";
@@ -447,8 +460,12 @@ internal sealed partial class DocumentationMaintenanceService(
         {
             if (family.Coverage != "complete" && family.Applicability != "not-applicable")
             {
+                // Logical records and physical schema share one reference. Keep incomplete physical
+                // coverage visible without treating it as a new requirement for a proven record-only delta.
+                var schemaCoverageOutsideScope = physicalSchemaOutsideScope && family.Kind == "data-dictionary"
+                    && family.Coverage is "unsupported" or "partial";
                 Add(plan, context.RepositoryId, CoverageCode(family.Coverage), path,
-                    $"{family.Kind} coverage is {family.Coverage}.", "Resolve the source binding or extraction findings.", required);
+                    $"{family.Kind} coverage is {family.Coverage}.", "Resolve the source binding or extraction findings.", required && !schemaCoverageOutsideScope);
             }
             else if (family.Facts.Count == 0 && family.Applicability == "required")
             {

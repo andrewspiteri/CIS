@@ -26,6 +26,11 @@ Repository `change-impact-studio`. Semantic basis `666315d44eeabdead5ad6e017c016
 | EVT-CIS-MODULES-BRD-STORY-TASK-EVENT | StoryTaskEvent | unknown | cis-modules-brd | unknown | unknown | unknown | unknown | unknown | Draft | src/Cis.Modules.Brd/FeatureIntakeService.StoryWorkflow.cs |
 
 <!-- cis:documentation-maintenance:end -->
+
+## Local review generation receipt
+
+The loopback reviewer records a `provider-receipt` event when the pinned Ollama model returns a generation. The event records the request and response digests, model manifest digest, and completion reason. CIS validates the review result separately before it can establish readiness.
+
 ## Earlier catalog entries
 
 These rows preserve the pre-refresh inventory, including test declarations outside the current observed source scope.

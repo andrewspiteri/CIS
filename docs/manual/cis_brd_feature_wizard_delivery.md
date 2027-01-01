@@ -163,6 +163,37 @@ evidence before application. Optional advice remains visible without compulsory 
 or feedback answers. A consistent ready review with optional minor advice can proceed through
 the same completion checks below. Saved answers are context, not defect closure or permission.
 
+For a scoped task with one owned participant and retained native unit evidence, use
+`execution-plan` and `execute` with `--local-candidate <absolute-worktree>`,
+`--candidate-input-digest <sha256:digest>`, `--implementation-actor <actual-author>`,
+`--local-review-model <installed-tag>` and `--local-review-model-digest <manifest-hex>`.
+The participant must be clean and the retained worktree must belong to it and be in
+authorized local storage. Start Ollama on `127.0.0.1:11434` with cloud support disabled.
+The installed GGUF model must report a context capacity of at least 32,768 tokens.
+The plan selects the pinned local reviewer. Execution freezes the verified candidate and gives
+the read-only reviewer the selected authority direction, task contract, native verification
+and any applicable prior findings and responses. If these inputs cannot fit in the bounded
+packet, CIS reports that the route is unsuitable for the task.
+
+Inspect the retained review. CIS carries forward the latest valid review and its unresolved
+required findings when a subsequent attempt fails or is interrupted. Use the existing story
+feedback and governed work continuation to record decisions and direct any necessary
+correction. Review the corrected candidate with matching native evidence. The reviewer must
+account for previous required findings before it can accept the candidate. Optional advice
+stays visible without requiring a response.
+
+To apply a ready result, refresh the plan and repeat execution with the same candidate and
+model options, `--apply-local-review`, and the current hashes. CIS checks the exact task
+contract, consumed execution authority, canonical work owner, candidate and retained native
+verification before writing participant files. Application makes no model call. If a material
+input changed, CIS holds application and retains the evidence for renewed review. Changes
+outside the consumed scope leave the review current.
+
+For retained candidates, the read-only run manifest records the adoption ID, adoption
+digest and reviewed Git tree. The story execution record links that adoption to the
+reviewer run, its manifest digest and the exact participant input digest. The adoption also
+records the scoped execution basis and the digest of the authority used for the review.
+
 When engineering defaults are adopted, the story's verified-criteria flag is necessary but insufficient. Completion checks current source, graph, policy, alignment and required gate evidence separately for every owned participant. A missing completion service cannot bypass adopted obligations. Projects without engineering quality-policy adoption retain their established completion-evidence workflow; authority-wide work accounting remains a separate requirement where established.
 
 Prepare templates without changing task state:
@@ -178,11 +209,13 @@ The result's `completionContexts` gives each repository's receipt path and `temp
 Story review manifests bind the resolved task contract, including its real category,
 type/version, outputs, criteria, verification obligations, direction and constraints;
 their native task ID ends in `-REVIEW`. Native implementation records stay at their
-original authority paths. Story review receipts resolve review evidence in the participant:
-retain the authority original and provide a byte-identical, hash-verified participant
+original authority paths. For the standard implementation route, retain the authority
+original and provide a byte-identical, hash-verified participant
 copy of the read-only review manifest, its sibling result and referenced evidence at
 the same repository-relative run paths. Preserve native identity and target metadata;
-never relabel agent work as human implementation. Ordinary gate artifacts and explicitly
+record the actual author of the implementation. For the retained local route, the authority
+keeps the adoption and review records. Completion verifies the matching native build and test
+evidence in the retained worktree. Ordinary gate artifacts and explicitly
 labelled human implementation records remain relative to the participant. Review covers the final source
 after alignment changes. Refresh graph, execution evidence and review when relevant source
 or the task contract changes. Each participant must pass before the shared task can

@@ -7,9 +7,13 @@ namespace Cis.Modules.References;
 public sealed partial class ReferenceGovernanceService
 {
     private sealed record SourceComparison(IReadOnlyList<ICisReferenceProvider> Providers, HashSet<string> ChangedPaths,
-        Dictionary<string, ProviderFacts> Prior, Dictionary<string, ProviderFacts> Current, bool SourcesAvailable);
+        Dictionary<string, ProviderFacts> Prior, Dictionary<string, ProviderFacts> Current, bool SourcesAvailable,
+        CisSchemaReferenceDiscovery? PriorSchema, CisSchemaReferenceDiscovery? CurrentSchema);
 
     public IReadOnlySet<string>? ChangedFamilies(string repositoryPath, string baseRevision)
+        => CompareScope(repositoryPath, baseRevision, [])?.Families;
+
+    public CisReferenceChangeScope? CompareScope(string repositoryPath, string baseRevision, IReadOnlyCollection<string> declaredPaths)
     {
         var resolution = _resolver.Resolve(repositoryPath);
         if (!resolution.IsSuccess || resolution.Context is not { } context) return null;
@@ -17,7 +21,7 @@ public sealed partial class ReferenceGovernanceService
         if (revision.ExitCode != 0) return null;
         var comparison = CompareSources(new(context.RepositoryPath, context.DocumentationPath, context.RepositoryId), revision.Output, []);
         if (!comparison.SourcesAvailable) return null;
-        return comparison.Providers.Where(provider =>
+        var families = comparison.Providers.Where(provider =>
         {
             var previous = comparison.Prior[provider.Kind];
             var current = comparison.Current[provider.Kind];
@@ -27,6 +31,19 @@ public sealed partial class ReferenceGovernanceService
                 && current.Coverage is not ("failed" or "unavailable")) return false;
             return previous.Sources.Concat(current.Sources).Any(comparison.ChangedPaths.Contains);
         }).Select(provider => provider.Kind).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(families, PhysicalSchemaChanged(comparison, declaredPaths));
+    }
+
+    private static bool? PhysicalSchemaChanged(SourceComparison comparison, IReadOnlyCollection<string> declaredPaths)
+    {
+        if (comparison.PriorSchema is not { } prior || comparison.CurrentSchema is not { } current
+            || prior.Coverage is "failed" or "unavailable" || current.Coverage is "failed" or "unavailable") return null;
+
+        return prior.Applicability != current.Applicability || prior.Coverage != current.Coverage
+            || SemanticDigest(prior.Observations) != SemanticDigest(current.Observations)
+            || prior.SourcePaths.Concat(current.SourcePaths).Append(RepositoryBindingPath).Append(SchemaBindingPath)
+                .Any(path => comparison.ChangedPaths.Contains(path) || declaredPaths.Any(scope => scope == "."
+                    || path == scope || path.StartsWith(scope.TrimEnd('/') + "/", StringComparison.Ordinal)));
     }
 
     private SourceComparison CompareSources(CisReferenceDiscoveryContext context, string revision, List<ReferenceDiagnostic> diagnostics)
@@ -34,8 +51,10 @@ public sealed partial class ReferenceGovernanceService
         var providers = SelectedProviders();
         var (changed, previous, current) = CompareSourceScope(context, providers, revision);
         diagnostics.AddRange(previous.Findings.Concat(current.Findings));
-        return new(providers, changed, DiscoverProviders(providers, context, previous, diagnostics),
-            DiscoverProviders(providers, context, current, diagnostics), previous.Findings.Count == 0 && current.Findings.Count == 0);
+        var priorFacts = DiscoverProviders(providers, context, previous, diagnostics, out var priorSchema);
+        var currentFacts = DiscoverProviders(providers, context, current, diagnostics, out var currentSchema);
+        return new(providers, changed, priorFacts, currentFacts, previous.Findings.Count == 0 && current.Findings.Count == 0,
+            priorSchema, currentSchema);
     }
 
     private (HashSet<string> Changed, SourceSnapshot Prior, SourceSnapshot Current) CompareSourceScope(

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Cis.Abstractions;
 
 [assembly: InternalsVisibleTo("Cis.Modules.Agent.Tests")]
+[assembly: InternalsVisibleTo("Cis.Modules.Brd.Tests")]
 
 namespace Cis.Modules.Agent;
 

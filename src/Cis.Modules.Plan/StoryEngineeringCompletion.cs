@@ -69,11 +69,13 @@ public sealed class StoryEngineeringCompletion(ICisRepositoryContextResolver res
                 var errors = required.Diagnostics.ToList();
                 var scopedDocumentation = work.ScopedCompletion && work.Task.Category == "documentation";
                 var scopedBackend = work.ScopedCompletion && work.Task.Category == "backend";
+                var authority = prepare ? null : resolver.Resolve(work.WorkspacePath).Context
+                    ?? throw new InvalidDataException("Story authority context is unavailable for implementation provenance.");
                 var receiptErrors = prepare ? [] : EngineeringCompletionReview.Review(repository.RepositoryPath, receipt, "STORY-" + work.StoryId,
                     task, policy, metadata, required, identity, taskContractDigest: contract, reviewTaskId: work.Task.Id + "-REVIEW",
                     documentationRoot: context.DocumentationRoot, implementationTaskId: work.Task.Id + "-IMPLEMENT",
-                    implementationRepository: resolver.Resolve(work.WorkspacePath).Context?.RepositoryPath
-                        ?? throw new InvalidDataException("Story authority context is unavailable for implementation provenance."));
+                    implementationRepository: authority!.RepositoryPath, expectedRepositoryId: repository.Id,
+                    storyWork: work, storyAuthority: authority);
                 if (!prepare || scopedDocumentation)
                 {
                     var alignment = checks.Where(check => check.Name == "engineering-alignment").ToArray();

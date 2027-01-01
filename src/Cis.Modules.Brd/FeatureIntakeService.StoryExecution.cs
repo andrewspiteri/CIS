@@ -7,7 +7,8 @@ public sealed partial class FeatureIntakeService
 {
     public CisFeatureStoryResult ExecuteStoryTask(string workspacePath, string slug, string storyId, string taskId,
         bool execute = false, string? expectedPlanHash = null, string? expectedRevision = null, string? expectedExecutionHash = null,
-        string actor = "", bool allowRemote = false, CancellationToken cancellation = default, Action<CisAgentProviderEvent>? progress = null)
+        string actor = "", bool allowRemote = false, CancellationToken cancellation = default, Action<CisAgentProviderEvent>? progress = null,
+        CisLocalStoryReviewRequest? localCandidate = null)
     {
         try
         {
@@ -23,7 +24,11 @@ public sealed partial class FeatureIntakeService
             if (findings.Count > 0) return result with { Errors = findings };
             var executionBasis = StoryExecutionBasis(state, input, storyId, task);
             var work = StoryWork(state, input, result, task, actor, previous: taskProgress.Execution,
-                responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray());
+                responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray(),
+                includeScopedReviewAnswers: localCandidate is not null) with
+                { LocalCandidate = localCandidate };
+            if (localCandidate is not null && (allowRemote || executionBasis is null))
+                throw new InvalidDataException("Retained local candidate review requires approved scoped work and local-only execution.");
             if (StoryTaskSensitive(task) || new[] { result.Definition, work.Direction, work.Constraints }.Concat(result.Story!.Requirements).Any(DeliverySensitive))
                 throw new InvalidDataException("The selected task context may contain credentials. Remove them before execution.");
             if (work.ReviewResponses.Any(answer => DeliverySensitive(answer.Answer!)))
@@ -36,7 +41,9 @@ public sealed partial class FeatureIntakeService
             if (expectedPlanHash != result.PlanHash || expectedRevision != result.Revision || expectedExecutionHash != selection.Hash)
                 throw new InvalidDataException("The task, progress or model selection changed. Refresh before execution.");
             if (!SingleLine(actor, 200)) throw new InvalidDataException("Provide the person starting this task.");
-            if (!allowRemote && (selection.Implementation?.IsLocal != true || selection.Review?.IsLocal != true))
+            if (localCandidate is not null && (selection.Implementation is not null || selection.Review?.IsLocal != true))
+                throw new InvalidDataException("Retained candidate review accepts a local reviewer and no implementation model.");
+            if (localCandidate is null && !allowRemote && (selection.Implementation?.IsLocal != true || selection.Review?.IsLocal != true))
                 throw new InvalidDataException("Authorize sending task and repository context to the implementation and review models.");
             var lockPath = Path.Combine(state.Authority.RepositoryPath, ".cis/local/feature-stories", slug, storyId + ".json.lock");
             if (!SafeAbsolutePath(lockPath)) throw new InvalidDataException("The story execution lock uses an unsafe path.");
@@ -56,11 +63,14 @@ public sealed partial class FeatureIntakeService
             var path = StoryRecordPath(state, storyId);
             var record = ReadStoryRecord(state, storyId)!;
             var scopedContract = executionBasis is null ? null : CisStoryEngineeringContract.Digest(work);
+            var requestNote = localCandidate is null ? "Agent execution requested." : "Retained local candidate review requested.";
             record = record with
             {
-                Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"), "Agent execution requested.")
+                Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"), requestNote)
                 {
-                    Execution = new("running", selection, [], [], [], [], false),
+                    Execution = localCandidate is not null && work.PreviousExecution is { Applied: false } retained
+                        ? retained with { Status = "running", Selection = selection, Errors = [] }
+                        : new("running", selection, [], [], [], [], false),
                     NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal,
                     ScopedExecutionBasis = executionBasis, ScopedContractDigest = scopedContract
                 }).ToArray()
@@ -77,13 +87,20 @@ public sealed partial class FeatureIntakeService
             }
             CisStoryExecutionResult executed;
             try { executed = storyExecutor.Execute(work, selection, allowRemote, StillCurrent, cancellation, progress); }
-            catch (OperationCanceledException) { executed = new("cancelled", selection, [], [], [], ["Task execution cancelled."], false); }
+            catch (OperationCanceledException) { executed = Interrupted("cancelled", "Task execution cancelled."); }
             catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
-            { executed = new("failed", selection, [], [], [], [error.Message], false); }
+            { executed = Interrupted("failed", error.Message); }
+            CisStoryExecutionResult Interrupted(string status, string message)
+                => localCandidate is not null && work.PreviousExecution is { Applied: false } retained
+                    ? retained with { Status = status, Selection = selection, Errors = [message] }
+                    : new(status, selection, [], [], [], [message], false);
+            var outcomeNote = !executed.Applied ? "Execution outcome: " + executed.Status
+                : localCandidate is null ? "Implementation and secondary review finished; reviewed changes applied. Human completion remains pending."
+                : "Independent local review accepted the retained candidate; reviewed changes applied. Completion remains pending.";
             record = record with
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"),
-                executed.Applied ? "Implementation and secondary review finished; reviewed changes applied. Human completion remains pending." : "Execution outcome: " + executed.Status)
+                outcomeNote)
                 { Execution = executed, NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal && !executed.Applied, ScopedExecutionBasis = executionBasis }).ToArray()
             };
             SaveStoryExecutionRecord(path, record);

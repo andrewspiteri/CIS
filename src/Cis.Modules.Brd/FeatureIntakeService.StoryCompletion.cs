@@ -30,7 +30,7 @@ public sealed partial class FeatureIntakeService
                     ["The engineering completion service is unavailable; adopted story completion cannot bypass verification."])
                 : new CisStoryCompletionContext(repository.Id, "", null, []) { AdoptionStatus = "not-adopted" }).ToArray();
         }
-        var work = StoryWork(state, input, result, task) with
+        var work = StoryWork(state, input, result, task, previous: result.TaskProgress.Single(item => item.Id == taskId).Execution) with
         {
             Repositories = repositories,
             ScopedCompletion = StoryScopedRequirementIds(input, result.StoryId, task) is { Count: > 0 }

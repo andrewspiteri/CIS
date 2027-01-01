@@ -9,6 +9,168 @@ namespace Cis.Modules.Delivery.Tests;
 public sealed partial class DeliveryWorkflowTests
 {
     [Fact]
+    public void LocalStoryClosureRequiresAuthorityBoundCandidateAndIndependentEvidence()
+    {
+        using var authority = TemporaryRepository.Create(buildGraph: false);
+        using var participant = TemporaryRepository.Create(buildGraph: false);
+        const string policyFile = ".cis/engineering-defaults.json";
+        participant.Write(policyFile, """{"schemaVersion":1,"requireTaskCompletion":true,"additionalGates":[]}""");
+        var resolver = new CisRepositoryContextResolver();
+        var authorityContext = resolver.Resolve(authority.Path).Context!;
+        var target = resolver.Resolve(participant.Path).Context!;
+        var repository = new CisWorkspaceRepository(target.RepositoryId, target.RepositoryPath, target.DocumentationRoot, "participant");
+        var work = new CisStoryTaskWork(authority.Path, "synthetic", "1234567890abcdef", "approved-local-plan", "Synthetic scope",
+            new("T1", "Verify portable behavior", "Synthetic fixture", [target.RepositoryId], [1], ["Bound criterion"], []),
+            ["Bound criterion"], [repository], "local assistant") { CanonicalBinding = new("CIS-0001", "WORK-001") };
+        var task = new PlanWorkItem(work.Task.Id, "backend", "low", null, "task.md", work.Task.Title,
+            ["1234567890abcdef:REQ-1"], [], [], "Accept", "Validate", "InProgress");
+        var contract = CisStoryEngineeringContract.Digest(work);
+        var inputs = CisExecutionIdentity.Capture(target);
+        var graph = new ClosingGraph().ReadMetadata(target.RepositoryPath);
+        var assessment = new ReviewOnlyAssessment().Assess(target, "backend");
+        assessment = assessment with { RequiredGates = [.. assessment.RequiredGates, new("build", "Native build evidence", false)] };
+        var policy = Path.Combine(target.RepositoryPath, policyFile);
+        const string adoptionId = "RUN-20260101000000-0000000001";
+        const string reviewerId = "RUN-20260101000100-0000000002";
+        const string tree = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string nativeRun = "verification-1";
+        var nativeScope = "RUN-SUITES-" + new string('b', 64);
+        var change = "STORY-" + work.StoryId;
+        var nativeRoot = Path.Combine(target.RepositoryPath, ".cis", "local", "retained-checkout");
+        foreach (var input in CisExecutionIdentity.CaptureInputs(target))
+        {
+            var destination = Path.Combine(nativeRoot, input.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(Path.Combine(target.RepositoryPath, input.Path), destination);
+        }
+        var workflow = WriteEvidence($".cis/local/workflows/{nativeRun}/state.json", new
+        {
+            schemaVersion = 2,
+            inputDigest = inputs,
+            status = "succeeded",
+            steps = new[] { new { id = "build", status = "succeeded", exitCode = 0 } }
+        }, nativeRoot);
+        const string previousWorkflow = "The previous task retains its original fixed-path evidence.";
+        participant.Write(workflow.Path, previousWorkflow);
+        var native = WriteEvidence($".cis/local/agents/story-evidence/{adoptionId}/native-unit.json", new
+        {
+            workflowStateSha256 = workflow.Sha256[7..],
+            reconciliationManifestSha256 = new string('d', 64)
+        });
+        var adoption = WriteEvidence($".cis/local/agents/story-evidence/{adoptionId}/local-candidate.json", new
+        {
+            schemaVersion = 1,
+            kind = "local-assistant-implemented",
+            runId = adoptionId,
+            taskId = work.Task.Id,
+            planHash = work.PlanHash,
+            changeId = work.CanonicalBinding!.ChangeId,
+            workOwnerTaskId = work.CanonicalBinding.WorkOwnerTaskId,
+            repositoryId = target.RepositoryId,
+            targetRepositoryPath = target.RepositoryPath,
+            actor = "Local execution assistant",
+            taskContractDigest = contract,
+            completedAtUtc = "2026-01-01T00:00:00Z",
+            inputDigest = inputs,
+            candidateTree = tree,
+            baselineRevision = new string('b', 40),
+            candidateRevision = new string('c', 40),
+            changedPaths = new[] { "src/Orders.Api/Program.cs" },
+            nativeRunId = nativeRun,
+            nativeScopeId = nativeScope,
+            nativeEvidenceRoot = nativeRoot,
+            nativeEvidencePath = native.Path,
+            nativeEvidenceSha256 = native.Sha256
+        });
+        var reviewRoot = $".cis/local/agents/runs/{reviewerId}";
+        const string envelope = "independent-local-review";
+        var report = new { schemaVersion = 2, envelopeId = envelope, status = CisAgentRunStates.Succeeded,
+            review = new { recommendation = "ready", findings = Array.Empty<object>() } };
+        var result = WriteEvidence($"{reviewRoot}/result.json", report);
+        var reviewer = new CisStoryModelChoice("local-fixture", "independent-fixture", true);
+        var manifest = WriteEvidence($"{reviewRoot}/manifest.json", new
+        {
+            schemaVersion = 1,
+            runId = reviewerId,
+            changeId = change,
+            taskId = work.Task.Id + "-REVIEW",
+            taskDigest = work.PlanHash,
+            repositoryRevision = new string('c', 40),
+            taskContractDigest = contract,
+            authorityRepositoryId = authorityContext.RepositoryId,
+            targetRepositoryId = target.RepositoryId,
+            targetRepositoryPath = target.RepositoryPath,
+            provider = reviewer.Provider,
+            model = reviewer.Model,
+            providerSessionId = "independent-local-session",
+            mode = "review",
+            permission = "read-only",
+            status = CisAgentRunStates.Succeeded,
+            isolatedWorktree = true,
+            executionRoute = "story-task",
+            startedAtUtc = "2026-01-01T00:01:00Z",
+            inputDigest = inputs,
+            outputDigest = inputs,
+            envelopeId = envelope,
+            resultDigest = result.Sha256,
+            localCandidateAdoptionId = adoptionId,
+            localCandidateAdoptionSha256 = adoption.Sha256,
+            localCandidateTree = tree
+        });
+        var selection = new CisStoryExecutionPlan("selection", "Medium", [], null, reviewer, []);
+        var run = new CisStoryExecutionRun(reviewerId, target.RepositoryId, "Review", reviewer.Provider, reviewer.Model,
+            CisAgentRunStates.Succeeded, "isolated-fixture", "Independently reviewed", []);
+        var localReview = new CisLocalStoryReviewEvidence(adoptionId, adoption.Path, adoption.Sha256, reviewerId, manifest.Sha256, inputs, tree);
+        var execution = new CisStoryExecutionResult("reviewed", selection, [run], [], [], [], true) { LocalReview = localReview };
+        work = work with { PreviousExecution = execution };
+        var receipt = EngineeringCompletionReview.Template(change, task, policy, graph, assessment, inputs, taskContractDigest: contract) with
+        {
+            ImplementerRunId = adoptionId,
+            ReviewerRunId = reviewerId,
+            Implementation = adoption,
+            Gates = [new("review", EngineeringGateState.Passed, "Review of the exact authorized synthetic candidate passed.", [manifest, result]),
+                new("build", EngineeringGateState.Passed, "The retained exact candidate passed its original native build.", [workflow])]
+        };
+        const string receiptPath = ".cis/local/story-fixture/receipt.json";
+        participant.Write(receiptPath, EngineeringCompletionReview.Serialize(receipt));
+
+        Assert.Empty(Assess(work));
+        Assert.Equal(previousWorkflow, File.ReadAllText(Path.Combine(target.RepositoryPath, workflow.Path)));
+        Assert.NotEmpty(Assess(work with { PreviousExecution = null }));
+        Assert.NotEmpty(Assess(work with { PreviousExecution = execution with { Applied = false } }));
+        Assert.NotEmpty(Assess(work with { PreviousExecution = execution with
+        { Selection = selection with { Review = reviewer with { IsLocal = false } } } }));
+        Assert.NotEmpty(Assess(work with { PreviousExecution = execution with
+        { LocalReview = localReview with { CandidateTree = new string('d', 40) } } }));
+
+        var wrongWorkflow = WriteEvidence(workflow.Path, new { schemaVersion = 2, inputDigest = inputs, substitute = true });
+        participant.Write(receiptPath, EngineeringCompletionReview.Serialize(receipt with
+        { Gates = [receipt.Gates[0], receipt.Gates[1] with { Artifacts = [wrongWorkflow] }] }));
+        Assert.Contains(Assess(work), error => error.Contains("exact native evidence", StringComparison.Ordinal));
+
+        // A caller cannot replace an authority artifact and merely update the participant receipt to its new hash.
+        var changedManifest = WriteEvidence(manifest.Path, new { schemaVersion = 1, reviewerId, substitute = true });
+        participant.Write(receiptPath, EngineeringCompletionReview.Serialize(receipt with
+        { Gates = [receipt.Gates[0] with { Artifacts = [changedManifest, result] }, receipt.Gates[1]] }));
+        Assert.NotEmpty(Assess(work));
+
+        IReadOnlyList<string> Assess(CisStoryTaskWork current)
+            => EngineeringCompletionReview.Review(target.RepositoryPath, Path.Combine(target.RepositoryPath, receiptPath), change, task,
+                policy, graph, assessment, CisExecutionIdentity.Capture(target), target.DocumentationRoot, taskContractDigest: contract,
+                reviewTaskId: task.Id + "-REVIEW", implementationTaskId: task.Id + "-IMPLEMENT",
+                implementationRepository: authorityContext.RepositoryPath, expectedRepositoryId: target.RepositoryId,
+                storyWork: current, storyAuthority: authorityContext);
+
+        EngineeringEvidenceArtifact WriteEvidence(string path, object payload, string? root = null)
+        {
+            var destination = Path.Combine(root ?? authority.Path, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.WriteAllText(destination, JsonSerializer.Serialize(payload));
+            return new(path, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(destination))));
+        }
+    }
+
+    [Fact]
     public void ConcurrentParticipantEditIsReportedOnItsExistingContext()
     {
         using var first = TemporaryRepository.Create();

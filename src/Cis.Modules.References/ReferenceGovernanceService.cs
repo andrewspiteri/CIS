@@ -88,7 +88,7 @@ public sealed partial class ReferenceGovernanceService : ICisReferenceAssessment
         var providers = SelectedProviders();
         var source = ReadSources(discoveryContext, providers, includeSchema: _schema is not null);
         diagnostics.AddRange(source.Findings);
-        var discovered = DiscoverProviders(providers, discoveryContext, source, diagnostics);
+        var discovered = DiscoverProviders(providers, discoveryContext, source, diagnostics, out _);
         var families = new List<ReferenceFamilyState>();
         foreach (var provider in providers)
         {

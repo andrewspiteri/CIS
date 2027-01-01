@@ -349,7 +349,8 @@ public sealed partial class BrdModule
     private static Command CreateStoryExecutionCommand(FeatureIntakeService service, bool execute)
     {
         var command = new Command(execute ? "execute" : "execution-plan", execute
-            ? "Implement an approved task and review it with distinct automatically selected models." : "Choose implementation and review models for this approved task without executing it.");
+            ? "Execute an approved task, review a retained local candidate, or apply its accepted review."
+            : "Choose an execution route for this approved task without executing it.");
         var workspace = WorkspaceOption(); var format = FormatOption();
         var slug = new Option<string>("--slug") { Required = true }; var story = new Option<string>("--story") { Required = true };
         var task = new Option<string>("--task") { Required = true };
@@ -358,7 +359,14 @@ public sealed partial class BrdModule
         var selection = new Option<string?>("--expected-execution-hash") { Required = execute };
         var actor = new Option<string>("--actor") { Required = execute };
         var remote = new Option<bool>("--allow-remote");
-        foreach (var option in new Option[] { workspace, format, slug, story, task, plan, revision, selection, actor, remote }) command.Options.Add(option);
+        var candidate = new Option<string?>("--local-candidate") { Description = "Retained local candidate checkout for review-only model execution." };
+        var inputDigest = new Option<string?>("--candidate-input-digest");
+        var implementationActor = new Option<string?>("--implementation-actor");
+        var localModel = new Option<string?>("--local-review-model");
+        var modelDigest = new Option<string?>("--local-review-model-digest");
+        var applyLocal = new Option<bool>("--apply-local-review") { Description = "Apply only the existing ready local review, without invoking a model." };
+        foreach (var option in new Option[] { workspace, format, slug, story, task, plan, revision, selection, actor, remote,
+            candidate, inputDigest, implementationActor, localModel, modelDigest, applyLocal }) command.Options.Add(option);
         command.SetAction(parse =>
         {
             var selected = GetFormat(parse.GetValue(format)); if (selected is null) return 2;
@@ -367,9 +375,19 @@ public sealed partial class BrdModule
             Console.CancelKeyPress += cancel;
             try
             {
+                var localArguments = new[] { candidate, inputDigest, implementationActor, localModel, modelDigest }
+                    .Select(option => parse.GetValue(option)).ToArray();
+                if ((parse.GetValue(applyLocal) || localArguments.Any(value => value is not null))
+                    && (localArguments.Any(string.IsNullOrWhiteSpace) || parse.GetValue(remote)))
+                {
+                    Console.Error.WriteLine("error=Retained candidate review requires all five local review options and local-only execution.");
+                    return 2;
+                }
+                var localRequest = localArguments[0] is null ? null : new CisLocalStoryReviewRequest(localArguments[0]!,
+                    localArguments[1]!, localArguments[2]!, localArguments[3]!, localArguments[4]!, parse.GetValue(applyLocal));
                 var result = service.ExecuteStoryTask(parse.GetValue(workspace) ?? Directory.GetCurrentDirectory(), parse.GetValue(slug)!, parse.GetValue(story)!,
                     parse.GetValue(task)!, execute, parse.GetValue(plan), parse.GetValue(revision), parse.GetValue(selection), parse.GetValue(actor) ?? "", parse.GetValue(remote), cancellation.Token,
-                    item => { if (item.Kind != "provider-heartbeat") Console.Error.WriteLine($"agent-event={Clean(item.Kind)};message={Clean(item.Message)}"); });
+                    item => { if (item.Kind != "provider-heartbeat") Console.Error.WriteLine($"agent-event={Clean(item.Kind)};message={Clean(item.Message)}"); }, localRequest);
                 if (selected == "json") Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
                 else
                 {

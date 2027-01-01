@@ -1,5 +1,8 @@
 using Cis.Abstractions;
+using Cis.Host;
 using Cis.Modules.Change;
+using Cis.Modules.Docs;
+using Cis.Modules.Graph;
 using Cis.Modules.Plan;
 using Cis.Modules.Repository;
 
@@ -103,14 +106,36 @@ public sealed partial class FeatureIntakeTests
 
         isolatedPlan = service.Story(f.Authority, "referrals", independentId, false);
         AssertExecutable(isolatedPlan);
+        var local = new CisLocalStoryReviewRequest(Path.Combine(f.Root, "retained-candidate"), "sha256:" + new string('1', 64),
+            "Fixture local assistant", "fixture-review:local", new string('2', 64));
+        string[] localOptions = ["--local-candidate", local.SourcePath, "--candidate-input-digest", local.InputDigest,
+            "--implementation-actor", local.ImplementationActor, "--local-review-model", local.Model, "--local-review-model-digest", local.ModelDigest];
+        using var app = new CisHostBuilder().AddModule(new RepositoryModule()).AddModule(new WorkspaceModule()).AddModule(new DocsModule())
+            .AddModule(new GraphModule()).AddModule(new BrdModule()).AddModule(new StoryPlanningFixtureModule(service)).Build();
+        string[] preview = ["brd", "feature", "wizard", "story", "execution-plan", "--workspace", f.Authority,
+            "--slug", "referrals", "--story", independentId, "--task", "T1"];
+        Assert.Equal(2, app.Invoke([.. preview, .. localOptions.Take(2)]));
+        Assert.Equal(2, app.Invoke([.. preview, .. localOptions, "--allow-remote"]));
+        Assert.Equal(0, app.Invoke([.. preview, .. localOptions]));
+        Assert.Equal(local, executor.SelectedLocalCandidate);
+        Assert.Null(executor.Observed);
         var execution = service.ExecuteStoryTask(f.Authority, "referrals", independentId, "T1",
-            cancellation: TestContext.Current.CancellationToken);
+            cancellation: TestContext.Current.CancellationToken, localCandidate: local);
         Assert.Empty(execution.Errors);
+        Assert.Null(execution.ExecutionPlan!.Implementation);
+        Assert.True(execution.ExecutionPlan.Review!.IsLocal);
+        var stale = service.ExecuteStoryTask(f.Authority, "referrals", independentId, "T1", true,
+            isolatedPlan.PlanHash, isolatedPlan.Revision, "stale-selection", "Fixture operator",
+            cancellation: TestContext.Current.CancellationToken, localCandidate: local);
+        Assert.NotEmpty(stale.Errors);
+        Assert.Null(executor.Observed);
         var executed = service.ExecuteStoryTask(f.Authority, "referrals", independentId, "T1", true,
-            isolatedPlan.PlanHash, isolatedPlan.Revision, execution.ExecutionPlan!.Hash, "Fixture operator",
-            cancellation: TestContext.Current.CancellationToken);
+            isolatedPlan.PlanHash, isolatedPlan.Revision, execution.ExecutionPlan.Hash, "Fixture operator",
+            cancellation: TestContext.Current.CancellationToken, localCandidate: local);
         Assert.Empty(executed.Errors);
         Assert.True(Assert.Single(executed.TaskProgress).Execution!.Applied);
+        Assert.Equal(local, executor.Observed!.LocalCandidate);
+        Assert.NotNull(executor.Observed.ScopedExecution);
         Assert.Equal(repository, Assert.Single(executor.Observed!.Repositories).Id);
         Assert.DoesNotContain("Custody authority", executor.Observed.Direction, StringComparison.Ordinal);
 

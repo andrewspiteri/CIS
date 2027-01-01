@@ -19,6 +19,9 @@ public sealed partial class AgentService
     private sealed record StoryNativeVerification(TestRunManifest Manifest, TestSuiteExecution Suite,
         string? CoverageSha256, string ReviewEvidence);
 
+    private sealed record StoryNativeCandidate(CisWorkspaceRepository Repository, string WorkingDirectory,
+        string BaselineRevision, string CandidateRevision, string NativeRevision, string? InputDigest, string? ContractDigest);
+
     internal sealed record StoryVerifiedTestCase(string Id, string Name, string Status);
 
     internal sealed record StoryTrxCaseProjection(string ReportSha256, IReadOnlyList<StoryVerifiedTestCase> Cases);
@@ -33,6 +36,15 @@ public sealed partial class AgentService
     private StoryNativeVerification? ReadStoryNativeUnitEvidence(CisStoryTaskWork work, StoryWorkBinding binding, StoryCandidate candidate)
     {
         var implementation = candidate.Implementation.Run!.Manifest;
+        return ReadStoryNativeUnitEvidence(work, binding,
+            new(candidate.Repository, candidate.WorkingDirectory, candidate.Baseline, candidate.Candidate,
+                implementation.RepositoryRevision, implementation.OutputDigest, implementation.TaskContractDigest),
+            "implementation " + implementation.RunId, () => HasRetainedStoryOutputDigest(implementation));
+    }
+
+    private StoryNativeVerification? ReadStoryNativeUnitEvidence(CisStoryTaskWork work, StoryWorkBinding binding,
+        StoryNativeCandidate candidate, string provenance, Func<bool> inputsStillMatch, string? retainedNativeScope = null)
+    {
         var root = candidate.WorkingDirectory;
         var profile = candidate.Repository.DocumentationRoot.TrimEnd('/') + "/references/test-suite-profile.md";
         if (binding is not { ScopedExecution: not null, Identity: not null } || !candidate.Repository.IsProductOwned
@@ -47,8 +59,8 @@ public sealed partial class AgentService
                 throw new InvalidDataException("Existing native unit evidence requires the test-suite profile as an approved task output.");
             return null;
         }
-        var before = ReadFrozenStoryDocument(root, candidate.Baseline, profile);
-        var after = ReadFrozenStoryDocument(root, candidate.Candidate, profile);
+        var before = ReadFrozenStoryDocument(root, candidate.BaselineRevision, profile);
+        var after = ReadFrozenStoryDocument(root, candidate.CandidateRevision, profile);
         IReadOnlyDictionary<string, StorySuiteReports> suites;
         if (existingSuite is not null)
         {
@@ -67,14 +79,14 @@ public sealed partial class AgentService
             suites = appended;
         }
         if (suites.Count == 0) return null;
-        if (implementation.TaskContractDigest != CisStoryEngineeringContract.Digest(work))
+        if (candidate.ContractDigest != CisStoryEngineeringContract.Digest(work))
             throw new InvalidDataException("Native unit evidence requires the exact approved task contract.");
         var missing = "Native build and selected-unit evidence is missing, invalid or stale for " + candidate.Repository.Id
-            + " implementation " + implementation.RunId + ". The candidate is retained. In its native worktree, run the authorized workflow "
+            + " " + provenance + ". The candidate is retained. In its native worktree, run the authorized workflow "
             + "with successful build and unit steps, then use cis test reconcile --run <workflow-run-id> --suite <suite-id> "
             + "for the approved suite (" + string.Join(", ", suites.Keys.Order(StringComparer.Ordinal)) + "). "
             + "Retain the workflow state, selected-suite manifest and native result files before retrying story execution.";
-        if (implementation.OutputDigest is not { Length: > 0 } outputDigest || !HasRetainedStoryOutputDigest(implementation))
+        if (candidate.InputDigest is not { Length: > 0 } outputDigest || !inputsStillMatch())
             throw new InvalidDataException(missing);
 
         var retainedProfile = ReadStoryNativeText(root, profile, candidate.Repository.DocumentationRoot.TrimEnd('/') + "/references/");
@@ -84,12 +96,13 @@ public sealed partial class AgentService
         var runs = Directory.EnumerateDirectories(runsDirectory).Take(65).ToArray();
         if (runs.Length > 64) throw new InvalidDataException(missing);
         var proof = runs.Select(run => Path.GetFileName(run))
-            .Where(id => id.StartsWith("RUN-SUITES-", StringComparison.Ordinal) && SafeStoryNativeId(id))
+            .Where(id => id.StartsWith("RUN-SUITES-", StringComparison.Ordinal) && SafeStoryNativeId(id)
+                && (retainedNativeScope is null || id == retainedNativeScope))
             .Select(id => ReadStorySelectedUnitRun(candidate, id, suites, Sha(retainedProfile), outputDigest))
             .OfType<StoryNativeVerification>()
             .OrderByDescending(item => item.Manifest.CompletedAtUtc, StringComparer.Ordinal)
             .FirstOrDefault();
-        return proof is not null && HasRetainedStoryOutputDigest(implementation) ? proof : throw new InvalidDataException(missing);
+        return proof is not null && inputsStillMatch() ? proof : throw new InvalidDataException(missing);
     }
 
     internal static string? DeclaredStoryNativeUnitSuite(IReadOnlyList<CisTaskVerificationObligation> obligations)
@@ -147,7 +160,7 @@ public sealed partial class AgentService
         return suites;
     }
 
-    private static StoryNativeVerification? ReadStorySelectedUnitRun(StoryCandidate candidate, string scopeId,
+    private static StoryNativeVerification? ReadStorySelectedUnitRun(StoryNativeCandidate candidate, string scopeId,
         IReadOnlyDictionary<string, StorySuiteReports> suites, string profileDigest, string outputDigest)
     {
         var root = candidate.WorkingDirectory;
@@ -157,7 +170,7 @@ public sealed partial class AgentService
             var manifest = manifestText is null ? null : JsonSerializer.Deserialize<TestRunManifest>(manifestText.TrimStart('\uFEFF'), JsonOptions);
             if (manifest is not { SchemaVersion: 2, Status: "scope-passed", Suites.Count: 1 } || manifest.Scope is not { } scope
                 || scope.Id != scopeId || !scope.Matches(manifest) || manifest.RepositoryId != candidate.Repository.Id
-                || manifest.RepositoryRevision != candidate.Implementation.Run!.Manifest.RepositoryRevision
+                || manifest.RepositoryRevision != candidate.NativeRevision
                 || manifest.InputDigest != outputDigest || manifest.SuiteProfileDigest != profileDigest
                 || !SafeStoryNativeId(manifest.RunId) || !SafeStoryNativeId(manifest.WorkflowId)) return null;
             var suite = manifest.Suites[0];

@@ -42,8 +42,13 @@ public interface ICisReferenceAssessment
 {
     CisReferenceAssessment Assess(string repositoryPath);
     IReadOnlySet<string>? ChangedFamilies(string repositoryPath, string baseRevision) => null;
+    CisReferenceChangeScope? CompareScope(string repositoryPath, string baseRevision, IReadOnlyCollection<string> declaredPaths)
+        => ChangedFamilies(repositoryPath, baseRevision) is { } families ? new(families, null) : null;
     void PersistReusableAssessment(string repositoryPath) { }
 }
+
+/// <summary>Reports changed reference families and the independently assessed physical schema scope.</summary>
+public sealed record CisReferenceChangeScope(IReadOnlySet<string> Families, bool? PhysicalSchemaChanged);
 
 public sealed record CisReferenceAssessment(string? RepositoryPath, string? RepositoryId,
     bool RepositoryConfigurationValid, IReadOnlyList<CisReferenceFamilyAssessment> Families,

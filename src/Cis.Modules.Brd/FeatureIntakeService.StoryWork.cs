@@ -39,7 +39,8 @@ public sealed partial class FeatureIntakeService
 
     private CisStoryTaskWork StoryWork(WizardState state, DeliveryInput input, CisFeatureStoryResult result,
         CisFeatureStoryTask task, string actor = "", CisStoryWorkBinding? binding = null,
-        CisStoryExecutionResult? previous = null, IReadOnlyList<CisStoryReviewFeedback>? responses = null)
+        CisStoryExecutionResult? previous = null, IReadOnlyList<CisStoryReviewFeedback>? responses = null,
+        bool includeScopedReviewAnswers = false)
     {
         var record = ReadStoryRecord(state, result.StoryId);
         var repositories = task.RepositoryIds.Select(id => state.Workspace.Repositories.SingleOrDefault(item => item.Id == id && item.IsProductOwned)
@@ -54,6 +55,7 @@ public sealed partial class FeatureIntakeService
         {
             Direction = direction,
             Constraints = constraints,
+            ScopedReviewAnswers = includeScopedReviewAnswers && scopeIds is not null ? ScopedStoryReviewAnswers(state, scopeIds) : null,
             ContractVersion = version,
             CanonicalBinding = binding ?? StoryCanonicalBinding(state, input, result.StoryId, task, record),
             PreviousExecution = previous,

@@ -86,7 +86,8 @@ public sealed partial class AgentService
         string Candidate, AgentResult Implementation);
     private sealed record StoryFileUpdate(string Target, string? Source, byte[]? Original, byte[]? Replacement);
 
-    private static string StoryCorrectionDirectionInstruction(CisAgentWorkCorrectionRound? round, bool reviewing)
+    private static string StoryCorrectionDirectionInstruction(CisAgentWorkCorrectionRound? round, bool reviewing,
+        Func<object, string>? serialize = null)
     {
         if (round?.DispositionReference is null) return "";
         var expected = new[] { round.DispositionReference }.Concat(round.ContinuationReferences ?? []).ToArray();
@@ -100,12 +101,12 @@ public sealed partial class AgentService
             ? "Check the corrected work against the applicable bounded controller direction below and its retained history, within the accepted task. "
             : "Follow the applicable bounded controller hypothesis and specific next action below; prior directions are retained provenance. ")
             + "This disposition does not waive required findings, grant permissions or expand the approved task.\n<authorized-correction-direction>\n"
-            + JsonSerializer.Serialize(new
+            + (serialize ?? (direction => JsonSerializer.Serialize(direction, JsonOptions)))(new
             {
                 applicable = directions[^1],
                 prior = directions.Take(directions.Count - 1).ToArray(),
                 unresolvedPriorDispositionReferences = round.UnresolvedDirectionReferences ?? []
-            }, JsonOptions)
+            })
             + "\n</authorized-correction-direction>\n";
     }
 
@@ -447,22 +448,12 @@ public sealed partial class AgentService
                         if (!CisTaskReviewSemantics.TryDisposition(finding.Severity, finding.Disposition, review.ContractVersion >= 2, out var disposition))
                             throw new InvalidDataException("A finding has an invalid disposition; clarify the review before continuation.");
                         findings.Add($"{candidate.Repository.Id}: {finding.Severity} ({disposition}) — {finding.Observation} {finding.Recommendation}");
-                        structuredFindings.Add(new(finding.Id, finding.Severity, disposition, finding.Category, finding.Location,
+                        var structured = new CisStoryReviewFinding(finding.Id, finding.Severity, disposition, finding.Category, finding.Location,
                             finding.Observation, finding.Recommendation, candidate.Repository.Id, reviewId, materialBasis, finding.BasisReferences ?? [])
-                        { RequiresDecision = disposition == "required" && review.Recommendation == "blocked" && finding.RequiresDecision == true });
+                        { RequiresDecision = disposition == "required" && review.Recommendation == "blocked" && finding.RequiresDecision == true };
+                        structuredFindings.Add(structured);
                         if (disposition != "required") continue;
-                        requiredReferences.Add("sha256:" + Sha(JsonSerializer.Serialize(new
-                        {
-                            repository = candidate.Repository.Id,
-                            materialBasis,
-                            disposition,
-                            finding.Severity,
-                            finding.Category,
-                            finding.Location,
-                            finding.Observation,
-                            finding.Recommendation,
-                            basis = finding.BasisReferences?.Order(StringComparer.Ordinal).ToArray()
-                        }, JsonOptions)));
+                        requiredReferences.Add(StoryFindingReference(structured));
                     }
                     needsCorrection |= review.Recommendation != "ready";
                     needsDecision |= review.Recommendation == "blocked";
@@ -613,7 +604,7 @@ public sealed partial class AgentService
         var permission = mode == "review" ? "read-only" : "workspace-write";
         var change = "STORY-" + work.StoryId; var task = work.Task.Id + "-" + mode.ToUpperInvariant();
         var envelope = new AgentTaskEnvelope(2, runId + ":" + task, context.RepositoryId, change, task, choice.Provider, "", work.PlanHash,
-            UtcNow(), instruction, candidateContext?.Parts.Select(part => part.Path).ToArray() ?? [], ["Use only the supplied approved story task scope. Never mark a CIS task complete."], target.Id,
+            UtcNow(), instruction, candidateContext?.Parts.Select(part => part.Path).ToArray() ?? [], [StoryExecutionScopeConstraint], target.Id,
             Mode: mode, Permission: permission, AcceptedScopeDigest: work.PlanHash)
         { Work = stageWork?.Reference };
         var snapshot = RepositorySnapshot(workingDirectory);
@@ -634,8 +625,7 @@ public sealed partial class AgentService
         InitializeRun(context, manifest);
         progress?.Invoke(new("stage", $"{mode}: {target.Id} · {choice.Provider} / {choice.Model}"));
         VerifyStoryReviewContext(context, candidateContext, mode == "review" ? target.Id : null, manifest.InputDigest);
-        var prompt = localReviewer is null ? BuildPrompt(envelope)
-            : string.Join("\n", envelope.Constraints) + "\n\n" + envelope.InstructionMarkdown;
+        var prompt = localReviewer is null ? BuildPrompt(envelope) : LocalStoryReviewPrompt(envelope.InstructionMarkdown);
         var executed = ExecuteRun(context, provider, manifest, envelope, prompt, false, cancellation, diagnostics, diagnosis, progress,
             requireBrdReview: mode == "review", taskReview: mode == "review",
             evidenceDirectories: candidateContext?.Parts.Select(part => Path.GetDirectoryName(part.Path)!).Distinct(StringComparer.Ordinal).ToArray(), work: stageWork);

@@ -11,12 +11,13 @@ internal sealed class LocalOllamaReviewProvider : ICisAgentProvider
 {
     internal const string ProviderName = "ollama-local-review";
     internal const int MaximumPromptBytes = 24 * 1024;
+    internal const int MaximumFindingResolutions = 24;
     private const int ContextTokens = 32_768;
     private const int OutputTokens = 4096;
     private const string Transport = "loopback-http";
     private static readonly Uri Endpoint = new("http://127.0.0.1:11434");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private static readonly JsonElement ReviewSchema = JsonSerializer.Deserialize<JsonElement>("""
+    private static readonly JsonElement ReviewSchema = JsonSerializer.Deserialize<JsonElement>($$$"""
         {
           "type":"object", "additionalProperties":false,
           "required":["summary","changedFiles","validations","evidence","review"],
@@ -41,6 +42,10 @@ internal sealed class LocalOllamaReviewProvider : ICisAgentProvider
                     "recommendation":{"type":"string","maxLength":320}, "basisReferences":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string","maxLength":180}},
                     "requiresDecision":{"type":"boolean"}
                   }
+                }},
+                "findingResolutions":{"type":"array","maxItems":{{{MaximumFindingResolutions}}},"items":{
+                  "type":"object","additionalProperties":false,"required":["reference","evidence"],
+                  "properties":{"reference":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"evidence":{"type":"string","maxLength":320}}
                 }},
                 "necessityAssessment":{
                   "type":"object", "additionalProperties":false, "required":["applicable","decision"],

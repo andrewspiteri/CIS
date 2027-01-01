@@ -43,7 +43,7 @@ public sealed partial class AgentService
     }
 
     private StoryNativeVerification? ReadStoryNativeUnitEvidence(CisStoryTaskWork work, StoryWorkBinding binding,
-        StoryNativeCandidate candidate, string provenance, Func<bool> inputsStillMatch)
+        StoryNativeCandidate candidate, string provenance, Func<bool> inputsStillMatch, string? retainedNativeScope = null)
     {
         var root = candidate.WorkingDirectory;
         var profile = candidate.Repository.DocumentationRoot.TrimEnd('/') + "/references/test-suite-profile.md";
@@ -96,7 +96,8 @@ public sealed partial class AgentService
         var runs = Directory.EnumerateDirectories(runsDirectory).Take(65).ToArray();
         if (runs.Length > 64) throw new InvalidDataException(missing);
         var proof = runs.Select(run => Path.GetFileName(run))
-            .Where(id => id.StartsWith("RUN-SUITES-", StringComparison.Ordinal) && SafeStoryNativeId(id))
+            .Where(id => id.StartsWith("RUN-SUITES-", StringComparison.Ordinal) && SafeStoryNativeId(id)
+                && (retainedNativeScope is null || id == retainedNativeScope))
             .Select(id => ReadStorySelectedUnitRun(candidate, id, suites, Sha(retainedProfile), outputDigest))
             .OfType<StoryNativeVerification>()
             .OrderByDescending(item => item.Manifest.CompletedAtUtc, StringComparer.Ordinal)

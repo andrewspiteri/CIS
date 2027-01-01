@@ -24,7 +24,8 @@ public sealed partial class FeatureIntakeService
             if (findings.Count > 0) return result with { Errors = findings };
             var executionBasis = StoryExecutionBasis(state, input, storyId, task);
             var work = StoryWork(state, input, result, task, actor, previous: taskProgress.Execution,
-                responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray()) with
+                responses: (taskProgress.ReviewFeedback ?? []).Where(answer => !string.IsNullOrWhiteSpace(answer.Answer)).ToArray(),
+                includeScopedReviewAnswers: localCandidate is not null) with
                 { LocalCandidate = localCandidate };
             if (localCandidate is not null && (allowRemote || executionBasis is null))
                 throw new InvalidDataException("Retained local candidate review requires approved scoped work and local-only execution.");
@@ -67,7 +68,9 @@ public sealed partial class FeatureIntakeService
             {
                 Events = record.Events.Append(new StoryTaskEvent(taskId, "InProgress", actor.Trim(), DateTimeOffset.UtcNow.ToString("O"), requestNote)
                 {
-                    Execution = new("running", selection, [], [], [], [], false),
+                    Execution = localCandidate is not null && work.PreviousExecution is { Applied: false } retained
+                        ? retained with { Status = "running", Selection = selection, Errors = [] }
+                        : new("running", selection, [], [], [], [], false),
                     NeedsVerificationRenewal = taskProgress.NeedsVerificationRenewal,
                     ScopedExecutionBasis = executionBasis, ScopedContractDigest = scopedContract
                 }).ToArray()
@@ -84,9 +87,13 @@ public sealed partial class FeatureIntakeService
             }
             CisStoryExecutionResult executed;
             try { executed = storyExecutor.Execute(work, selection, allowRemote, StillCurrent, cancellation, progress); }
-            catch (OperationCanceledException) { executed = new("cancelled", selection, [], [], [], ["Task execution cancelled."], false); }
+            catch (OperationCanceledException) { executed = Interrupted("cancelled", "Task execution cancelled."); }
             catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
-            { executed = new("failed", selection, [], [], [], [error.Message], false); }
+            { executed = Interrupted("failed", error.Message); }
+            CisStoryExecutionResult Interrupted(string status, string message)
+                => localCandidate is not null && work.PreviousExecution is { Applied: false } retained
+                    ? retained with { Status = status, Selection = selection, Errors = [message] }
+                    : new(status, selection, [], [], [], [message], false);
             var outcomeNote = !executed.Applied ? "Execution outcome: " + executed.Status
                 : localCandidate is null ? "Implementation and secondary review finished; reviewed changes applied. Human completion remains pending."
                 : "Independent local review accepted the retained candidate; reviewed changes applied. Completion remains pending.";

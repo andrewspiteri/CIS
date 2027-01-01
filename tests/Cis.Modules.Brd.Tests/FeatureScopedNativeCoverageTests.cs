@@ -123,16 +123,30 @@ public sealed partial class FeatureIntakeTests
                 }, Formats), [], [], [], null, null, null, null, []);
             }
 
-            var root = _implementationDirectory = request.WorkingDirectory;
+            WriteVerifiedCandidate(request.WorkingDirectory);
+            var changed = TestOnly ? new[] { _testFile } : [_sourceFile, _testFile];
+            return new(CisAgentRunStates.Succeeded, 0, "envelope-implementation", JsonSerializer.Serialize(new
+            {
+                summary = "Run native verification for the scoped envelope change.",
+                changedFiles = changed,
+                validations = new[] { "Ran the declared workflow and reconciled the selected unit suite." },
+                evidence = new[] { _manifestPath }
+            }, Formats), changed, [], [], null, null, null, null, []);
+        }
+
+        public string WriteVerifiedCandidate(string root, bool replacement = false)
+        {
+            _implementationDirectory = root;
             var test = File.ReadAllText(Path.Combine(root, _testFile));
             WriteFixtureFile(root, _testFile, test + "\n// Native envelope regression.\n");
-            if (!TestOnly) WriteFixtureFile(root, _sourceFile, Source.Replace("Capacity => 1", "Capacity => 2", StringComparison.Ordinal));
+            if (!TestOnly) WriteFixtureFile(root, _sourceFile, Source.Replace("Capacity => 1",
+                replacement ? "Capacity => 3" : "Capacity => 2", StringComparison.Ordinal));
             var nativeLine = new XElement("line", new XAttribute("number", 4), new XAttribute("hits", _scenario == "uncovered" ? 0 : 1));
             var nativeClass = new XElement("class", new XAttribute("filename", _sourceFile), new XElement("lines", nativeLine));
             WriteFixtureFile(root, Seed, new XElement("coverage", new XElement("packages",
                 new XElement("package", new XElement("classes", nativeClass)))).ToString());
 
-            var run = _workflow.Run(root, WorkflowId, "COVERAGE-WORKFLOW");
+            var run = _workflow.Run(root, WorkflowId, replacement ? "REPLACEMENT-WORKFLOW" : "COVERAGE-WORKFLOW");
             Assert.True(run.ExitCode == 0, string.Join("; ", run.Diagnostics.Concat(
                 run.Run?.Steps.Where(step => step.Status != "succeeded").Select(step => step.Id + ": " + step.Error) ?? [])));
             Assert.Collection(run.Run!.Steps, step => Assert.Equal(("build", "succeeded"), (step.Id, step.Status)),
@@ -148,14 +162,7 @@ public sealed partial class FeatureIntakeTests
             Assert.Equal(1, Assert.Single(manifest.Suites).Passed);
             if (InvalidEvidence) AlterRetainedCoverage(root, manifest);
 
-            var changed = TestOnly ? new[] { _testFile } : [_sourceFile, _testFile];
-            return new(CisAgentRunStates.Succeeded, 0, "envelope-implementation", JsonSerializer.Serialize(new
-            {
-                summary = "Run native verification for the scoped envelope change.",
-                changedFiles = changed,
-                validations = new[] { "Ran the declared workflow and reconciled the selected unit suite." },
-                evidence = new[] { _manifestPath }
-            }, Formats), changed, [], [], null, null, null, null, []);
+            return _manifestPath;
         }
 
         private void AlterRetainedCoverage(string root, TestRunManifest manifest)

@@ -13,7 +13,8 @@ public sealed partial class AgentService
         IReadOnlyList<string> ChangedPaths, StoryNativeVerification NativeVerification, bool OperatorCoverageRebound);
 
     private PinnedLocalStoryCandidate PinLocalStoryCandidate(CisRepositoryContext context, CisStoryTaskWork work,
-        StoryWorkBinding binding, CisWorkspaceRepository target, string sourcePath, string expectedInputDigest, List<string> diagnostics)
+        StoryWorkBinding binding, CisWorkspaceRepository target, string sourcePath, string expectedInputDigest,
+        List<string> diagnostics, string? retainedNativeScope = null)
     {
         if (binding is not { ScopedExecution: { } scoped, Identity: { } owner }
             || work.Repositories.Count != 1 || work.Repositories[0].Id != target.Id
@@ -110,7 +111,7 @@ public sealed partial class AgentService
 
         var proof = ReadStoryNativeUnitEvidence(work, binding,
             new(target, sourcePath, baseline, revision, baseline, expectedInputDigest, binding.ContractDigest),
-            "local candidate", SourceStillMatches) ?? throw new InvalidDataException("The approved task has no matching native unit verification for its local candidate.");
+            "local candidate", SourceStillMatches, retainedNativeScope) ?? throw new InvalidDataException("The approved task has no matching native unit verification for its local candidate.");
         if (coverageRebound && (proof.CoverageSha256 is null || proof.Suite.Coverage?.BaseRevision != baseline))
             throw new InvalidDataException("The re-bound coverage selector requires native changed-production proof at the verified participant baseline.");
 

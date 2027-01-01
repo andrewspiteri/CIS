@@ -170,16 +170,29 @@ For a scoped task with one owned participant and retained native unit evidence, 
 The participant must be clean and the retained worktree must belong to it and be in
 authorized local storage. Start Ollama on `127.0.0.1:11434` with cloud support disabled.
 The installed GGUF model must report a context capacity of at least 32,768 tokens.
-The plan selects only the pinned local reviewer. Execution freezes the exact verified
-candidate, retains its actual implementation provenance and runs an independent read-only
-review. Inspect the retained review. To apply a ready result, refresh the plan and repeat the
-execution with the same candidate and model options, `--apply-local-review`, and the current hashes. This action verifies the recorded
-review and applies only those exact inputs, with no model call. Findings stay in the story
-record for disposition. This route does not run an implementation or correction stage.
+The plan selects the pinned local reviewer. Execution freezes the verified candidate and gives
+the read-only reviewer the selected authority direction, task contract, native verification
+and any applicable prior findings and responses. If these inputs cannot fit in the bounded
+packet, CIS reports that the route is unsuitable for the task.
+
+Inspect the retained review. CIS carries forward the latest valid review and its unresolved
+required findings when a subsequent attempt fails or is interrupted. Use the existing story
+feedback and governed work continuation to record decisions and direct any necessary
+correction. Review the corrected candidate with matching native evidence. The reviewer must
+account for previous required findings before it can accept the candidate. Optional advice
+stays visible without requiring a response.
+
+To apply a ready result, refresh the plan and repeat execution with the same candidate and
+model options, `--apply-local-review`, and the current hashes. CIS checks the exact task
+contract, consumed execution authority, canonical work owner, candidate and retained native
+verification before writing participant files. Application makes no model call. If a material
+input changed, CIS holds application and retains the evidence for renewed review. Changes
+outside the consumed scope leave the review current.
 
 For retained candidates, the read-only run manifest records the adoption ID, adoption
 digest and reviewed Git tree. The story execution record links that adoption to the
-reviewer run, its manifest digest and the exact participant input digest.
+reviewer run, its manifest digest and the exact participant input digest. The adoption also
+records the scoped execution basis and the digest of the authority used for the review.
 
 When engineering defaults are adopted, the story's verified-criteria flag is necessary but insufficient. Completion checks current source, graph, policy, alignment and required gate evidence separately for every owned participant. A missing completion service cannot bypass adopted obligations. Projects without engineering quality-policy adoption retain their established completion-evidence workflow; authority-wide work accounting remains a separate requirement where established.
 

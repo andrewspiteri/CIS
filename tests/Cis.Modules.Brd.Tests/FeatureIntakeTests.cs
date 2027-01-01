@@ -169,12 +169,14 @@ public sealed partial class FeatureIntakeTests
     {
         public int Calls { get; private set; }
         public bool Active { get; set; } = true;
-        public CisProductDefinitionAuthority Evaluate(string repositoryPath) { Calls++; return new(true, Active, "session", "2026-09-15", "sha256:baseline", []); }
+        public string Digest { get; set; } = "sha256:baseline";
+        public CisProductDefinitionAuthority Evaluate(string repositoryPath) { Calls++; return new(true, Active, "session", "2026-09-15", Digest, []); }
     }
 
     private sealed class Fixture : IDisposable
     {
-        public string Root { get; } = Path.Combine(Path.GetTempPath(), "cis-feature-intake-tests", Guid.NewGuid().ToString("N"));
+        private readonly string _parent;
+        public string Root { get; }
         public string Authority { get; }
         public string ApprovedBacklog { get; }
         public WorkspaceRegistry Registry { get; }
@@ -182,8 +184,13 @@ public sealed partial class FeatureIntakeTests
         public FeatureIntakeService Service { get; }
         public CisFeatureIntakeRequest Request { get; }
         public Baseline Baseline { get; } = new();
-        public Fixture()
+        public Fixture(bool shortWorktreePath = false)
         {
+            // A linked Git worktree stores absolute paths beneath both the fixture and its primary checkout.
+            var temp = Path.GetTempPath();
+            var basePath = shortWorktreePath && AppContext.BaseDirectory.Length < temp.Length ? AppContext.BaseDirectory : temp;
+            _parent = Path.GetFullPath(Path.Combine(basePath, shortWorktreePath ? "cis-lr" : "cis-feature-intake-tests"));
+            Root = Path.Combine(_parent, shortWorktreePath ? Path.GetRandomFileName() : Guid.NewGuid().ToString("N"));
             Authority = Path.Combine(Root, "authority"); Directory.CreateDirectory(Authority);
             File.WriteAllText(Path.Combine(Authority, "README.md"), "Existing authority fixture; engineering adoption is exercised separately.");
             Registry = new(new CisRepositoryContextResolver());
@@ -202,8 +209,7 @@ public sealed partial class FeatureIntakeTests
             .Order(StringComparer.Ordinal).Select(file => Path.GetRelativePath(Authority, file) + ":" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
         public void Dispose()
         {
-            var parent = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "cis-feature-intake-tests"));
-            if (!CisPathSafety.IsUnderRoot(parent, Path.GetFullPath(Root))) throw new InvalidOperationException("Unsafe test cleanup path.");
+            if (!CisPathSafety.IsUnderRoot(_parent, Path.GetFullPath(Root))) throw new InvalidOperationException("Unsafe test cleanup path.");
             foreach (var file in Directory.GetFiles(Root, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
             Directory.Delete(Root, recursive: true);
         }

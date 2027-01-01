@@ -30,9 +30,9 @@ public sealed partial class FeatureIntakeTests
     public void ScopedStoryReviewsReconciledNativeCoverageWithoutChangingCompletionPolicy(string scenario)
         => VerifyScopedNativeStory(scenario);
 
-    private static void VerifyScopedNativeStory(string? coverageScenario)
+    private static void VerifyScopedNativeStory(string? coverageScenario, string? retainedScenario = null)
     {
-        using var f = new Fixture();
+        using var f = new Fixture(shortWorktreePath: retainedScenario is not null);
         f.Baseline.Active = false;
         const string actor = "Fixture controller";
         const string changeId = "CIS-0001";
@@ -41,8 +41,10 @@ public sealed partial class FeatureIntakeTests
         const string profilePath = "verification-profile.json";
         const string controlPath = "docs/cis/envelope-control.md";
         const string approvedControl = "---\nstatus: Active\n---\n\n## Envelope handling\n\nKeep retained envelopes versioned.\n";
+        const string productDecisionPath = "docs/cis/unrelated-decision.md";
         var target = f.Request.RepositoryPath;
-        var controlFile = Path.Combine(target, controlPath);
+        var controlRoot = retainedScenario is null ? target : f.Authority;
+        var controlFile = Path.Combine(controlRoot, controlPath);
         var formats = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var cancellation = TestContext.Current.CancellationToken;
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
@@ -63,7 +65,9 @@ public sealed partial class FeatureIntakeTests
         WriteFixtureFile(target, "README.md", "# Envelope verification fixture");
         WriteFixtureFile(target, sourceFile, "static class Envelope { public static bool Versioned => true; }");
         WriteFixtureFile(target, testFile, "class EnvelopeTests { }");
-        WriteFixtureFile(target, controlPath, approvedControl);
+        WriteFixtureFile(controlRoot, controlPath, approvedControl);
+        if (retainedScenario is not null)
+            WriteFixtureFile(f.Authority, productDecisionPath, "# Product channel\n\nThe unrelated intake channel is a directly staffed desk.\n");
         WriteFixtureFile(target, profilePath, JsonSerializer.Serialize(new IncrementalTestProfile
         {
             SchemaVersion = 1, Id = "envelope", SourceFiles = [sourceFile], TestFiles = [testFile],
@@ -98,8 +102,11 @@ public sealed partial class FeatureIntakeTests
         var changes = new ChangeDossierStore(resolver, readinessChecks: [aggregate]);
         var planner = new PlanningService(changes, new ImpactAnalysisService(changes, new GraphQueryService(resolver)),
             new DecisionService(changes, resolver), resolver, workspaceRegistry: f.Registry, readinessChecks: [aggregate]);
-        var storage = new CisOwnedStoragePolicy(256 * 1024 * 1024, [new(f.Authority, ".cis/local")]) { RestorationBytes = 1024 * 1024 };
-        var paths = coverage is null ? new[] { "src", "tests", "task-report.md" } : ["src", "tests", coverage.Profile];
+        var storage = new CisOwnedStoragePolicy(256 * 1024 * 1024, retainedScenario is null
+            ? [new(f.Authority, ".cis/local")] : [new(f.Authority, ".cis/local"), new(target, ".cis/local")])
+        { RestorationBytes = 1024 * 1024 };
+        var paths = coverage is null ? new[] { "src", "tests", "task-report.md" } : retainedScenario is null
+            ? ["src", "tests", coverage.Profile] : [sourceFile, testFile, coverage.Profile];
         var outcome = new CisOutcomeAuthorizationRequest("Verify and retain versioned envelopes.",
             [new("envelope", "The envelope work and its verification.", paths)],
             ["No other feature work."], 300, 6, 30, storage, [actor], true, true, false, false, "fixture:envelope-outcome");
@@ -156,12 +163,17 @@ public sealed partial class FeatureIntakeTests
             finally { File.WriteAllText(controlFile, approvedControl); }
             return result;
         });
-        var agent = new AgentService(resolver, [coverage is null ? provider : coverage], workspaceRegistry: f.Registry, textGeneration: new LegacyRetryModels(),
-            taskContracts: planner, readinessChecks: [aggregate]) { ScopedStoryVerification = () => feature };
+        var localReviewer = retainedScenario is null ? null : new RetainedFixtureReviewer();
+        var agent = new AgentService(resolver, retainedScenario is not null ? [] : [coverage is null ? provider : coverage],
+            workspaceRegistry: f.Registry, textGeneration: new LegacyRetryModels(), taskContracts: planner, readinessChecks: [aggregate])
+        {
+            ScopedStoryVerification = () => feature,
+            LocalStoryReviewTransport = localReviewer is null ? null : localReviewer.CreateTransport
+        };
         var completion = new StoryEngineeringCompletion(resolver, new EngineeringAssessmentService(), graph, [], planner);
         feature = new FeatureIntakeService(f.Registry, f.Importer, new DocumentationCatalogMerger(), [f.Baseline],
             storyExecutor: agent, storyCompletion: completion, taskContracts: planner);
-        var allocation = new CisAgentWorkAllocationRequest(300, 6, 30, [new(owner, 240, 4, 30)],
+        var allocation = new CisAgentWorkAllocationRequest(300, 6, 30, [new(owner, 240, retainedScenario is null ? 4 : 6, 30)],
             outcome.DecisionReference, "fixture:envelope-storage", AcknowledgeHistoricalUnknown: true)
         { Storage = storage, Controllers = [actor] };
         const string allocationPath = ".cis/local/envelope-allocation.json";
@@ -170,15 +182,22 @@ public sealed partial class FeatureIntakeTests
         Assert.True(allocated.ExitCode == 0, string.Join("; ", allocated.Errors));
 
         var wizard = feature.Wizard(f.Authority, request.Slug);
-        var selection = new CisFeatureScopeRequest(request.Slug, actor, wizard.Revision!, ["Versioned envelopes"],
+        List<CisFeatureScopeObligation> obligations =
             [new("E01", participant.Id, "review", ["business"], ["OWNER-CONTROL"], "Deliver the accepted envelope requirement.")
             {
                 PlanWork = true, EvidenceRepositoryId = authority.Id, Path = wizard.Plan!.SourcePath, Heading = "Custody requirements", Row = "E01"
             },
             new("OWNER-CONTROL", participant.Id, "execution", [], [], "The selected operation consumes the approved handling contract.")
             {
-                Path = controlPath, Heading = "Envelope handling", RequireActive = true
-            }]);
+                Path = controlPath, Heading = "Envelope handling", RequireActive = true,
+                EvidenceRepositoryId = retainedScenario is null ? null : authority.Id
+            }];
+        if (retainedScenario is not null)
+            obligations.Add(new("PRODUCT-CHANNEL", participant.Id, "activation", [], [], "The unrelated intake channel is a later product decision.")
+            {
+                EvidenceRepositoryId = authority.Id, Path = productDecisionPath, Heading = "Product channel"
+            });
+        var selection = new CisFeatureScopeRequest(request.Slug, actor, wizard.Revision!, ["Versioned envelopes"], obligations);
         wizard = feature.SaveScope(f.Authority, selection);
         Assert.Empty(wizard.Errors);
         foreach (var page in wizard.Pages.Where(page => page.Id is not ("foundation" or "review")))
@@ -216,6 +235,13 @@ public sealed partial class FeatureIntakeTests
         var bound = feature.BindStoryWork(f.Authority, new(request.Slug, id, "T1", approved.PlanHash!, approved.Revision!, changeId, owner,
             actor, "Retain the approved canonical envelope work owner."));
         Assert.Empty(bound.Errors);
+
+        if (retainedScenario is not null)
+        {
+            VerifyRetainedLocalCandidate(retainedScenario, f, feature, coverage!, localReviewer!, participant, id, actor,
+                selection, controlFile, approvedControl, () => AmendRetainedReviewOwnerContract(f.Authority, changeId, owner, planner));
+            return;
+        }
 
         var unscoped = verifier.Admit(new(f.Authority, "native/fixture/unscoped", "incremental-unit", 45,
             new(changeId, owner, AuthorityPath: f.Authority, Actor: actor)));

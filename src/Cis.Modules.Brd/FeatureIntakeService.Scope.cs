@@ -348,11 +348,23 @@ public sealed partial class FeatureIntakeService
             .Where(item => AtScopeStage(item.Stage, stage)).Select(item =>
                 $"{item.Id} · {item.OwnerRepositoryId} · {item.Reason}\n{state.ScopeEvidence.GetValueOrDefault(item.Id)?.Text ?? "Owner evidence pending."}"));
 
+    private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> ScopedStoryReviewAnswers(
+        WizardState state, IReadOnlyList<string> requirementIds)
+        => ScopedStoryAnswerPages(ScopedStoryBasisObligations(state.Review.Scope!.Decision, "execution", requirementIds))
+            .ToDictionary(page => page, page => PageAnswerScope(state, page), StringComparer.Ordinal);
+
+    private static IReadOnlyCollection<string> ScopedStoryAnswerPages(IEnumerable<CisFeatureScopeObligation> obligations)
+        => ReviewAnswerClosure(obligations.SelectMany(item => item.Pages));
+
+    private static CisFeatureScopeObligation[] ScopedStoryBasisObligations(ScopeDecision decision,
+        string stage, IReadOnlyList<string>? requirementIds)
+        => ScopeSelection(decision, requirementIds).Where(item => AtScopeStage(item.Stage, stage)
+            || (requirementIds?.Contains(item.Id, StringComparer.Ordinal) ?? false)).ToArray();
+
     private static string? ScopedStoryBasis(WizardState state, string stage, IReadOnlyList<string>? requirementIds = null)
     {
         if (state.Review.Scope?.Decision is not { } decision) return null;
-        var selected = ScopeSelection(decision, requirementIds).Where(item => AtScopeStage(item.Stage, stage)
-            || (requirementIds?.Contains(item.Id, StringComparer.Ordinal) ?? false)).ToArray();
+        var selected = ScopedStoryBasisObligations(decision, stage, requirementIds);
         return ScopeHash(new
         {
             decision.Grant,
@@ -362,7 +374,7 @@ public sealed partial class FeatureIntakeService
             RequirementIds = requirementIds?.Order(StringComparer.Ordinal),
             Obligations = selected.Select(item => new { item, Evidence = state.ScopeEvidence.GetValueOrDefault(item.Id)?.Digest,
                 Owner = state.Workspace.Repositories.SingleOrDefault(repository => repository.Id == item.OwnerRepositoryId) }),
-            Answers = ReviewAnswerClosure(selected.SelectMany(item => item.Pages))
+            Answers = ScopedStoryAnswerPages(selected)
                 .Select(page => new { page, Answers = PageAnswerScope(state, page) })
         });
     }

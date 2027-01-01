@@ -8,6 +8,9 @@ public sealed record CisStoryTaskWork(string WorkspacePath, string Slug, string 
     public bool NeedsVerificationRenewal { get; init; }
     public string Direction { get; init; } = "";
     public string Constraints { get; init; } = "";
+    // The local reviewer sees the actual selected answers already bound by the scoped execution basis.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ScopedReviewAnswers { get; init; }
     public CisStoryExecutionResult? PreviousExecution { get; init; }
     public IReadOnlyList<CisStoryReviewFeedback> ReviewResponses { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

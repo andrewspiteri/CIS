@@ -2557,6 +2557,11 @@ documents:
     type: domain-behaviour-reference
     status: draft
     authority: canonical
+  - id: change-impact-studio:reference:current-development
+    path: docs/references/current-development.md
+    type: reference
+    status: active
+    authority: derived
   - id: change-impact-studio:reference:data-dictionary
     path: docs/references/data-dictionary.md
     type: contract-reference
